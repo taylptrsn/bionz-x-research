@@ -2,12 +2,13 @@
 
 Central navigation map for the Sony BIONZ X (`CXD90045`) universal emulator and reverse-engineering platform.
 
-For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use the [knowledge map](map/README.md) first: `python -m tools.research.knowledge_map query <term>`. All evidence records are indexed across 15 areas; see the area table in the map README.
+For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use the [knowledge map](map/README.md) first: `python -m tools.research.knowledge_map query <term>`. All evidence records are indexed across 21 subject areas; see the area table in the map README and [CODE_STRUCTURE.md](CODE_STRUCTURE.md) for the full agentic codebase & mass-research orientation map.
 
 ## 1. Architecture & Multi-Device Platform
 
 | Document | Purpose |
 | --- | --- |
+| [CODE_STRUCTURE.md](CODE_STRUCTURE.md) | Agentic codebase & mass-research map: mandatory lookup sequence, 7 binary shard maps, tools, emulators, SMOD v2 wiring, hardware red lines, and CI guardrails |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Layered system architecture (`targets/`, `machine/`, `devices/`, `execution/`, `images/`, `trace/`, `frontend/`) and L0–L3 emulation levels |
 | [PLATFORM_MODEL.md](PLATFORM_MODEL.md) | Cross-model `CXD90045` evidence across 13 bodies and 9 kernels (`E0477–E0489`) |
 | [ADDING_A_BIONZX_CAMERA.md](ADDING_A_BIONZX_CAMERA.md) | Step-by-step L0–L3 guide for adding support for a new camera body |
@@ -15,6 +16,8 @@ For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use
 | [architecture/l2-kernel-boot-and-mmu.md](architecture/l2-kernel-boot-and-mmu.md) | L2 full-system kernel boot (`EXBL`, `ARM-CXD900X0`, `kemco`/ATAGS, `UC_TLB_VIRTUAL`, ARMv7 aborts, Thumb `ret_to_user`) |
 | [architecture/l3-userspace-and-ipc.md](architecture/l3-userspace-and-ipc.md) | L3 user-space `im.elf` execution, OSAL/UIPC queues, `MWF::ObjMsg`, `--thread-timeslice`, and `stella HeapAllocator` findings |
 | [architecture/hardware-and-partitions.md](architecture/hardware-and-partitions.md) | `nflasha` flash partition layout, GPES `SMAPH-S30` BAR `0xF1000000`, OSD A/B display, and DWC3 EP0 USB gadget notes |
+| [FIRMWARE_BATCH_MAP.md](FIRMWARE_BATCH_MAP.md) | Cross-body firmware batch inventory and extraction mapping |
+| [EMULATOR_ENHANCEMENT_GUIDE.md](EMULATOR_ENHANCEMENT_GUIDE.md) | Guide for adding opt-in guest/device contracts across Unicorn and QEMU |
 
 ## 2. Current Status & Workflows
 
@@ -24,8 +27,16 @@ For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use
 | [AVCAM_RESEARCH_MAP.md](AVCAM_RESEARCH_MAP.md) | `av-cam.bin` Phase 0 output: measured ORIL profile, ten domain shards, and the deep research required per area (`E0759`) |
 | [DFEOUT_RESEARCH_MAP.md](DFEOUT_RESEARCH_MAP.md) | DFE output-path (formatter → Mwrap → RdcW0) static mass research: register-site census over `av-cam.bin`, nine domain shards, 21 research contracts and the per-area next phases |
 | [A6700_CP_RESEARCH_MAP.md](A6700_CP_RESEARCH_MAP.md) | ILCE-6700 CP (`cpapp-b.bin`) static mass research: 13 domain shards over device pages, registers, accessor functions, INTIDs, tasks and 22 contracts with a fail-closed dashboard, verifier marks, simulator-priority classes and a ranked list of the next unmodelled stops (`E9510`, `E9520`) |
+| [LIBMPR_RESEARCH_MAP.md](LIBMPR_RESEARCH_MAP.md) | `libmpr.so` static mass research: 10 domain shards, JSONL ledgers, and bounded ABI replay contracts |
+| [LIBOBJ_RESEARCH_MAP.md](LIBOBJ_RESEARCH_MAP.md) | `libObj.so` static mass research: 10 domain shards, 67 JSONL ledgers, and `Obj*` IPC/state contracts |
+| [VIEWUNIFIED2_RESEARCH_MAP.md](VIEWUNIFIED2_RESEARCH_MAP.md) | `viewUnified2.so` static mass research: 10 UI, menu, and widget domain shards |
+| [avcam-map-a7m3/](avcam-map-a7m3/) | `ILCE-7M3` FW 4.04 `av-cam.bin` 11-shard cross-body static census and progress dashboards |
+| [DFEOUT_CALL_CONTEXT.md](DFEOUT_CALL_CONTEXT.md) | DFE output-path call-context and register-sequencing reference companion to `DFEOUT_RESEARCH_MAP.md` |
 | [DEVELOPERS.md](DEVELOPERS.md) | Developer entry point: quick start, the two emulators, what does not work yet, and where to go next |
 | [REPOSITORY.md](REPOSITORY.md) | Repository layout, module launch paths, and structural CI checks |
+| [TESTING_STANDARD.md](TESTING_STANDARD.md) | Six-tier BIONZ Verification & Test Standard and stdlib-only `src/a6400/testing/` helpers |
+| [HOST_SWITCHING.md](HOST_SWITCHING.md) | Cross-machine Git + Syncthing `.stignore` setup across Windows, WSL, and macOS |
+| [CONTAINER_WORKFLOW.md](CONTAINER_WORKFLOW.md) | Pinned Linux RE container workflow (Ghidra 12.2, gdb, unblob) |
 | [LAYOUT_MIGRATION.md](LAYOUT_MIGRATION.md) | 2026-11-28 move to `apps/`, `emulators/`, `research/`: old path to new path, local untracked files |
 | [plans/](plans/) | Research and feature plans, including the [open-gate rounds](plans/open-gate/README.md); plans are not evidence |
 | [evidence/notes/](evidence/notes/README.md) | Unnumbered dated notes with findings (motion sensor, L3 OSD progress, a6100 Picture Profiles, FW 2.00 builds, menu inventory), listed in the knowledge map |
@@ -38,6 +49,9 @@ For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use
 | [External ILCE-6000 emulator receipt](evidence/external-a6000-emulator/README.md) | `sony-a6000` (CXD90014) machine, observations against the source build and boundaries; not an a6400 milestone |
 | [LIVE_CAMERA_EMULATOR_WORKFLOW.md](LIVE_CAMERA_EMULATOR_WORKFLOW.md) | Safe read-only live camera observation and emulator handoff workflow |
 | [NATIVE_USB_DEBUGGER.md](NATIVE_USB_DEBUGGER.md) | Native USB debugger protocol, per-body qualification and safety rules |
+| [MOD_LOADER_V2_DESIGN.md](MOD_LOADER_V2_DESIGN.md) | Mod Loader v2 guard, `ML2Q` v2 ASLR relocations, `core.bin`, and `SMOD v2` runtime specification |
+| [MOD_MANAGER_GUI.md](MOD_MANAGER_GUI.md) | Desktop/Web Mod Manager GUI, 1-click USB / SD-Boot install flows, and ledger restore |
+| [ILCE7C_FAST_DEV.md](ILCE7C_FAST_DEV.md) | Fast build, flash, hot-reload, and hardware-test workflow for `ILCE-7C` FW 2.03 |
 | [Local ILCE-6400A firmware-dump research](CURRENT_STATE.md#local-ilce-6400a-firmware-dump-research) | Verified local captures, artifact paths, and the remaining full-dump boundary |
 | [A6400A Jiritsu packet mapping](evidence/0525-a6400a-jiritsu-senser-offline-packets.md) | Packaged service dispatch, Senser/OSAL layouts and reproducible offline packet fixtures; no USB backend |
 | [A6400A DMM metadata and lifetime](evidence/0532-a6400a-dmm-metadata-bounds-and-lifetime.md) | Opt-in single-extent metadata, original share/access counters and bounded borrowed raw replies; memory-only sink, USB disabled |
@@ -48,6 +62,7 @@ For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use
 | [A6700_ADDRESS_MAP.md](A6700_ADDRESS_MAP.md) | Canonical table translating ELF virtual addresses, file offsets and Ghidra addresses for the ILCE-6700 artifacts; converter `tools.research.a6700_address_map`. |
 | [A6700_DUMPING_GUIDE.md](A6700_DUMPING_GUIDE.md) | User how-to for an ILCE-6700 owner: why a full dump is needed, the step-by-step capture with the repo's tool, checking the result, placing files for the emulator, sharing without publishing firmware, FAQ and troubleshooting, with an evidence appendix |
 | [A6700_SESSION_SETUP.md](A6700_SESSION_SETUP.md) | Start-of-session checklist for ILCE-6700 (`sony-a6700`) work: `a6700_preflight`, shared Ghidra MCP usage and address conventions, gdb-port and probe rules, where the current reports live |
+| [A6700_TOOLS.md](A6700_TOOLS.md) | Reference for `a6700_*` and `cpmap_*` runners, snapshots, link harnesses, and disassembly tools |
 | [A6700_SESSION_SETUP.md section 2.10](A6700_SESSION_SETUP.md#210-strmap-first-workflow) | ILCE-6700 strmap-first workflow: `python -m tools.research.a6700_strmap` for string and reference lookups (local-only SQLite, rebuild recipe per machine) |
 | [ILCE-6700 findings hub](a6700-cp/FINDINGS.md) | **Start here for ILCE-6700 work.** Always-current summary: platform facts (AP / CP "Cetus" / Adam), every opt-in with status and `-M` string, M0..M9 stop points, corrections and retractions, tooling rules, ranked open questions, E-ID index |
 | [ILCE-6700 inventory](a6700-cp/INVENTORY.md) | Maintained hardware/module table per side (AP, CP, Adam, aux MCU): base/IRQ, driver, emulator status (modelled / stub / probe opt-in / missing), opt-in properties, E-IDs, needed-for, next action |
@@ -71,6 +86,10 @@ For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use
 | [CONTRIBUTING_UVC_PTP.md](CONTRIBUTING_UVC_PTP.md) | Contributor guide for UVC/PTP work |
 | [ARCHITECTURE_UVC_MONITOR.md](ARCHITECTURE_UVC_MONITOR.md) | UVC monitor architecture (hash-pinned by `E0348`) |
 | [UVC_HANDOVER_PLAN.md](UVC_HANDOVER_PLAN.md) | UVC/PTP handover plan |
+| [UVC_A5KU_DEV_GUIDE.md](UVC_A5KU_DEV_GUIDE.md) | A5KU DWC3/UVC composite development guide |
+| [F8_REPEAT_PROBE_RUNBOOK.md](F8_REPEAT_PROBE_RUNBOOK.md) | Controlled repeat-probe runbook for UVC/USB validation |
+| [OPEN_GATE_RESEARCH_HANDOFF.md](OPEN_GATE_RESEARCH_HANDOFF.md) | Open Gate sensor, DFE, and recording pipeline research handoff |
+| [QEMU_OPENGATE_WORKFLOW.md](QEMU_OPENGATE_WORKFLOW.md) | Reproducible QEMU Open Gate replay and verification workflow |
 | [CINEMAHUD_STOCK_PTP.md](CINEMAHUD_STOCK_PTP.md) | CinemaHUD stock PTP reference |
 | [BIONZ_LOOK_LAB.md](BIONZ_LOOK_LAB.md) | Host Rust/`wgpu` Look Lab (`apps/isp-studio/`) and `.bzlook` / `SMOD v2` film-simulation workflow |
 | [fuji_official_luts.md](fuji_official_luts.md) | Official Fujifilm LUT verification, 3-space ACES/`S-Log3` bridge, and Layers 1–4 `dynamic_eval`/`raw_visual_eval` suites |
@@ -79,12 +98,17 @@ For subject lookups (an address, symbol, device, or "is E0xxx still valid?") use
 | [ISP_TRANSFORM_CATALOG.md](ISP_TRANSFORM_CATALOG.md) | Transform formats, control dependencies, evidence, and open verification for ARRI tuning |
 | [ROADMAP.md](ROADMAP.md) | Long-term project roadmap |
 | [WIFISYNC_MOD.md](WIFISYNC_MOD.md) | Camera-side WiFiSync mod design: 5 GHz AP, read-only Sony Fsys transfer, HTTP `:8765`, Smart Single-Best, power states, Phase 0–2 gates |
+| [WIFISYNC_PORTING.md](WIFISYNC_PORTING.md) | Cross-body porting guide and verification checklist for WiFiSync |
+| [CODEC_DESIGN.md](CODEC_DESIGN.md) | High-bit-depth Cortex-A5 codec architecture and constraints (`E0758`) |
+| [A6400_VIDEO_QUALITY_GOALS.md](A6400_VIDEO_QUALITY_GOALS.md) | Video bitrate, noise reduction, log profile, and sensor-readout targets |
+| [MOD_OPPORTUNITIES_CXD90045.md](MOD_OPPORTUNITIES_CXD90045.md) | Ranked `CXD90045` multi-body runtime mod opportunities and feasibility boundaries |
+| [MAIN_MENU_TOUCH_PROTOTYPE.md](MAIN_MENU_TOUCH_PROTOTYPE.md) | Main-menu touch navigation prototype and `viewUnified2.so` hook design |
 
 ## 4. Evidence, Decisions & Archives
 
 | Directory / File | Purpose |
 | --- | --- |
-| [evidence/](evidence/) | Dated, hash-pinned evidence records (`0001`–`0489+`) |
+| [evidence/](evidence/) | Dated, hash-pinned evidence records (`0001`–`9565+`; qualify shared IDs with a slug fragment such as `E0386:runb16`) |
 | [Local a6400A E0667](evidence/0667-a6400a-debugger-abi-and-live-channel-boundary.md) | a6400A debugger ABI fixtures, live channel refusal and remaining bootstrap gates |
 | [Local a6400A E0668](evidence/0668-a6400a-live-senser-entry-and-recovery.md) | Repeated authenticated Senser entry, working drivers and live file-read status 0x80/zero payload; no capture |
 | [Local a6400A E0669](evidence/0669-a6400a-offline-senser-dispatch-and-native-read-gates.md) | Original missing-handler/terminal/adjustment gates, native extcmd declarations and unsafe getter cleanup; own 1.01 L3 prefix |
