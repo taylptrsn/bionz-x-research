@@ -95,10 +95,11 @@
         "entry_count": 1,
         "valid_entries": 1,
         "first_res_id": "0x7e102000",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9573"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -112,10 +113,11 @@
         "entry_count": 2,
         "valid_entries": 2,
         "first_res_id": "0x7e0c6000",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9573"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -197,10 +199,11 @@
         "entry_count": 22,
         "valid_entries": 9,
         "first_res_id": "0x7e0fa002",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9573"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -724,10 +727,11 @@
         "entry_count": 7,
         "valid_entries": 7,
         "first_res_id": "0x7e158000",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9572"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -1132,10 +1136,11 @@
         "entry_count": 4,
         "valid_entries": 4,
         "first_res_id": "0x7e088000",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9572"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -1166,10 +1171,11 @@
         "entry_count": 5,
         "valid_entries": 5,
         "first_res_id": "0x7e118000",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9572"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },

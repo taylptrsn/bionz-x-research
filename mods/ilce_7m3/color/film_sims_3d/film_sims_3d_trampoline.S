@@ -54,6 +54,17 @@ fs3d_resume_body:
 fs3d_resume_exit:
     .word 0x06b24015
 
+/* viewUnified2.so (ref base 0x1436c000) Picture Profile read API (E0869, a7_picker_common.h), relocated by
+ * RLC1 against viewUnified2.so: the stock ACT_HLG sequence. */
+.balign 4
+.global fs3d_vu_api
+.hidden fs3d_vu_api
+fs3d_vu_api:
+    .word 0x144c8808    /* +0x15c808 ARM PLT CmnViewBigModelUtil::getInstance() */
+    .word 0x144c6c80    /* +0x15ac80 ARM PLT CmnViewBigModelUtil::getRecViewFromDial(bool) */
+    .word 0x144c5c54    /* +0x159c54 ARM PLT BackupManager::Bkup_Read(int, void*) */
+    .word 0x144c4758    /* +0x158758 ARM PLT BackupManager::Bkup_Read_Setting_Attr(int, int, void*) */
+
 .balign 4
 .global fs3d_trampoline_end
 .hidden fs3d_trampoline_end

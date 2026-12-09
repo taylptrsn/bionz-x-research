@@ -28,6 +28,22 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(s.compare_identity(a, b), [])
         self.assertEqual(s.identity_digest(a), s.identity_digest(b))
 
+    def test_rebind_waives_declared_added_machine_opts_only(self):
+        import os
+        from unittest import mock
+        a = make_identity(self.d)
+        old_sha = a["qemu"]["sha256"]
+        (self.d / "qemu").write_bytes(b"qemu-rebuilt")
+        b = make_identity(self.d, machine_opts="a=on,b=on,x=on")
+        on = {"A6700_REBIND_QEMU": old_sha, "A6700_REBIND_AP_OPTS": "x=on"}
+        with mock.patch.dict(os.environ, on):
+            self.assertEqual(s.compare_identity(a, b), [])
+        for env in ({"A6700_REBIND_QEMU": old_sha, "A6700_REBIND_AP_OPTS": ""},
+                    {"A6700_REBIND_QEMU": "", "A6700_REBIND_AP_OPTS": "x=on"},
+                    {"A6700_REBIND_QEMU": old_sha, "A6700_REBIND_AP_OPTS": "y=on"}):
+            with mock.patch.dict(os.environ, env):
+                self.assertTrue(s.compare_identity(a, b), env)
+
     def test_every_strict_difference_is_reported(self):
         a = make_identity(self.d)
         (self.d / "qemu").write_bytes(b"qemu-2")

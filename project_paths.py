@@ -20,17 +20,22 @@ REFERENCE_ASSETS = PROJECT_ROOT / "research" / "reference"
 QEMU_INPUTS_CONFIG = Path("emulators") / "qemu-a6400" / "inputs.local.json"
 LEGACY_QEMU_INPUTS_CONFIG = Path("qemu-a6400") / "inputs.local.json"
 
+# Split-repository layout: checkout of AlphaPrism-dev/emulators (see emulators_location).
+EMULATORS_ENV = "ALPHAPRISM_EMULATORS"
+EMULATORS_REPO_NAME = "emulators"
+
 # Per-host transient state (pids, sockets, run logs) that is excluded from Syncthing.
 HOST_STATE_REL = Path("artifacts") / ".host-state"
 _HOST_CONFIG_SCHEMA = 1
 # Host-config keys and the environment variable that overrides each one.
-_HOST_KEYS = ("tools_root", "venv", "ghidra_home", "ghidra_projects", "qemu_build")
+_HOST_KEYS = ("tools_root", "venv", "ghidra_home", "ghidra_projects", "qemu_build", "emulators")
 _HOST_ENV_KEYS = {
     "tools_root": "A6400_TOOLS_ROOT",
     "venv": "A6400_VENV",
     "ghidra_home": "GHIDRA_HOME",
     "ghidra_projects": "A6400_GHIDRA_PROJECTS",
     "qemu_build": "A6400_QEMU_BUILD",
+    "emulators": EMULATORS_ENV,
 }
 # Sane per-platform defaults; a stored hostconfig.json or an environment variable wins.
 _HOST_DEFAULTS = {
@@ -56,6 +61,37 @@ _HOST_DEFAULTS = {
         "ghidra_projects": "~/ghidra-projects",
     },
 }
+
+
+def emulators_location(root=PROJECT_ROOT, env=None):
+    """Locate the per-machine emulator trees (``qemu-a6700``, ``qemu-a6400`` ...).
+
+    The emulator code was extracted to ``AlphaPrism-dev/emulators`` on 2026-12-09; that
+    repository keeps the ``emulators/<machine>`` prefix. Returns ``(directory, kind)``:
+
+    - ``pinned``: the host config key ``emulators`` (``ALPHAPRISM_EMULATORS`` or the pinned
+      ``hostconfig.json``) names a checkout of that repository. A value that does not hold
+      ``emulators/`` is an error, never a silent fallback.
+    - ``sibling``: a clone named ``emulators`` beside this checkout (workspace layout).
+    - ``in-tree``: the ``emulators/`` directory of this checkout (pre-split layout).
+    """
+    root = Path(root)
+    env = os.environ if env is None else env
+    pinned = host_config(root, env)["emulators"]
+    if pinned:
+        directory = Path(pinned) / "emulators"
+        if not directory.is_dir():
+            raise FileNotFoundError(f"host config emulators={pinned} holds no emulators/ directory")
+        return directory, "pinned"
+    sibling = root.parent / EMULATORS_REPO_NAME
+    if (sibling / ".git").exists() and (sibling / "emulators").is_dir():
+        return sibling / "emulators", "sibling"
+    return root / "emulators", "in-tree"
+
+
+def emulator_dir(name, root=PROJECT_ROOT, env=None):
+    """Source directory of one emulator, for example ``emulator_dir("qemu-a6700")``."""
+    return emulators_location(root, env)[0] / name
 
 
 def host_platform(env=None):

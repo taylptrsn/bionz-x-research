@@ -4,7 +4,7 @@
 
 - **Scope:** The 228 compiled .uxc/.uxd UI resource and layout containers under nflasha15_unpacked/share/app/ (/usr/share/app/), the libObj.so container header and offset-table parser (0x0079d4b4..0x0079de00), WidgetLayouter/LayoutConverter entry points, and ViewSettingMenu layout bindings. Not covered: CmnViewSettingNode trees inside CautionConfig.so (separate menu-logic layer) or full Sugilite P3D/PPF GPU shader execution.
 - **Evidence span:** see record index; last reviewed 2026-12-07.
-- **Deep review:** 6 of 6 records read in full and checked claim by claim ([curation plan](CURATION_PLAN.md)); the rest are curated from titles, lead paragraphs and consolidated documents.
+- **Deep review:** 8 of 8 records read in full and checked claim by claim ([curation plan](CURATION_PLAN.md)); the rest are curated from titles, lead paragraphs and consolidated documents.
 - **Status legend:** PHYSICAL = observed on the camera/host; OFFLINE = disassembly, Unicorn or static proof; INFERENCE = argued from evidence, not observed directly; RETRACTED/REFUTED = do not rely on, kept to prevent re-derivation.
 
 The evidence records are authoritative; follow the links before acting on a claim.
@@ -40,6 +40,8 @@ Aliases: `0x0079d4b4..0x0079d5c2`, `0x0079dd38`, `ux::resmgr::ResourceManager`
 Current knowledge:
 
 - **UXC02** `OFFLINE` libObj.so 0x0079dd38 branches on ldrb r3, [r0, #2] between 0x63 ('c' -> 0x0079dc40 'uxc\x07') and 0x64 ('d' -> 0x0079dc9c 'uxd\x07'), then sets r6 = r0 + 8 at 0x0079ddde. Functions 0x0079d4b4..0x0079d5c2 decode header_size = u8[0] & 0x7c, table_mode = u8[0] & 3, data_offset = (u32[1] >> 11) & 0x7ffc, and entry_count = u32[1] & 0x1fff across mode 0 (16-bit << 2), mode 1 (32-bit), and mode 3 (mixed 16/32-bit with u16[r0+8] threshold and 0x8000 extension). ([E0513](../evidence/0513-uxc-container-and-string-resource-resolution.md), [E0857](../evidence/0857-uxcscn-container-taxonomy-and-scene-decode.md))
+- **UXC06** `OFFLINE` Mode-0 lookup locates all 16 scene records in viewFocusMagnificationMovie.uxc (0x7e158000–0x7e158006), viewMovieExpMode.uxc (0x7e088000–0x7e088003), and viewMoviePreview.uxc (0x7e118000–0x7e118004). The final two viewMovieExpMode slot spans differ only in the low byte of the scene ID. Runtime framing bindings remain open. ([E9572](../evidence/9572-uxcscn-movie-scene-record-locations.md))
+- **UXC07** `OFFLINE` Original libObj.so mode-0 lookup at 0x0079d5a4 returns the expected pointers for 54 occupied slots and zero for 18 sparse slots and nine first out-of-range indices across nine X2B/X2C inputs in Unicorn. Static X1A inspection decodes ResourceManager setDatabase, syncPrefetchTextImage, and ViewSettingMenuToInstance wrapper control flow. ([E9573](../evidence/9573-uxcscn-three-shard-mode0-lookup.md))
 
 ### <a id="uxcscn-resource-tables"></a>String, color, font-language, and style .uxc tables
 
@@ -77,8 +79,10 @@ Aliases: `viewRootPowerSw.uxc`, `LayoutMaster_Menu.uxc`, `viewSettingMenu.uxc`, 
 Current knowledge:
 
 - **UXC05** `OFFLINE` Scene/layout entries in viewRootPowerSw.uxc (8/13 valid, loaded by DefRootView in E0657), LayoutMaster_Menu.uxc (15/15 valid, 640x480 bounds and PAS_MenuListTab/PAS_MenuListCategorizedItem IDs), and viewmovierecpatch.uxc (34/109 valid) begin with a 64-byte header (u32 res_id 0x7e..., 0x02 at +0xc, 0x09 at +0x14, 0x38 body offset at +0x1c) followed by variable-length tag/bytecode payloads. ([E0511](../evidence/0511-viewsettingmenu-uxc-and-node-architecture.md), [E0657](../evidence/0657-unicorn-l3-allocator-gles-init-and-sugilite-gpu.md), [E0857](../evidence/0857-uxcscn-container-taxonomy-and-scene-decode.md))
+- **UXC06** `OFFLINE` Mode-0 lookup locates all 16 scene records in viewFocusMagnificationMovie.uxc (0x7e158000–0x7e158006), viewMovieExpMode.uxc (0x7e088000–0x7e088003), and viewMoviePreview.uxc (0x7e118000–0x7e118004). The final two viewMovieExpMode slot spans differ only in the low byte of the scene ID. Runtime framing bindings remain open. ([E9572](../evidence/9572-uxcscn-movie-scene-record-locations.md))
+- **UXC07** `OFFLINE` Original libObj.so mode-0 lookup at 0x0079d5a4 returns the expected pointers for 54 occupied slots and zero for 18 sparse slots and nine first out-of-range indices across nine X2B/X2C inputs in Unicorn. Static X1A inspection decodes ResourceManager setDatabase, syncPrefetchTextImage, and ViewSettingMenuToInstance wrapper control flow. ([E9573](../evidence/9573-uxcscn-three-shard-mode0-lookup.md))
 
-## Record index (6 files)
+## Record index (8 files)
 
 Extracted from the files themselves: title, first date, and up to two lines that mention a correction, retraction or supersession. Every file under `docs/evidence/` belongs to at least one area.
 
@@ -90,3 +94,5 @@ Extracted from the files themselves: title, first date, and up to two lines that
 | [E0857](../evidence/0857-uxcscn-container-taxonomy-and-scene-decode.md) | 2026-12-07 | Offline `.uxc` / `.uxd` Container Taxonomy, `libObj.so` Parser Verification, and Scene Record Decode | yes |  |
 | [E8534](../evidence/8534-libobj-o1b-widgetlayouter-open.md) | 2026-12-01 | libObj.so O1B `WidgetLayouter::open*`/`switch*` layout-request wrappers | yes | odd = Thumb) equal the shard sizes exactly, so the shard was not corrected. |
 | [E8536](../evidence/8536-libobj-o1b-widgetlayouter-register.md) | 2026-12-01 | libObj.so shard O1B: WidgetLayouter registration, the layout/animation converter paths | yes |  |
+| [E9572](../evidence/9572-uxcscn-movie-scene-record-locations.md) |  | Movie UI scene record locations in three X2C containers | yes |  |
+| [E9573](../evidence/9573-uxcscn-three-shard-mode0-lookup.md) | 2026-12-09 | X1A wrapper control flow and X2B/X2C scene lookup replay | yes |  |

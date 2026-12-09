@@ -211,6 +211,11 @@ class Space(enum.IntEnum):
     (E9422 section 4, opt-in ``cp-link-peer-pull`` / ``cp-link-serve-pull``):
     the PA is the 64-bit payload address the AP itself published in a CP ring
     request slot, and the AP answers only that exact ``(pa, len)``.
+    ``CP_DRAM`` (4) is an AP WRITE of the bytes an AP dw-edma bank-A queue-5 list
+    describes (E9594, opt-in ``cp-link-icdt-dma`` / ``cp-link-dram-write``): the PA
+    is the CP physical address (the AP list destination minus the PCIe outbound
+    base ``0x8_0000_0000``, [I]); the CP accepts only ``0x1B800000..0x3FFFFFFF``
+    backed by RAM, one part per frame.
 
     The values are the wire's, not ``Side``'s: ``Side.AP`` is 1 and
     ``Side.CP`` is 2, while the CP *page* space is 0.
@@ -220,6 +225,7 @@ class Space(enum.IntEnum):
     AP = 1
     CP_POOL = 2
     AP_DRAM = 3
+    CP_DRAM = 4
 
 
 #: A ring page's space: the CP page is CP_RING, the AP mirror is AP.

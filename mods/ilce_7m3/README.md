@@ -6,7 +6,7 @@
 - **Mod Loader v2** (RAM-only, with built-in persistent-state lock)
 - **`ModsTabLook`** (auto-ON teal `MODS` tab icon)
 - **`MenuTouchFull`** (full touch navigation in `MENU`)
-- **`Arrivederci`** (S-Log3 EC Gamma only — pure RAM-only, no `Backup.bin` write)
+- **`Arrivederci`** (S-Log3 EC gamma only: 96 `u16` of record 31 at PA `0x03E7D90C`, RAM-only, no `Backup.bin` write; the matrix / 3D LUT / sabin layers of the a6400 build are not ported, see [E0868](../../docs/evidence/0868-ilce-7m3-404-cine422-address-audit-and-arrivederci-scope.md))
 - **`HelloA7M3`** (safe canary toggle)
 
 ## 100% Reversible by Battery Pull

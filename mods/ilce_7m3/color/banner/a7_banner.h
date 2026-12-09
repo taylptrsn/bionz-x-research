@@ -41,7 +41,7 @@
 typedef struct {
     const char *caption;   /* drawn as given (caller upper-cases); bytes 1..4 = ‹ › … · */
     const char *name;      /* bytes 1..4 as above; truncated with … to A7B_NAME_MAXW */
-    uint32_t pos, total;   /* position bar: pos of total (pos 0 = empty bar) */
+    uint32_t pos, total;   /* position bar: pos of total (pos 0 = empty bar); total 0 = message card */
     uint16_t accent;       /* RGB nibbles for caption + bar fill (A7B_ORANGE / A7B_GREEN / A7B_RED) */
 } a7_banner_t;
 
@@ -99,7 +99,7 @@ static int32_t a7b_text(volatile uint16_t *fb, const a7_glyph_t *tab, const uint
 static void a7b_line(volatile uint16_t *fb, const a7_glyph_t *tab, const uint8_t *bits, const char *s,
                      int32_t base_y, uint32_t track, uint32_t maxw, uint32_t rgb) {
     uint32_t n = 0u;
-    while (s[n] && n < 48u) n++;
+    while (s[n] && n < 64u) n++;   /* 64: the 53-char Picture Profile warning caption */
     uint32_t w = a7b_text_w(tab, s, track, n);
     int ell = 0;
     if (w > maxw) {
@@ -141,18 +141,22 @@ static void a7_banner_draw(volatile uint16_t *fb, const a7_banner_t *b) {
         volatile uint16_t *row = fb + (A7B_Y + y) * A7B_PITCH + A7B_X;
         for (uint32_t x = 0u; x < A7B_W; x++) row[x] = (uint16_t)a7b_mul15(A7B_PANEL_A, a7b_card_cov(x, y));
     }
+    /* total == 0: message card (warnings), caption + name only: no position bar, no chevrons. */
+    int msg = b->total == 0u;
     /* 2. position bar: 3 px track, accent fill up to pos/total */
     uint32_t span = A7B_BAR_X1 - A7B_BAR_X0;
     uint32_t fill = (b->total && b->pos) ? a7b_muldiv(span, b->pos > b->total ? b->total : b->pos, b->total) : 0u;
-    for (uint32_t y = 0u; y < 3u; y++) {
+    for (uint32_t y = 0u; y < (msg ? 0u : 3u); y++) {
         volatile uint16_t *row = fb + (A7B_BAR_Y + y) * A7B_PITCH;
         for (uint32_t x = 0u; x < span; x++)
             row[A7B_BAR_X0 + x] = (uint16_t)(((x < fill ? b->accent : A7B_TRACK) << 4) | 15u);
     }
     /* 3. caption, chevrons, name */
     a7b_line(fb, a7_cap_glyphs, a7_cap_bits, b->caption, (int32_t)A7B_CAP_BASE, 1u, A7B_W - 2u * A7B_PAD, b->accent);
-    a7b_chevron(fb, A7B_X + A7B_PAD - 6u, A7B_NAME_BASE - 18u, 0, A7B_GREY);
-    a7b_chevron(fb, A7B_X + A7B_W - A7B_PAD + 6u - A7_CHEV_W, A7B_NAME_BASE - 18u, 1, A7B_GREY);
+    if (!msg) {
+        a7b_chevron(fb, A7B_X + A7B_PAD - 6u, A7B_NAME_BASE - 18u, 0, A7B_GREY);
+        a7b_chevron(fb, A7B_X + A7B_W - A7B_PAD + 6u - A7_CHEV_W, A7B_NAME_BASE - 18u, 1, A7B_GREY);
+    }
     a7b_line(fb, a7_name_glyphs, a7_name_bits, b->name, (int32_t)A7B_NAME_BASE, 0u, A7B_NAME_MAXW, A7B_WHITE);
 }
 

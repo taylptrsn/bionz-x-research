@@ -250,8 +250,8 @@ class RamLoadController(context: Context, private val listener: Listener) {
 
     companion object {
         const val ACTION_USB_PERMISSION = "com.bionz.a7m3loader.USB_PERMISSION"
-        const val PIN_LIBJIT = "2a4ec58318e406669e436431d54e4b5178af51616e6b3a29ef53cccd79057378"
-        const val PIN_MLV2 = "cffd3500fd1dd25d0fd14438c0d820dd71c07e17f57e91a1a008f95096ea425e"
+        const val PIN_LIBJIT = "3bfc3b7e750051cd2c5f569b05134a994d72116fa4785b3df8add0148841976b"
+        const val PIN_MLV2 = "f0a362c272763f7aa3dd941872c43c91e994642107a8e403dec9430412eeb2f9"
     }
 }
 

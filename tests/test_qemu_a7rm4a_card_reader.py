@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from tests import test_qemu_liveview
 from tests.test_qemu_emmc import NATIVE_AVAILABLE, QEMU
+from tools.research.qemu_boot_probe import Qmp
+from tools.research.qemu_snapshot import save_live
 
 RC1_TARGET = 0xF0180000 + 0x1110
 RC1_CFGWIN = 0xBFE00000
@@ -65,6 +68,37 @@ class QemuA7rm4aCardReaderTests(unittest.TestCase):
         self.assertEqual(self.cfg(q, 0), 0x85201217)
         self.assertFalse(self.cfg(q, 0, 0x0C) & 0x00800000)
         self.assertEqual(self.cfg(q, 1), 0xFFFFFFFF)
+
+    def test_fresh_restore_keeps_reader_configuration_and_bar_mappings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            card = Path(directory) / "card.qcow2"
+            socket = card.with_suffix(".sock")
+            subprocess.run([QEMU.with_name("qemu-img"), "create", "-f", "qcow2", card, "64M"],
+                           check=True, capture_output=True)
+            options = ("-drive", f"if=none,id=pcie-sd0,file={card},format=qcow2",
+                       "-qmp", f"unix:{socket},server=on,wait=off", "-S")
+            proc, _ = self.start_qtest(DUAL, *options)
+            pending = [b""]
+            bases = (0xE8000000, 0xE8002000)
+            for fn, base in enumerate(bases):
+                self.qtest(proc, pending, f"writel {RC1_TARGET:#x} {fn}")
+                for offset, value in ((0x10, base), (0x14, base + 0x1000), (4, 2)):
+                    self.qtest(proc, pending, f"writel {RC1_CFGWIN + offset:#x} {value:#x}")
+                self.qtest(proc, pending, f"writel {base + 0x1020:#x} {0x1234 + fn:#x}")
+            qmp = Qmp(socket, time.monotonic() + 30)
+            try:
+                save_live(qmp, "reader")
+                qmp.quit(proc)
+            finally:
+                qmp.close()
+
+            q = self.session(DUAL, *options, "-loadvm", "reader")
+            self.assertEqual(q(f"readl {RC1_TARGET:#x}"), 1)
+            for fn, base in enumerate(bases):
+                self.assertEqual(self.cfg(q, fn, 0x10), base)
+                self.assertEqual(self.cfg(q, fn, 0x14), base + 0x1000)
+                self.assertNotEqual(q(f"readl {base + 0x40:#x}"), 0, "SDHCI capabilities")
+                self.assertEqual(q(f"readl {base + 0x1020:#x}"), 0x1234 + fn)
 
     def test_an_id_outside_the_driver_table_is_refused(self) -> None:
         result = subprocess.run(

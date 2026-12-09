@@ -119,8 +119,9 @@ class CpGpeQtest(unittest.TestCase):
         self.assertIn("word 0x12345678 is not a packet header, NOT executed", log)
         self.assertIn("1 packets NOT executed, 1 unknown words, 0 PE-unit syncs", log)
 
-    def test_default_off_window_is_unmapped(self):
-        q = Qtest(cp.QBIN, self.machine(""), self.err)
+    def test_off_window_is_unmapped(self):
+        """cp-gpe is default sync since E9605; cp-gpe=off is the flag-off control."""
+        q = Qtest(cp.QBIN, self.machine(",cp-gpe=off"), self.err)
         try:
             try:
                 q.cmd("readl 0x%x" % UNIT0)

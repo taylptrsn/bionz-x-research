@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="3180" viewBox="0 0 920 3180" role="img" aria-labelledby="title desc">
-<title id="title">Knowledge Map Coverage — 2026-12-06 | E9571</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="3144" viewBox="0 0 920 3144" role="img" aria-labelledby="title desc">
+<title id="title">Knowledge Map Coverage — 2026-12-09 | E9620</title>
 <desc id="desc">Knowledge-map coverage of firmware inventories, generated from docs/map/sources and docs/map/inventories.toml. It counts items the map describes, graded by the strongest current claim; this is not a firmware compatibility percentage.</desc>
-<rect width="920" height="3180" rx="16" fill="#0d1117" />
+<rect width="920" height="3144" rx="16" fill="#0d1117" />
 <g>
 <text x="24" y="38" fill="#f0f6fc" font-size="21" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Knowledge Map Coverage</text>
 <text x="24" y="54" fill="#9da7b3" font-size="9" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">generated from docs/map · share of each firmware inventory that the knowledge map describes</text>
 <rect x="760.82" y="22" width="135.18" height="22" rx="11" fill="#161b22" stroke="#30363d" stroke-width="1" />
-<text x="887" y="38" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">2026-12-06 | E9571</text>
+<text x="887" y="38" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">2026-12-09 | E9620</text>
 <rect x="24" y="68" width="192.878" height="26" rx="5" fill="#21262d" stroke="#30363d" stroke-width="1" />
 <rect x="94.92" y="68" width="121.958" height="26" rx="5" fill="#8957e5" />
 <text x="33" y="85" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">map areas</text>
-<text x="103.92" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">31 · 392 entities</text>
+<text x="103.92" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">31 · 397 entities</text>
 <rect x="224.878" y="68" width="193.584" height="26" rx="5" fill="#21262d" stroke="#30363d" stroke-width="1" />
 <rect x="278.158" y="68" width="140.304" height="26" rx="5" fill="#2ea043" />
 <text x="233.878" y="85" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">claims</text>
-<text x="287.158" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">3133 · 105 retracted</text>
+<text x="287.158" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">3232 · 112 retracted</text>
 <rect x="426.462" y="68" width="223.69" height="26" rx="5" fill="#21262d" stroke="#30363d" stroke-width="1" />
 <rect x="491.502" y="68" width="158.65" height="26" rx="5" fill="#1f6feb" />
 <text x="435.462" y="85" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">evidence</text>
-<text x="500.502" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">2546 indexed · 555 deep</text>
+<text x="500.502" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">2636 indexed · 565 deep</text>
 <rect x="658.152" y="68" width="89.3904" height="26" rx="5" fill="#21262d" stroke="#30363d" stroke-width="1" />
 <rect x="717.312" y="68" width="30.2304" height="26" rx="5" fill="#d29922" />
 <text x="667.152" y="85" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">hazards</text>
-<text x="726.312" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">85</text>
+<text x="726.312" y="85" fill="#ffffff" font-size="10.5" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">87</text>
 <rect x="755.542" y="68" width="132.667" height="26" rx="5" fill="#21262d" stroke="#30363d" stroke-width="1" />
 <rect x="802.942" y="68" width="85.2672" height="26" rx="5" fill="#2ea043" />
 <text x="764.542" y="85" fill="#c9d1d9" font-size="10.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">suite</text>
@@ -74,8 +74,8 @@
 <rect x="40" y="497" width="840" height="8" rx="4" fill="#21262d" />
 <text x="40" y="516" fill="#9da7b3" font-size="8" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">source: status:flash_parts</text>
 <text x="880" y="516" fill="#9da7b3" font-size="8" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0 verified · 0 decoded · 0 frontier</text>
-<rect x="24" y="552" width="426" height="2544" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1" />
-<rect x="470" y="552" width="426" height="2544" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1" />
+<rect x="24" y="552" width="426" height="2508" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1" />
+<rect x="470" y="552" width="426" height="2508" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1" />
 <text x="40" y="574" fill="#f0f6fc" font-size="12" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Mapped Areas</text>
 <text x="40" y="590" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">deep-reviewed / records · current / retracted claims</text>
 <text x="486" y="574" fill="#f0f6fc" font-size="12" font-weight="700" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Open Frontier</text>
@@ -93,7 +93,7 @@
 <text x="40" y="710" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">DFE output path (ILCE-6400 2.00 av-cam.bin)</text>
 <text x="434" y="710" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">43/43 · 16/0</text>
 <text x="40" y="730" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">DMM pools and the IDT_CAM/DMM coupling (Discord #dmm-ko...</text>
-<text x="434" y="730" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">22/28 · 39/5</text>
+<text x="434" y="730" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">24/37 · 48/5</text>
 <text x="40" y="750" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Firmware dump sets and partition identity</text>
 <text x="434" y="750" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">9/10 · 22/0</text>
 <text x="40" y="770" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Ghidra a6700 shared projects and program manifest</text>
@@ -105,25 +105,25 @@
 <text x="40" y="830" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">L2 full-system kernel boot (UnicornMachine)</text>
 <text x="434" y="830" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">88/88 · 47/10</text>
 <text x="40" y="850" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">L3 user space: original im.elf under InterpreterProbe</text>
-<text x="434" y="850" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">14/172 · 158/6</text>
+<text x="434" y="850" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">14/173 · 159/6</text>
 <text x="40" y="870" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">libmpr.so: the ILCE-6400 2.00 media-processing library</text>
-<text x="434" y="870" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">24/24 · 37/4</text>
+<text x="434" y="870" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">25/46 · 57/4</text>
 <text x="40" y="890" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">libObj.so: the ILCE-6400 2.00 application, UI, and model...</text>
 <text x="434" y="890" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">15/15 · 14/1</text>
 <text x="40" y="910" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Menu model and touch UI</text>
 <text x="434" y="910" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0/65 · 30/0</text>
 <text x="40" y="930" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Mod Loader and firmware mods</text>
-<text x="434" y="930" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0/63 · 74/3</text>
+<text x="434" y="930" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0/63 · 74/4</text>
 <text x="40" y="950" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Native USB debugger, monitor and diagnostic storage</text>
 <text x="434" y="950" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0/32 · 13/0</text>
 <text x="40" y="970" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">CXD90045 multi-device platform</text>
 <text x="434" y="970" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0/34 · 25/1</text>
 <text x="40" y="990" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">QEMU sony-a6400 machine</text>
-<text x="434" y="990" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">85/1209 · 1078/11</text>
+<text x="434" y="990" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">85/1217 · 1080/11</text>
 <text x="40" y="1010" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">QEMU sony-a6700 machine</text>
-<text x="434" y="1010" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">65/315 · 483/24</text>
+<text x="434" y="1010" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">65/358 · 543/30</text>
 <text x="40" y="1030" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">QEMU sony-a7c machine</text>
-<text x="434" y="1030" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">8/8 · 13/0</text>
+<text x="434" y="1030" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">13/13 · 18/0</text>
 <text x="40" y="1050" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">SPICA and CCNR blocks at 0xF3810000 and 0xF3850000</text>
 <text x="434" y="1050" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">13/18 · 31/3</text>
 <text x="40" y="1070" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Storage, SD card and backup service</text>
@@ -135,7 +135,7 @@
 <text x="40" y="1130" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">USB / DWC3 EP0 control path (Track B UVC/PTP)</text>
 <text x="434" y="1130" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">55/55 · 48/22</text>
 <text x="40" y="1150" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">BIONZ X .uxc/.uxd UI containers, offset-table parser, and s...</text>
-<text x="434" y="1150" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">6/6 · 5/0</text>
+<text x="434" y="1150" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">8/8 · 7/0</text>
 <text x="40" y="1170" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">vcd_firmware.bin: IMOLA codec CPU firmware (MIPS32LE)</text>
 <text x="434" y="1170" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">12/12 · 38/3</text>
 <text x="40" y="1190" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">viewUnified2.so: the ILCE-6400 2.00 unified view and UI lib...</text>
@@ -143,17 +143,17 @@
 <text x="40" y="1210" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Wi-Fi and remote control</text>
 <text x="434" y="1210" fill="#8b949e" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">0/18 · 11/1</text>
 <text x="40" y="1232" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Evidence records indexed by an area</text>
-<text x="434" y="1232" fill="#f0f6fc" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">2546 / 2546 · 100.0%</text>
+<text x="434" y="1232" fill="#f0f6fc" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">2636 / 2636 · 100.0%</text>
 <rect x="40" y="1238" width="394" height="6" rx="3" fill="#21262d" />
 <rect x="40" y="1238" width="394" height="6" rx="3" fill="#1f6feb" />
 <text x="40" y="1264" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Evidence records cited by curated claims</text>
-<text x="434" y="1264" fill="#f0f6fc" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">2367 / 2546 · 93.0%</text>
+<text x="434" y="1264" fill="#f0f6fc" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">2444 / 2636 · 92.7%</text>
 <rect x="40" y="1270" width="394" height="6" rx="3" fill="#21262d" />
-<rect x="40" y="1270" width="366.299" height="6" rx="3" fill="#8957e5" />
+<rect x="40" y="1270" width="365.302" height="6" rx="3" fill="#8957e5" />
 <text x="40" y="1296" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Evidence records deep-reviewed (read in full)</text>
-<text x="434" y="1296" fill="#f0f6fc" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">555 / 2546 · 21.8%</text>
+<text x="434" y="1296" fill="#f0f6fc" font-size="9" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="end">565 / 2636 · 21.4%</text>
 <rect x="40" y="1302" width="394" height="6" rx="3" fill="#21262d" />
-<rect x="40" y="1302" width="85.8877" height="6" rx="3" fill="#2ea043" />
+<rect x="40" y="1302" width="84.4499" height="6" rx="3" fill="#2ea043" />
 <text x="486" y="609" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Synthetic NAND parity with a real body</text>
 <text x="486" y="623" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · a6000-emulator</text>
 <text x="486" y="645" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Remaining ILCE-6400A flash boundary</text>
@@ -174,133 +174,131 @@
 <text x="486" y="911" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · dfeout</text>
 <text x="486" y="933" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">DFE-F3  17 unresolved DFE-path strings (0.53459 weighted points remaining)</text>
 <text x="486" y="947" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · dfeout</text>
-<text x="486" y="969" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  A per-body DMM map of rules, extents and unit types</text>
+<text x="486" y="969" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  Pool sizing for Open Gate/10-bit frames, RAM apps and native UVC b...</text>
 <text x="486" y="983" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · dmm-idt</text>
-<text x="486" y="1005" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Root-cause ERR_DMM 0xe0b00 on sony-a7m3 and sony-a7c</text>
-<text x="486" y="1019" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · dmm-idt</text>
-<text x="486" y="1041" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  Pool sizing for Open Gate/10-bit frames, RAM apps and native UVC b...</text>
-<text x="486" y="1055" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · dmm-idt</text>
-<text x="486" y="1077" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Acquisition provenance and a6100 partition roles</text>
+<text x="486" y="1005" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Acquisition provenance and a6100 partition roles</text>
+<text x="486" y="1019" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · firmware-dumps</text>
+<text x="486" y="1041" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  ILCE-6700 second pass and nflasha23</text>
+<text x="486" y="1055" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · firmware-dumps</text>
+<text x="486" y="1077" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Use the 2026-12-06 live state: sim comparison, input modes, item-1...</text>
 <text x="486" y="1091" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · firmware-dumps</text>
-<text x="486" y="1113" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  ILCE-6700 second pass and nflasha23</text>
-<text x="486" y="1127" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · firmware-dumps</text>
-<text x="486" y="1149" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Use the 2026-12-06 live state: sim comparison, input modes, item-1...</text>
-<text x="486" y="1163" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · firmware-dumps</text>
-<text x="486" y="1185" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Reconcile the program counts of the shared project</text>
-<text x="486" y="1199" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · ghidra-a6700</text>
-<text x="486" y="1221" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Confirm which cpapp-b.bin program each record used</text>
-<text x="486" y="1235" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · ghidra-a6700</text>
-<text x="486" y="1257" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Reserved first MiB: what is at 0x000F8000 and what else may be read?</text>
-<text x="486" y="1271" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">blocked-on-user-go · hardware-live</text>
-<text x="486" y="1293" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Sigma lens capability through a passive mount-bus capture</text>
-<text x="486" y="1307" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · hardware-live</text>
-<text x="486" y="1329" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  First GPU job from new code on a physical ILCE-6400</text>
-<text x="486" y="1343" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · hardware-live</text>
-<text x="486" y="1365" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  From RCRAW enable to an actual RAW/high-bit-depth recording</text>
-<text x="486" y="1379" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · imaging-pipeline</text>
-<text x="486" y="1401" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Android Vulkan SpektraFilm darkroom prototype in CinemaHUD</text>
-<text x="486" y="1415" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · imaging-pipeline</text>
-<text x="486" y="1437" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  Mobile fotufilm-engine Metal &amp; batched-Vulkan 36-exposure ARW2 rol...</text>
-<text x="486" y="1451" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · imaging-pipeline</text>
-<text x="486" y="1473" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Derive ILCE-6400 VPH LCD calibration .data slots and observe in QEMU</text>
-<text x="486" y="1487" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · imaging-pipeline</text>
-<text x="486" y="1509" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  ObjMic replay and multi-core av-cam on UnicornMachine</text>
-<text x="486" y="1523" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · l2-kernel-boot</text>
-<text x="486" y="1545" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Advance DefRootView past the transparent root view</text>
-<text x="486" y="1559" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · l3-userspace</text>
-<text x="486" y="1581" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Tier 1 shard advancement: M2D, M1C, M2B and M2C</text>
+<text x="486" y="1113" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Reconcile the program counts of the shared project</text>
+<text x="486" y="1127" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · ghidra-a6700</text>
+<text x="486" y="1149" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Confirm which cpapp-b.bin program each record used</text>
+<text x="486" y="1163" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · ghidra-a6700</text>
+<text x="486" y="1185" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Reserved first MiB: what is at 0x000F8000 and what else may be read?</text>
+<text x="486" y="1199" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">blocked-on-user-go · hardware-live</text>
+<text x="486" y="1221" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Sigma lens capability through a passive mount-bus capture</text>
+<text x="486" y="1235" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · hardware-live</text>
+<text x="486" y="1257" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  First GPU job from new code on a physical ILCE-6400</text>
+<text x="486" y="1271" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · hardware-live</text>
+<text x="486" y="1293" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  From RCRAW enable to an actual RAW/high-bit-depth recording</text>
+<text x="486" y="1307" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · imaging-pipeline</text>
+<text x="486" y="1329" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Android Vulkan SpektraFilm darkroom prototype in CinemaHUD</text>
+<text x="486" y="1343" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · imaging-pipeline</text>
+<text x="486" y="1365" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  Mobile fotufilm-engine Metal &amp; batched-Vulkan 36-exposure ARW2 rol...</text>
+<text x="486" y="1379" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · imaging-pipeline</text>
+<text x="486" y="1401" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Derive ILCE-6400 VPH LCD calibration .data slots and observe in QEMU</text>
+<text x="486" y="1415" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · imaging-pipeline</text>
+<text x="486" y="1437" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  ObjMic replay and multi-core av-cam on UnicornMachine</text>
+<text x="486" y="1451" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · l2-kernel-boot</text>
+<text x="486" y="1473" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Advance DefRootView past the transparent root view</text>
+<text x="486" y="1487" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · l3-userspace</text>
+<text x="486" y="1509" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Tier 1 shard advancement: M2D, M1C, M2B and M2C</text>
+<text x="486" y="1523" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libmpr</text>
+<text x="486" y="1545" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Where the tkhd width and height are populated at clip close</text>
+<text x="486" y="1559" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libmpr</text>
+<text x="486" y="1581" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  M9R residue: the last 27,141 function rows and 280 unmapped imports</text>
 <text x="486" y="1595" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libmpr</text>
-<text x="486" y="1617" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Where the tkhd width and height are populated at clip close</text>
+<text x="486" y="1617" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  M2C resolution categories and the numbering-mode field</text>
 <text x="486" y="1631" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libmpr</text>
-<text x="486" y="1653" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  M9R residue: the last 27,141 function rows and 280 unmapped imports</text>
-<text x="486" y="1667" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libmpr</text>
-<text x="486" y="1689" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  M2C resolution categories and the numbering-mode field</text>
-<text x="486" y="1703" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libmpr</text>
-<text x="486" y="1725" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F05  Cross-body encoder parameters beyond the 5-body M2D matrix and Gate 6</text>
-<text x="486" y="1739" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · libmpr</text>
-<text x="486" y="1761" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">FOBJ01  O9R residue internal function grading</text>
-<text x="486" y="1775" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · libobj</text>
-<text x="486" y="1797" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">FOBJ02  Concrete DefRootView overrides in viewUnified2.so and ObjPower...</text>
-<text x="486" y="1811" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libobj</text>
-<text x="486" y="1833" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">FOBJ03  Unresolved O1B/O2A/O2B runtime contracts for SPEC_READY</text>
-<text x="486" y="1847" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libobj</text>
-<text x="486" y="1869" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Menu Touch Full child lookup: getSubItemByIndex (ILCE-6400A port)...</text>
-<text x="486" y="1883" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · menu-touch-ui</text>
-<text x="486" y="1905" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  ILCE-6400 dial direction, notches per event, mode dial and zoom ri...</text>
-<text x="486" y="1919" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · menu-touch-ui</text>
-<text x="486" y="1941" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  First camera read of the UI language, then optional reporting by W...</text>
-<text x="486" y="1955" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · menu-touch-ui</text>
-<text x="486" y="1977" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  36-exposure FilmRoll.mod counter and zero-scratch roll streaming</text>
-<text x="486" y="1991" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · mods</text>
-<text x="486" y="2013" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  WiFiSync across the camera's power-save suspend</text>
-<text x="486" y="2027" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · mods</text>
-<text x="486" y="2049" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  One RAM app contract across bodies and builds, with more memory pe...</text>
-<text x="486" y="2063" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · mods</text>
-<text x="486" y="2085" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Universal target selection</text>
-<text x="486" y="2099" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · platform-multidevice</text>
-<text x="486" y="2121" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Stock playback, still capture and remaining controls in QEMU</text>
-<text x="486" y="2135" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6400</text>
-<text x="486" y="2157" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F23  CP first-touch chain after 0xF34000A0: CamTdl, TdlAif, CAMTDL0/1/2...</text>
-<text x="486" y="2171" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2193" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F25  CP CAM_INIT NULL store (tid 0x9a): item 0x6C fixed through both ga...</text>
+<text x="486" y="1653" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F05  Cross-body encoder parameters beyond the 5-body M2D matrix and Gate 6</text>
+<text x="486" y="1667" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · libmpr</text>
+<text x="486" y="1689" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">FOBJ01  O9R residue internal function grading</text>
+<text x="486" y="1703" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · libobj</text>
+<text x="486" y="1725" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">FOBJ02  Concrete DefRootView overrides in viewUnified2.so and ObjPower...</text>
+<text x="486" y="1739" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libobj</text>
+<text x="486" y="1761" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">FOBJ03  Unresolved O1B/O2A/O2B runtime contracts for SPEC_READY</text>
+<text x="486" y="1775" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · libobj</text>
+<text x="486" y="1797" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Menu Touch Full child lookup: getSubItemByIndex (ILCE-6400A port)...</text>
+<text x="486" y="1811" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · menu-touch-ui</text>
+<text x="486" y="1833" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  ILCE-6400 dial direction, notches per event, mode dial and zoom ri...</text>
+<text x="486" y="1847" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · menu-touch-ui</text>
+<text x="486" y="1869" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  First camera read of the UI language, then optional reporting by W...</text>
+<text x="486" y="1883" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · menu-touch-ui</text>
+<text x="486" y="1905" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  36-exposure FilmRoll.mod counter and zero-scratch roll streaming</text>
+<text x="486" y="1919" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · mods</text>
+<text x="486" y="1941" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  WiFiSync across the camera's power-save suspend</text>
+<text x="486" y="1955" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · mods</text>
+<text x="486" y="1977" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  One RAM app contract across bodies and builds, with more memory pe...</text>
+<text x="486" y="1991" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · mods</text>
+<text x="486" y="2013" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Universal target selection</text>
+<text x="486" y="2027" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · platform-multidevice</text>
+<text x="486" y="2049" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Stock playback, still capture and remaining controls in QEMU</text>
+<text x="486" y="2063" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6400</text>
+<text x="486" y="2085" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F23  CP first-touch chain after 0xF34000A0: CamTdl, TdlAif, CAMTDL0/1/2...</text>
+<text x="486" y="2099" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
+<text x="486" y="2121" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F25  CP CAM_INIT NULL store (tid 0x9a): item 0x6C fixed through both ga...</text>
+<text x="486" y="2135" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
+<text x="486" y="2157" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F26  AP DWC3 port (M0/M1 done): the PHY poll in setup_cxd_uphy returns...</text>
+<text x="486" y="2171" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">blocked-on-user-go · qemu-a6700</text>
+<text x="486" y="2193" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F27  rm2 binding: mechanism closed (E9294), root binding open; SD slot...</text>
 <text x="486" y="2207" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2229" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F26  AP DWC3 port (M0/M1 done): the PHY poll in setup_cxd_uphy returns...</text>
-<text x="486" y="2243" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">blocked-on-user-go · qemu-a6700</text>
-<text x="486" y="2265" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F27  rm2 binding: mechanism closed (E9294), root binding open; SD slot...</text>
+<text x="486" y="2229" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F28  AP VFX completion: comp-count seed and done source are unknown; a...</text>
+<text x="486" y="2243" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
+<text x="486" y="2265" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F12  First content frame: the ring freezes at the ADF 0x016a reply afte...</text>
 <text x="486" y="2279" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2301" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F28  AP VFX completion: comp-count seed and done source are unknown; a...</text>
+<text x="486" y="2301" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F14  CP Backup generation: block 0 live/inconsistent, block 1 self-cons...</text>
 <text x="486" y="2315" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2337" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F12  First content frame: the ring freezes at the ADF 0x016a reply afte...</text>
+<text x="486" y="2337" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F18  CP after tsk_init: the AIF/AIC port family is mapped; later CAMTDL...</text>
 <text x="486" y="2351" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2373" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F14  CP Backup generation: block 0 live/inconsistent, block 1 self-cons...</text>
-<text x="486" y="2387" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2409" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F18  CP after tsk_init: the AIF/AIC port family is mapped; later CAMTDL...</text>
+<text x="486" y="2373" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F17  AP-CP link: first CP bank-A publish DONE (E9295, 10 WRITE frames);...</text>
+<text x="486" y="2387" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · qemu-a6700</text>
+<text x="486" y="2409" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F20  Stage-1 display-scanout tap: implemented (E9271), per-draw log and...</text>
 <text x="486" y="2423" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2445" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F17  AP-CP link: first CP bank-A publish DONE (E9295, 10 WRITE frames);...</text>
-<text x="486" y="2459" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · qemu-a6700</text>
-<text x="486" y="2481" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F20  Stage-1 display-scanout tap: implemented (E9271), per-draw log and...</text>
+<text x="486" y="2445" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F05  Firmware wait after GPE init and the unmask</text>
+<text x="486" y="2459" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
+<text x="486" y="2481" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F07  Queue 0x86F PCIe transport and GPS allocations</text>
 <text x="486" y="2495" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2517" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F05  Firmware wait after GPE init and the unmask</text>
+<text x="486" y="2517" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F29  CP DevPanel parks the 0x0119 reply; its release needs a second VDF...</text>
 <text x="486" y="2531" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
-<text x="486" y="2553" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F07  Queue 0x86F PCIe transport and GPS allocations</text>
+<text x="486" y="2553" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F30  AP panel-reverse mode 2 origin: this+0x2EC of the sequence_boot ob...</text>
 <text x="486" y="2567" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a6700</text>
 <text x="486" y="2589" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F1  Source of the 'Camera Error' dialog after live view on sony-a7c</text>
 <text x="486" y="2603" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a7c</text>
-<text x="486" y="2625" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F2  Post-ch51 shooting-mode UI key handling, capture pipelines, and MLV...</text>
-<text x="486" y="2639" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · qemu-a7c</text>
-<text x="486" y="2661" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Consumption of the 4K tap tables by the SPICA engine</text>
+<text x="486" y="2625" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Consumption of the 4K tap tables by the SPICA engine</text>
+<text x="486" y="2639" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · spica</text>
+<text x="486" y="2661" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  4K 3:2 Open Gate YC_PIN handoff</text>
 <text x="486" y="2675" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · spica</text>
-<text x="486" y="2697" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  4K 3:2 Open Gate YC_PIN handoff</text>
-<text x="486" y="2711" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · spica</text>
-<text x="486" y="2733" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Movie noise-reduction and sharpening control</text>
-<text x="486" y="2747" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · spica</text>
-<text x="486" y="2769" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Zero-scratch read-only DCIM/100MSDCF USTAR streaming from /dev/mmca1</text>
-<text x="486" y="2783" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · storage-sd-backup</text>
-<text x="486" y="2805" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Stock USB startup inside the emulators</text>
-<text x="486" y="2819" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · usb-emulated</text>
-<text x="486" y="2841" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Run B26: does the status pre-arm remove the 5 s stall?</text>
-<text x="486" y="2855" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">blocked-on-user-go · usb-ep0</text>
-<text x="486" y="2877" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  After EP0: sensor video into UVC streaming endpoint 0x82</text>
-<text x="486" y="2891" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · usb-ep0</text>
-<text x="486" y="2913" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Functional shard map of vcd_firmware.bin</text>
-<text x="486" y="2927" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · vcdcodec</text>
-<text x="486" y="2949" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Whether any codec path carries more than 8 bits into the encoder</text>
-<text x="486" y="2963" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · vcdcodec</text>
-<text x="486" y="2985" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  ILCE-6100 3240x2160 4K 24p abort root cause</text>
+<text x="486" y="2697" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Movie noise-reduction and sharpening control</text>
+<text x="486" y="2711" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · spica</text>
+<text x="486" y="2733" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Zero-scratch read-only DCIM/100MSDCF USTAR streaming from /dev/mmca1</text>
+<text x="486" y="2747" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · storage-sd-backup</text>
+<text x="486" y="2769" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Stock USB startup inside the emulators</text>
+<text x="486" y="2783" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · usb-emulated</text>
+<text x="486" y="2805" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Run B26: does the status pre-arm remove the 5 s stall?</text>
+<text x="486" y="2819" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">blocked-on-user-go · usb-ep0</text>
+<text x="486" y="2841" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  After EP0: sensor video into UVC streaming endpoint 0x82</text>
+<text x="486" y="2855" fill="#8b949e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">not-started · usb-ep0</text>
+<text x="486" y="2877" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Functional shard map of vcd_firmware.bin</text>
+<text x="486" y="2891" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · vcdcodec</text>
+<text x="486" y="2913" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F02  Whether any codec path carries more than 8 bits into the encoder</text>
+<text x="486" y="2927" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · vcdcodec</text>
+<text x="486" y="2949" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F03  ILCE-6100 3240x2160 4K 24p abort root cause</text>
+<text x="486" y="2963" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · vcdcodec</text>
+<text x="486" y="2985" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Non-stub H.264 encode path beyond SPS/PPS/VUI header emission and...</text>
 <text x="486" y="2999" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · vcdcodec</text>
-<text x="486" y="3021" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F04  Non-stub H.264 encode path beyond SPS/PPS/VUI header emission and...</text>
-<text x="486" y="3035" fill="#58a6ff" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">in-progress · vcdcodec</text>
-<text x="486" y="3057" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Send to Smartphone .ARW original availability and HTTP throughput</text>
-<text x="486" y="3071" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · wifi-and-remote</text>
-<rect x="24" y="3111" width="10" height="10" rx="2" fill="#2ea043" />
-<text x="40" y="3120" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">verified claim</text>
-<rect x="136.48" y="3111" width="10" height="10" rx="2" fill="#1f6feb" />
-<text x="152.48" y="3120" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">decoded / inference</text>
-<rect x="275.56" y="3111" width="10" height="10" rx="2" fill="#d29922" />
-<text x="291.56" y="3120" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">open frontier</text>
-<rect x="382.72" y="3111" width="10" height="10" rx="2" fill="#21262d" stroke="#30363d" stroke-width="1" />
-<text x="398.72" y="3120" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">not yet mapped</text>
-<text x="24" y="3142" fill="#9da7b3" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Counts what the knowledge map describes, not an overall firmware compatibility percentage.</text>
-<text x="24" y="3158" fill="#9da7b3" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">All 2546 evidence records are indexed; claims summarise them and the records stay authoritative.</text>
+<text x="486" y="3021" fill="#f0f6fc" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">F01  Send to Smartphone .ARW original availability and HTTP throughput</text>
+<text x="486" y="3035" fill="#f0883e" font-size="8.5" font-weight="400" font-family="Consolas, 'Courier New', monospace" text-anchor="start">open · wifi-and-remote</text>
+<rect x="24" y="3075" width="10" height="10" rx="2" fill="#2ea043" />
+<text x="40" y="3084" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">verified claim</text>
+<rect x="136.48" y="3075" width="10" height="10" rx="2" fill="#1f6feb" />
+<text x="152.48" y="3084" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">decoded / inference</text>
+<rect x="275.56" y="3075" width="10" height="10" rx="2" fill="#d29922" />
+<text x="291.56" y="3084" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">open frontier</text>
+<rect x="382.72" y="3075" width="10" height="10" rx="2" fill="#21262d" stroke="#30363d" stroke-width="1" />
+<text x="398.72" y="3084" fill="#c9d1d9" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">not yet mapped</text>
+<text x="24" y="3106" fill="#9da7b3" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">Counts what the knowledge map describes, not an overall firmware compatibility percentage.</text>
+<text x="24" y="3122" fill="#9da7b3" font-size="9.5" font-weight="400" font-family="Segoe UI, Arial, sans-serif" text-anchor="start">All 2636 evidence records are indexed; claims summarise them and the records stay authoritative.</text>
 </g>
 </svg>

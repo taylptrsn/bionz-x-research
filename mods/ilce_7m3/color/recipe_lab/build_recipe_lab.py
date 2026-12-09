@@ -83,7 +83,7 @@ def main():
         "--name", "Recipe Lab",
         "--on", "rl_life",
         "--off", "rl_life",
-        "--bss", "576",
+        "--bss", "768",
         "--action",
         "--hook", f"{HOOK_ADDR}:{HOOK_ORIG}:rl_event_push",
         "--reloc-layout", str(REF_LAYOUT),
@@ -93,7 +93,7 @@ def main():
     meta = json.loads(pack_out)
     print(json.dumps(meta, indent=2))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 8, f"Expected 8 relocated words (1 libObj + 7 viewUnified2), got {len(relocs)}: {relocs}"
+    assert len(relocs) == 12, f"Expected 12 relocated words (1 libObj + 11 viewUnified2), got {len(relocs)}: {relocs}"
 
     print(f"\nBuilt {mod_out} ({mod_out.stat().st_size} B)")
 

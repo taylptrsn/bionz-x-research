@@ -308,6 +308,24 @@ class SocketTests(unittest.TestCase):
             h.connect_bounded(d / "missing.sock", time.monotonic() + 0.4)
         self.assertLess(time.monotonic() - t0, 5.0)
 
+    @unittest.skipUnless(UNIX_SOCKETS, "requires UNIX-domain sockets")
+    def test_connect_bounded_ends_at_once_when_the_owning_runner_exits(self):
+        # E9579: a runner that refuses its rung must not leave the harness in the 940 s window
+        import subprocess
+        import sys
+        d = _tmp_dir(self)
+        log = d / "runner.out"
+        log.write_text("a6700_run: snapshot 'x' does not match this run; refusing to load it\n")
+        proc = subprocess.Popen([sys.executable, "-c", "raise SystemExit(2)"])
+        proc.wait()
+        t0 = time.monotonic()
+        with self.assertRaises(h.HarnessError) as cm:
+            h.connect_bounded(d / "missing.sock", time.monotonic() + 60,
+                              owner=("AP runner", proc, log))
+        self.assertLess(time.monotonic() - t0, 5.0)
+        self.assertIn("AP runner exited (rc 2)", str(cm.exception))
+        self.assertIn("refusing to load", str(cm.exception))
+
 
 class ProcessSetTests(unittest.TestCase):
     def _sleeper(self):

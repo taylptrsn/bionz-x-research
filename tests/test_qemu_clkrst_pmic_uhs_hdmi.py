@@ -994,6 +994,12 @@ class QemuPrerequisitesHardwareTests(unittest.TestCase):
                     self.assertEqual(io.read(base + 0x1C), 1)
                     self.assertGreater(io.read(base + 0x14), pcm_pa + ch * 0x20000)
 
+                # Concurrent rings sample the same tone through each DMA tick.
+                pcm = io.read_memory(pcm_pa, 2048)
+                self.assertTrue(any(pcm))
+                for ch in (1, 2):
+                    self.assertEqual(io.read_memory(pcm_pa + ch * 0x20000, 2048), pcm)
+
                 # SA3 audio SHM HLE (0xF35C0000)
                 shm_pa = 0x1D000000
                 es_pa = 0x1D152000
@@ -1006,7 +1012,7 @@ class QemuPrerequisitesHardwareTests(unittest.TestCase):
                     + struct.pack("<IIII", 0x03, 0x10, es_pa, 0x40000)
                     + struct.pack("<IIII", 0x05, 0x10, aaug_pa, 0x400)
                     + struct.pack("<II", 0x35, 8)
-                    + struct.pack("<IIIII", 0x41, 0x14, pcm_pa, 48000, 0)
+                    + struct.pack("<6I", 0x41, 0x18, pcm_pa, 48000, 0, 6)
                 )
                 q = struct.pack("<III", 1, 0, 5) + cmds
                 io.write_memory(shm_pa + 0x100, q)
@@ -1024,6 +1030,9 @@ class QemuPrerequisitesHardwareTests(unittest.TestCase):
                 a0 = io.read_memory(aaug_pa, 0x20)
                 self.assertEqual(struct.unpack_from("<I", a0, 0)[0], 0)
                 self.assertEqual(struct.unpack_from("<II", a0, 0x10), (es_pa, 0x1680))
+
+                samples = struct.unpack("<1024h", pcm)
+                self.assertEqual(io.read_memory(es_pa, 2048), struct.pack(">1024h", *samples))
 
                 # Send 0x43 STOP_ENCODE -> writes EOS AAUGI (+0x00 = 0x80000000) and defers 0x44
                 stop_q = struct.pack("<III", 1, 0, 1) + struct.pack("<II", 0x43, 8)
@@ -1048,6 +1057,37 @@ class QemuPrerequisitesHardwareTests(unittest.TestCase):
                 io.write(0xF35C000C, 2)
                 reports = [io.read(shm_pa + 0x200 + i * 0x20 + 4) for i in range(5)]
                 self.assertIn(0x24, reports)
+
+    def test_a7c_lpcm_stop_preserves_the_last_partial_au(self):
+        with temporary_media() as root:
+            with qtest_machine(root, "sony-a7c,movie-codec-hle=on", "-global",
+                               "cxd90014-sa.movie-codec-hle=on") as (io, _):
+                shm, pcm, es, aaug = 0x1D000000, 0x1D008000, 0x1D152000, 0x1180A000
+
+                def post(commands, count):
+                    io.write_memory(shm + 0x100, struct.pack("<3I", 1, 0, count) + commands)
+                    io.write(0xF35C0208, 0xFF)
+                    io.write(0xF35C0210, shm)
+                    io.write(0xF35C000C, 2)
+
+                io.write_memory(pcm, struct.pack("<h", 1234) * 6000)
+                buffers = b"".join(struct.pack("<4I", cmd, 16, base, size)
+                                   for cmd, base, size in ((1, pcm, 0x10000),
+                                                           (3, es, 0x40000),
+                                                           (5, aaug, 0x400)))
+                post(buffers + struct.pack("<6I", 0x41, 24, pcm, 0, 0, 6), 4)
+                io.step(61_000_000)
+                post(struct.pack("<IIQ", 0x43, 16, 3000), 1)
+                io.step(61_000_000)
+                io.step(61_000_000)
+                # Two 1440-sample AUs, then 120 samples of original PCM at EOS.
+                for i, samples in enumerate((1440, 1440, 120)):
+                    entry = io.read_memory(aaug + i * 32, 32)
+                    self.assertEqual(struct.unpack_from("<II", entry),
+                                     (0x80000000 if i == 2 else 0, i * 1440))
+                    self.assertEqual(struct.unpack_from("<II", entry, 16),
+                                     (es + i * 5760, samples * 4))
+                self.assertEqual(io.read_memory(es + 2999 * 4, 4), struct.pack(">hh", 1234, 1234))
 
     def test_pl330_dmaend_purges_full_lookahead_fifo(self):
         with temporary_media() as root:

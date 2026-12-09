@@ -20,6 +20,8 @@ records = [
   "E0857",
   "E8534",
   "E8536",
+  "E9572:uxcscn",
+  "E9573",
 ]
 deep_reviewed = [
   "E0511",
@@ -28,6 +30,8 @@ deep_reviewed = [
   "E0857",
   "E8534",
   "E8536",
+  "E9572:uxcscn",
+  "E9573",
 ]
 
 [[entity]]
@@ -131,3 +135,25 @@ PAS_MenuListTab/PAS_MenuListCategorizedItem IDs), and viewmovierecpatch.uxc (34/
 valid) begin with a 64-byte header (u32 res_id 0x7e..., 0x02 at +0xc, 0x09 at +0x14,
 0x38 body offset at +0x1c) followed by variable-length tag/bytecode payloads."""
 evidence = ["E0511", "E0657", "E0857"]
+
+[[claim]]
+id = "UXC06"
+entities = ["uxcscn.scene-records", "uxcscn.libobj-parser"]
+status = "verified-offline"
+text = """Mode-0 lookup locates all 16 scene records in
+viewFocusMagnificationMovie.uxc (0x7e158000–0x7e158006),
+viewMovieExpMode.uxc (0x7e088000–0x7e088003), and viewMoviePreview.uxc
+(0x7e118000–0x7e118004). The final two viewMovieExpMode slot spans
+differ only in the low byte of the scene ID. Runtime framing bindings remain open."""
+evidence = ["E9572:uxcscn"]
+
+[[claim]]
+id = "UXC07"
+entities = ["uxcscn.libobj-parser", "uxcscn.scene-records"]
+status = "verified-offline"
+text = """Original libObj.so mode-0 lookup at 0x0079d5a4 returns the expected
+pointers for 54 occupied slots and zero for 18 sparse slots and nine first
+out-of-range indices across nine X2B/X2C inputs in Unicorn. Static X1A inspection
+decodes ResourceManager setDatabase, syncPrefetchTextImage, and
+ViewSettingMenuToInstance wrapper control flow."""
+evidence = ["E9573"]

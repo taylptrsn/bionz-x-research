@@ -1,4 +1,9 @@
-#ifdef TARGET_ILCE6400_8257
+#if defined(TARGET_ILCE7M3_404)
+/* ILCE-7M3 4.04 libObj.so (ref base 0x062c0000): ExcMgr evaluator +0xb3f520, strobe gate +0xaee45a. */
+#define SILENT_RESUME_VA   0x06dff52d
+#define SILENT_STROBE_VA   0x06dae45a
+#define SILENT_EXC_R0      0xc046
+#elif defined(TARGET_ILCE6400_8257)
 #define SILENT_RESUME_VA   0x0698892d
 #define SILENT_INH_TBL_VA  0x056918b8
 #define SILENT_STROBE_VA   0x067d4e76
@@ -36,6 +41,7 @@ silent_orig_check:
     ldr.w pc, [pc, #0]
     .word SILENT_RESUME_VA
 
+#ifndef TARGET_ILCE7M3_404
 .balign 4
 .global silent_get_inh_ref_tbl
 .hidden silent_get_inh_ref_tbl
@@ -46,6 +52,7 @@ silent_get_inh_ref_tbl:
 .align 2
 .Linh_ref_tbl:
     .word SILENT_INH_TBL_VA
+#endif
 
 .balign 4
 .global silent_get_strobe_gate

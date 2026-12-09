@@ -27,7 +27,7 @@ records = [
   "E0851",
   "E0856",
   "E0863",
-  "E0869",
+  "E0869:spica",
   "E0874",
   "E0880",
   "E0886",
@@ -44,7 +44,7 @@ deep_reviewed = [
   "E0851",
   "E0856",
   "E0863",
-  "E0869",
+  "E0869:spica",
   "E0874",
   "E0880",
   "E0886",
@@ -387,21 +387,21 @@ id = "SPC25"
 entities = ["spica.yc-pin", "spica.unit"]
 status = "verified-offline"
 text = """Disassembly of P2B YC_PIN anchors resolves 0x6369ffcc (logs 6 diagnostic fields 0x419..0x41e from [r4+4] and [r5+0..0x24] via 0x63d5ad58), ApiYcPinNoBase.cpp 0x636a9900 (opens 0x54 ctx 0x636c8fec, sends r1 via 0x63c71c9e, checks [sp+0x10]==1, commits via 0x636c9234), and VphUpdateYuvCall 0x6371483c (calls vph_update_yuv_prm_gen 0x63714040, validates [r3+0x118] sl<=8, dispatches 0x63709498 and 0x63c9de82)."""
-evidence = ["E0869"]
+evidence = ["E0869:spica"]
 
 [[claim]]
 id = "SPC26"
 entities = ["spica.unit"]
 status = "verified-offline"
 text = """Disassembly of P2A diagnostic routines 0x63951538..0x639515c4 and 0x63951650..0x639516dc (format strings 0x63f20c38..0x63f20d05) proves 0xf301118c..0xf3011198 is the 4-word left-stripe 'YC: NR_STL0 CLAMP' register bank and 0xf311118c..0xf3111198 is the right-stripe 'YC: NR_STL1 CLAMP' bank (alongside YC: ARC0/1 Offset 0xf3000880/0xf3100880, NR_STL0/1 Offset 0xf3014a00..0c/0xf3114a00..0c, and SIG_STL0/1 Offset 0xf3000684/0xf3100684)."""
-evidence = ["E0869"]
+evidence = ["E0869:spica"]
 
 [[claim]]
 id = "SPC27"
 entities = ["spica.4k-tap-record", "spica.ram-state"]
 status = "verified-offline"
 text = """Disassembly of 0x63d3d2c2..0x63d3d63c proves 0x63d3d5da (ldm r3, {r0..r3}; stm.w r6, {r0..r3}) is a field-by-field copy (+0x560..+0x6b0+) from source struct r5=0x64351898 (where 0x64351e44 = +0x5ac) into [r4+0x5ac]."""
-evidence = ["E0869"]
+evidence = ["E0869:spica"]
 
 [[claim]]
 id = "SPC28"
@@ -459,7 +459,7 @@ id = "F01"
 title = "Consumption of the 4K tap tables by the SPICA engine"
 state = "in-progress"
 entities = ["spica.tap-tables", "spica.unit", "spica.ram-state", "spica.4k-tap-record"]
-evidence = ["E0602:sabin", "E0604", "E6004", "E0846:avcam", "E0863", "E0869"]
+evidence = ["E0602:sabin", "E0604", "E6004", "E0846:avcam", "E0863", "E0869:spica"]
 next = """E0863 and E0869 capture and decode 0x63d3d2c2/0x63d3d5da copying +0x5ac (0x64351e44 from r5=0x64351898) every frame into [r4+0x5ac]. Next: follow the [r4+0x5ac] consumer in 4K mode when non-zero tap descriptors are populated."""
 read_in_result = "Downstream reader of [r4+0x5ac] populated by 0x63d3d5da in 4K mode."
 
@@ -476,7 +476,7 @@ id = "F03"
 title = "4K 3:2 Open Gate YC_PIN handoff"
 state = "in-progress"
 entities = ["spica.yc-pin", "spica.unit"]
-evidence = ["E0604", "E0605", "E0845:avcam", "E0846:avcam", "E0863", "E0869"]
+evidence = ["E0604", "E0605", "E0845:avcam", "E0846:avcam", "E0863", "E0869:spica"]
 next = """E0869 decodes all 3 P2B YC_PIN functions (0x6369ffcc, 0x636a9900, 0x6371483c) and proves 0xf301118c..198 / 0xf311118c..198 are NR_STL0/NR_STL1 CLAMP banks. Next: trace the indirect caller/vtable behind VphUpdateYuvCall 0x6371483c, ApiYcPinNoBase reply [sp+0x10], and the ENC_WAIT_ENCODE advance trigger."""
 
 [[frontier]]

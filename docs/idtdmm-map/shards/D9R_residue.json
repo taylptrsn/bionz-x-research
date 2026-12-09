@@ -17,24 +17,25 @@
   "items": [
     {
       "id": "avcam-allocnew-0xe0b00-negative",
-      "state": "DECOMPILED",
+      "state": "SPEC_READY",
       "kind": "call_site",
       "evidence": [
         "E0847",
         "E0871",
         "E0878",
-        "E0886"
+        "E0886",
+        "E2778"
       ],
       "goal": "Test whether the av-cam AllocNew call sites pass unit 0xE0B00 directly: a Thumb-2 scan finds 33 BL sites to AllocNew 0x63940284 in 28 ILCE-6400 2.00 functions and 37 BL sites to 0x63986B44 in ILCE-7C 2.03, and no site passes 0xE0B00.",
-      "note": "E0871 completes the ILCE-6400 census by decoding the 47-caller C++ AllocNew wrapper 0x63940be4 (calling 0x63940284 at 0x63940bfa) alongside all 33 direct callers, resolving 35 distinct unit IDs (25 in D2B, promoting 23 units to DECOMPILED). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open."
+      "note": "E0871 completes the ILCE-6400 census by decoding the 47-caller C++ AllocNew wrapper 0x63940be4 (calling 0x63940284 at 0x63940bfa) alongside all 33 direct callers, resolving 35 distinct unit IDs (25 in D2B, promoting 23 units to DECOMPILED). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open. E2778: 0xE0B00 is not a Thumb-2 modified immediate and no movw/movt builds it, so code holds it only as a PC literal; no direct AllocNew site loads it, and exactly four of the 47 wrapper 0x63940be4 sites load r1=0xE0B00 (0x638f2bda/0x638f2bf4/0x638f2c22 via literals 0x638f2bfc/0x638f2c5c, and 0x6392bf7e via 0x6392c060; rule 5). The wrapper passes it to AllocNew at 0x63940bfa. On the 7-binary VM the original dmm.ko grants 0x1000-byte blocks at 0x1096c700+n*0x1000 (handles 0x403+n; block 5 = E0870 live PA 0x10971700); the 33rd unfreed request fails and the wrapper logs dmm code -1 with unit 0xe0b00 and returns -4. Free/reuse path not established."
     }
   ],
   "summary": {
     "total": 1,
     "unmapped": 0,
     "located": 0,
-    "decompiled": 1,
-    "spec_ready": 0,
+    "decompiled": 0,
+    "spec_ready": 1,
     "items": 1
   }
 }

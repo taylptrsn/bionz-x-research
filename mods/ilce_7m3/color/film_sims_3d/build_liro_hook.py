@@ -54,7 +54,7 @@ def main():
     assert code_vma == 0x64864000, f"Bad code_vma {code_vma:#x}"
     assert shm_vma == 0x64860000, f"Bad shm_vma {shm_vma:#x}"
     cap_thunks = struct.unpack_from("<7I", blob, 24)
-    live_thunks = struct.unpack_from("<11I", blob, 24 + 28)
+    live_thunks = struct.unpack_from("<17I", blob, 24 + 28)
     print(f"LIRO Hook OK: {len(blob)} B, code_vma={code_vma:#x}, shm_vma={shm_vma:#x}, sync_fn={sync_fn:#x}")
     print(f"  cap_thunks[0..6]  = {[hex(x) for x in cap_thunks]}")
     print(f"  live_thunks[0..2] = {[hex(x) for x in live_thunks[:3]]} ...")

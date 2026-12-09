@@ -175,7 +175,10 @@ Before leaving a machine:
 1. Stop QEMU and the Ghidra MCP server (they write into the tree).
 2. `python -m tools.research.host_check` — the last line must read `hand-off SAFE`.
 3. Commit and push (`git add -A && git commit && git push`); this is the only way
-   source changes reach the other device.
+   source changes reach the other device. Emulator code lives in a sibling clone of
+   `AlphaPrism-dev/emulators` since the 2026-12-09 split
+   ([layout](A6700_SESSION_SETUP.md#0-repository-layout-split-of-2026-12-09)): commit and push
+   that clone too, and `git pull` both on the other machine. Syncthing carries neither.
 4. Wait until Syncthing shows **Up to Date** on the device you are leaving (data only).
 
 On the other machine, `git pull`, wait for **Up to Date**, then read the current state in

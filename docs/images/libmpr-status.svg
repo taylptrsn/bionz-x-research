@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="824" viewBox="0 0 920 824" role="img" aria-label="libmpr.so deep-analysis progress: 52.62%">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="824" viewBox="0 0 920 824" role="img" aria-label="libmpr.so deep-analysis progress: 52.65%">
 <style>.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.sans{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif}</style>
 <rect width="920" height="824" rx="10" fill="#0d1117" stroke="#30363d"/>
 <text x="24" y="42" fill="#f0f6fc" font-size="18" font-weight="700" class="sans">ILCE-6400 libmpr.so Deep-Analysis Progress</text>
 <text x="24" y="64" fill="#8b949e" font-size="12" class="mono">ELF32 ARM | 12,740,352 B | sha256:40a86215a4a0...</text>
-<text x="876" y="66" text-anchor="end" fill="#39c5cf" font-size="28" font-weight="700" class="mono">52.62%</text>
+<text x="876" y="66" text-anchor="end" fill="#39c5cf" font-size="28" font-weight="700" class="mono">52.65%</text>
 <rect x="24" y="88" width="872" height="224" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="114" fill="#f0f6fc" font-size="14" font-weight="600" class="sans">Weighted Maturity Metrics</text>
 <text x="44" y="148" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">ELF ABI &amp; Init</text>
@@ -16,8 +16,8 @@
 <text x="876" y="180" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 67.27%  (n=3,020)</text>
 <text x="44" y="212" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">[TAG] Subsystems</text>
 <text x="220" y="212" fill="#8b949e" font-size="11" class="mono">w=15%</text>
-<rect x="270" y="201" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="201" width="117.5" height="12" rx="4" fill="#39c5cf"/>
-<text x="876" y="212" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 25.00%  (n=998)</text>
+<rect x="270" y="201" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="201" width="118.5" height="12" rx="4" fill="#39c5cf"/>
+<text x="876" y="212" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 25.21%  (n=998)</text>
 <text x="44" y="244" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">.ARM.exidx Functions</text>
 <text x="220" y="244" fill="#8b949e" font-size="11" class="mono">w=30%</text>
 <rect x="270" y="233" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="233" width="195.0" height="12" rx="4" fill="#39c5cf"/>
@@ -46,8 +46,8 @@
 <text x="876" y="499" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 73.99%</text>
 <text x="44" y="534" fill="#c9d1d9" font-size="12" class="sans">M2B  XAVC S, MP4 muxer, tkhd/stsd &amp; Ope...</text>
 <text x="360" y="534" fill="#8b949e" font-size="11" class="mono">fn=10 exp=11</text>
-<rect x="520" y="524" width="260" height="10" rx="4" fill="#21262d"/><rect x="520" y="524" width="157.7" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="534" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 60.64%</text>
+<rect x="520" y="524" width="260" height="10" rx="4" fill="#21262d"/><rect x="520" y="524" width="171.7" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="534" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 66.03%</text>
 <text x="44" y="569" fill="#c9d1d9" font-size="12" class="sans">M2C  AVCHD, M2PS &amp; MPEG-2 recording</text>
 <text x="360" y="569" fill="#8b949e" font-size="11" class="mono">fn=36 exp=36</text>
 <rect x="520" y="559" width="260" height="10" rx="4" fill="#21262d"/><rect x="520" y="559" width="170.2" height="10" rx="4" fill="#58a6ff"/>

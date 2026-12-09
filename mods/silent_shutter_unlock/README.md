@@ -54,3 +54,25 @@ bash mods/silent_shutter_unlock/build_v2_macos.sh artifacts/tests/silent-unlock-
 ```
 
 The retail `ILCE-6400` 2.00 (`8.2.5.7`) build is packaged at [`mods/ilce_6400_8257/SilentShutterUnlock.mod`](../ilce_6400_8257/SilentShutterUnlock.mod) (`ExcMgr` `libObj.so + 0x00c70920`, strobe gate `libObj.so + 0x00abce76`, `DefInh::sm_refTbl` `libSysDef.so + 0x000208b8`).
+
+## ILCE-7M3 4.04 build (`TARGET_ILCE7M3_404`, E0871)
+
+[`ilce_7m3/SilentShutterUnlock.mod`](ilce_7m3/SilentShutterUnlock.mod) (1,352 B, SHA-256
+`2a78ae03ee10601f7c29b921562e68c9b4e24bbf2914704d279f9397f8731d9f`, Zig 0.17.1) keeps two of the three parts:
+
+| Part | 4.04 location (`libObj.so`, ref base `0x062c0000`) | Status |
+| --- | --- | --- |
+| ExcMgr bypass hook | `+0xb3f520` (ref VA `0x06dff520`), 12 B `2de9f04104464cf2460000af` (the switch pivot is `0xc046`, not `0xc0b6`); resume `0x06dff52d` | unique match, ported |
+| Strobe-OFF gate | `+0xaee45a` (ref VA `0x06dae45a`), `0xd003` -> `0xe00a`, same 20-byte context as the a6400; preceded by a read of `0x9983` | unique match, ported |
+| DefInh menu grey-out | `libSysDef.so` `DefInh::sm_refTbl` `+0x20794`, 3270 features x 193 words (6159 factors) | **not ported**: the FeatureId / FactorId numbering differs and is not mapped |
+
+ParamIds were checked against the 4.04 `PARAMID_*` name table (`libObj.so` file `0x1200424`, id = `0x9500` + index):
+all a6400 ids match except `PARAMID_EXC_SILENT_SHUTTER_MODE`, which is `0x9f8b` on 4.04 (`0xa013` is
+`PARAMID_EXT_FLASH_WL_MODE_SETTING`). The two ids above `0xc000` (`0xc00d`, `0xc0f1`) have no name table on 4.04 and
+are left out. Without the DefInh part the menu items may stay greyed while Silent Shooting is ON; set the item first,
+then turn Silent Shooting ON. Stills only; no effect on movie recording. Unicorn only, not run on a camera or in QEMU.
+
+```bash
+python mods/silent_shutter_unlock/build_v2_ilce7m3.py           # needs `pip install ziglang pyelftools`
+python -m unittest tests.test_silent_shutter_unlock_ilce7m3      # needs the private 4.04 libObj.so
+```

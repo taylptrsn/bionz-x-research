@@ -6,6 +6,90 @@ current state lives, and how parallel agents divide the work. Research results b
 evidence records and the [qemu-a6700 map page](map/qemu-a6700.md), not here.
 Every tool and its invocation: [A6700_TOOLS.md](A6700_TOOLS.md).
 
+## 0. Repository layout (split of 2026-12-09)
+
+The organisation split the former single repository into sibling repositories
+([AlphaPrism-dev/workspace](https://github.com/AlphaPrism-dev/workspace) lists them in `repos.lock`;
+no Git submodules). For ILCE-6700 work two of them matter:
+
+| Repository | Owns | ILCE-6700 content |
+| --- | --- | --- |
+| [`AlphaPrism-dev/emulators`](https://github.com/AlphaPrism-dev/emulators) | QEMU machines, overlays, patches, plugins | `emulators/qemu-a6700/` (machine and CP sources, `patch_*.py`, `install_machine.sh`, `build_qemu.sh`, `tools/` plugins and panel, its `AGENTS.md`) |
+| [`AlphaPrism-dev/prism-research`](https://github.com/AlphaPrism-dev/prism-research) (this repository) | reverse engineering, evidence, maps, research tools | `tools/research/a6700_*`, `tests/test_a6700_*`, `docs/a6700-cp/`, `docs/A6700_*.md`, `docs/evidence/`, `docs/map/`, the git-ignored `artifacts/a6700-boot/` |
+
+The extraction kept the history and the `emulators/<machine>` prefix, so every
+`emulators/qemu-a6700/...` path in an evidence record or map claim is still valid: read it relative to
+the emulators checkout. The other split repositories (`prism-loader`, `prism-mods`, `devices`,
+`prism-manager`, `look-lab`, `website`) hold no ILCE-6700 simulator code.
+
+**Checkout.** Use the workspace layout on every host that builds or runs QEMU (WSL sees the same
+folders under `/mnt/c`):
+
+```text
+AlphaPrism/                  # git clone https://github.com/AlphaPrism-dev/workspace.git AlphaPrism
+  emulators/                 # git clone https://github.com/AlphaPrism-dev/emulators.git
+  prism-research/            # this repository: a clone, or a link to an existing checkout
+```
+
+`workspace/bootstrap` creates it; `-LinkLocalResearch <existing checkout>` links an existing
+checkout (Windows: directory junction) so its `venv/`, `artifacts/` and Syncthing folder stay where
+they are.
+
+**How the two sides find each other.** Nothing is copied between the repositories.
+
+- Research side: `project_paths.emulators_location()` returns the emulator trees. Order: the host
+  config key `emulators` (`ALPHAPRISM_EMULATORS`, or pinned in
+  `artifacts/.host-state/<platform>/hostconfig.json`; a wrong value is an error), then a sibling
+  clone `../emulators`, then the pre-split `emulators/` directory of this checkout. A linked
+  checkout resolves to its real path, where no sibling exists, so pin the key there:
+  `"emulators": "<path of the emulators checkout>"` (Windows and WSL each have their own file).
+  Tests and `a6700_preflight` use the resolver; the preflight row `emulator sources` names the copy
+  in use and warns when the pre-split copy is used or differs from the checkout.
+- Emulator side: `build_qemu.sh` (plugin output) and `tools/a6700_panel.py` need the research
+  checkout for `artifacts/` and `tools/research/`. Order: `PRISM_RESEARCH_ROOT`, the checkout that
+  contains the emulator directory (pre-split), then a sibling named `prism-research` or
+  `bionz-x-research`. No match is an error.
+
+**Keeping the boundary.** While upstream `prism-research` still tracks `emulators/`, its
+`emulators/qemu-a6700/` is a frozen pre-split copy that nothing builds or tests once the emulators
+checkout is found. Hide it from the working tree so it cannot be edited or read by mistake; the
+index keeps tracking it, so merges from upstream are unaffected:
+
+```sh
+git sparse-checkout init --no-cone
+echo '/*' > .git/info/sparse-checkout
+echo '!/emulators/qemu-a6700/' >> .git/info/sparse-checkout
+git sparse-checkout reapply            # undo: git sparse-checkout disable
+```
+
+After that a tool that finds no emulators checkout fails on the missing path instead of silently
+using old sources. Do not commit emulator code to this repository, and do not commit decompiled
+output, firmware-derived data or evidence records to the emulators repository.
+
+**Where a change goes.**
+
+| Change | Repository |
+| --- | --- |
+| Machine model, device window, opt-in or default-on property, QEMU core patch, TCG plugin, panel | `emulators` |
+| Runner, gate, snapshot ladder, analysis tool, hermetic test | `prism-research` |
+| Evidence record, map claim, FINDINGS, INVENTORY, handoff | `prism-research` |
+
+A change that spans both (for example a new machine property plus its runner option, test and
+record) is two commits and two linked pull requests. Merge order: `emulators` first, then
+`prism-research`, whose record cites the emulators commit that carries the code. Build identity is
+unchanged: a run is a receipt for the QEMU binary it names, and `qemu binary vs sources` in the
+preflight compares that binary with the sources of the copy in use.
+
+**Tests.** A test that needs only the emulator directory (patch scripts on synthetic QEMU files,
+source-contract checks, the panel) lives in the emulators repository under
+`emulators/qemu-a6700/tests/` (`python -m unittest discover -s emulators/qemu-a6700/tests`). A test
+that needs the research tools stays in `tests/` here. The few that compare research tables or
+runners with the machine sources (`test_a6700_default_on`, `test_a6700_mtg_status`,
+`test_a6700_vph_sync`, the window-coverage case of `test_cpmap_domains`) read them through the
+resolver and skip when only the frozen pre-split copy is available, so run this suite in the
+workspace layout after an emulator change and before either pull request. Decompiled output and raw
+evidence never go to the emulators repository.
+
 ## 1. Checklist
 
 1. Run the read-only preflight from the repository root:
@@ -752,6 +836,11 @@ These rules apply exactly as written; the AGENTS file keeps a one-line pointer t
   matching pair rung (auto). Save one pair rung per QEMU build with `--pair-save TAG --snapshot-on link-first-ap-publish`,
   end runs with `--stop-at-epoch X`, and check identity with
   `python -m tools.research.a6700_cosim_snapshot compare COLD LOADED`.
+  **Resume exactness (E9613):** a rung saved by a binary with `patch_rr_cursor.py` carries the round-robin cursor and the
+  vCPU exit flags; with `patch_plugin_vcpu_index.py` the plugin `vcpu=` label is the executing vCPU. Only such rungs resume
+  to the uninterrupted run's gate stream (name, pc, vcpu, icount); older rungs and older logs with `vcpu=` are not comparable.
+  The binary's TB stream was compared with the plugin label fixed, the round-robin schedule traced, the cursor restored: evidence
+  in the E9613 notes (git-ignored artifacts).
 - **Frontier rungs (E9517, opt-in):** a co-sim that stalls at an unknown point leaves its last pre-stall state as a rung if it saves
   rolling pair rungs: `--pair-save TAG --snapshot-at-epoch N --pair-save-every E --pair-keep K` saves `TAG-e<epoch>` every `E` epochs
   and writes rungs for the newest `K` (default 2); with `--load-pair` the first save must be after the loaded epoch. The newest rung

@@ -12,24 +12,25 @@
   "items": [
     {
       "id": "idt-init-vs-dfe",
-      "state": "DECOMPILED",
+      "state": "SPEC_READY",
       "kind": "boundary",
       "evidence": [
         "E0795:ilce-7m3",
         "E0866",
         "E0878",
-        "E0886"
+        "E0886",
+        "E2775"
       ],
       "goal": "Decide whether the IDT init failure and the DFE low-power handshake share a prerequisite or are independent.",
-      "note": "Independent prerequisites: DFE low-power handshake lives in 0x637A75B8 -> pollingWait_Denali_060 0x637A68C4 (cleared by dfe-ddr-lp=on in E0795 run36); IDT Init NG at PA 0x20152000 clears independently when sabin/idt_cam.bin is loaded (run37). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open."
+      "note": "Independent prerequisites: DFE low-power handshake lives in 0x637A75B8 -> pollingWait_Denali_060 0x637A68C4 (cleared by dfe-ddr-lp=on in E0795 run36); IDT Init NG at PA 0x20152000 clears independently when sabin/idt_cam.bin is loaded (run37). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open. E2775 (tests/test_idtdmm_d1c_idt_init_vs_dfe.py, ILCE-6400 2.00 on the accepted 7-binary VM): IDT_Init 0x63b41184 gets PA 0x20152000 from Backup (0x63b4114c), maps it to 0x80152000 with the kernel conversion and succeeds exactly when word[0]&0xffff==0x3d (absent: Init NG + error (6,0,7); present: 9 IDT config calls); it reads only that word and no DFE, FE-DMAC or timer register. pollingWait_Denali_060 0x63782a50(1,0x240000) (only caller 0x63783788 after command 0x66) reads Denali 0xFC01C060 via FE-DMAC channel 5 and succeeds exactly when bits 21:16 are 0x24, else logs a timeout; it never reads the IDT image. Across 8 scenarios (image present/absent x Denali ready/not x order) each outcome depends only on its own input. Declared models: FE-DMAC synchronous copy (status 5, bus+0xFB000000), timer counter 0xF3C300E0."
     }
   ],
   "summary": {
     "total": 1,
     "unmapped": 0,
     "located": 0,
-    "decompiled": 1,
-    "spec_ready": 0,
+    "decompiled": 0,
+    "spec_ready": 1,
     "items": 1
   }
 }

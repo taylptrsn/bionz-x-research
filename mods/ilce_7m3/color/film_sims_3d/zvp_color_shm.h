@@ -30,7 +30,9 @@ extern "C" {
 #define ZVP_COLOR_PROTO_VER         1U
 
 #define ZVP_COLOR_CAP_HOOK_CNT      7U
-#define ZVP_COLOR_LIVE_HOOK_CNT     11U
+/* Table B (0x64725638, 23 pipeline states, index from the selector 0x63b0df3c): 0..10 are the original
+ * hooks, 11..16 cover B[0], B[12], B[13], B[14], B[15], B[20] (E0870: modes 0x400..0x402 run B[0]). */
+#define ZVP_COLOR_LIVE_HOOK_CNT     17U
 #define ZVP_COLOR_EC_DIR_CNT        72U
 #define ZVP_COLOR_MAT_CACHE_CNT     4U
 #define ZVP_COLOR_DIAG_EVENTS_MAX   64U

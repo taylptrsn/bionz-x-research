@@ -1,7 +1,7 @@
 {
   "image_sha256": "40a86215a4a03d30be0f12a492739898c509a5eb221586e774478c545b09bb12",
   "image_bytes": 12740352,
-  "overall_pct": 52.61505343628136,
+  "overall_pct": 52.646616562533865,
   "metrics": {
     "abi": {
       "weight": 0.15,
@@ -24,9 +24,10 @@
     "tags": {
       "weight": 0.15,
       "denominator": 998,
-      "maturity_pct": 25.0,
+      "maturity_pct": 25.210420841683366,
       "states": {
-        "LOCATED": 998
+        "LOCATED": 992,
+        "DECOMPILED": 6
       }
     },
     "functions": {
@@ -109,7 +110,7 @@
       "imports": 3,
       "tags": 13,
       "functions": 10,
-      "maturity_pct": 60.64102564102564
+      "maturity_pct": 66.02564102564102
     },
     {
       "id": "M2C",

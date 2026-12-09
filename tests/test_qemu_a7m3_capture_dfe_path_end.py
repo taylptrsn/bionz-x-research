@@ -121,7 +121,7 @@ class QemuSubmicroMemTests(unittest.TestCase):
             with qtest_machine(root, machine) as (io, _):
                 req = _mem_request(0x200005F0, 0x10) + _mem_request(0, 0)
                 first = sio3_exchange(io, req)
-                self.assertEqual((first[0], first[128]), (0x20, 0x30))
+                self.assertEqual((first[0], first[128]), (0x20, 0x60))
                 second = sio3_exchange(io, _frame(0x21) + _frame(0x61))
                 self.assertEqual(second[:128], _mem_answer(0x200005F0, 0x10, bytes(0x10)))
                 self.assertEqual(second[128:], _mem_answer(0, 0))
@@ -137,8 +137,9 @@ class QemuSubmicroMemTests(unittest.TestCase):
             with qtest_machine(root, machine) as (io, _):
                 sio3_exchange(io, _frame(0x21))
                 sio3_exchange(io, _frame(0x61))
-                sio3_exchange(io, _mem_request(0x20000500, 0x78))
-                sio3_exchange(io, _mem_request(0x20000578, 0x78))
+                idle_a = sio3_exchange(io, _mem_request(0x20000500, 0x78))
+                idle_c = sio3_exchange(io, _mem_request(0x20000578, 0x78))
+                self.assertEqual((idle_a[0], idle_c[0]), (0x20, 0x60))
                 got0 = sio3_exchange(io, _mem_request(0x200005F0, 0x10))
                 got1 = sio3_exchange(io, _mem_request(0, 0))
                 self.assertEqual(got0, _mem_answer(0x20000500, 0x78, bytes(0x78)))

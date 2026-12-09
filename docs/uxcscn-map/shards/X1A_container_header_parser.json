@@ -51,9 +51,10 @@
         "address": "0x005ea0dc",
         "kind": "export",
         "title": "ux::resmgr::ResourceManager::setDatabase",
-        "state": "LOCATED",
+        "state": "DECOMPILED",
         "evidence": [
-          "E0513"
+          "E0513",
+          "E9573"
         ],
         "goal": "Decompile database mount/registration wrapper into 0x0079ec10+.",
         "note": ""
@@ -63,9 +64,10 @@
         "address": "0x005ea334",
         "kind": "export",
         "title": "ux::resmgr::ResourceManager::syncPrefetchTextImage",
-        "state": "LOCATED",
+        "state": "DECOMPILED",
         "evidence": [
-          "E0513"
+          "E0513",
+          "E9573"
         ],
         "goal": "Decompile synchronous text/image prefetch path into 0x007a1a68+.",
         "note": ""
@@ -135,9 +137,10 @@
         "address": "0x00205574",
         "kind": "function",
         "title": "ViewSettingMenuToInstance",
-        "state": "LOCATED",
+        "state": "DECOMPILED",
         "evidence": [
-          "E0511"
+          "E0511",
+          "E9573"
         ],
         "goal": "Decompile ViewSettingMenu lifecycle and layout factory binding.",
         "note": ""

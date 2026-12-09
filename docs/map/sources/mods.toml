@@ -759,9 +759,17 @@ evidence = ["E0841"]
 [[claim]]
 id = "C9133"
 entities = ["mod.loader-v2"]
-status = "verified-offline"
+status = "refuted"
+superseded_by = "C_A7C_LOADER_203"
 text = "In live -M sony-a7c QEMU (ILCE-7C FW 2.03, RECIPE=ilce_7c), mlv2_guard (MLV2_TARGET_A7C_203) installs cleanly into im.elf (188 threads, MLV2_RESULT=0 changed=1), core.bin loads (core_load 8f091d0f, core_init 00000006), and ModsTabLook.mod auto-enables (mod_on/auto_on 04199000) with zero faults; /proc/udm/input reveals S1 (0x002) sits on FRONT(CA) port:6000-0 rather than GPIO P0.1/P1.5, explaining why sony_a6400_shutter_key does not trigger still capture on sony-a7c."
 evidence = ["E0841"]
+
+[[claim]]
+id = "C_A7C_LOADER_203"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "In FW 2.03 QEMU, MLV2_TARGET_A7C_203 installed (MLV2_RESULT=0 changed=1), core initialized and ModsTabLook.mod auto-enabled. E0888 corrects the separate shutter diagnosis in E0841: the guest key at FRONT(CA) 6000-0 has local code 0x002, named KEY_TACT_POWER."
+evidence = ["E0841", "E0888"]
 
 [[claim]]
 id = "C9134"

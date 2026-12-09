@@ -92,6 +92,8 @@ builder whose request has no opcode/unit pair on one base.
 
 ## Shard effect
 
+> **Superseded (2026-12-08, [E2773](2773-idtdmm-e0886-strict-bar-reconciliation.md)):** the shard states and maturity figures below follow the bar before [E0886](0886-tier1-strict-bar-grade-recalibration.md). Under E0886's strict bar the units named here are `DECOMPILED` (static reading of the original code, no runtime replay). The findings themselves are unchanged.
+
 `D2B`: 194 DECOMPILED / 398 SPEC_READY (86.62% -> 86.89%). Overall: 624 items,
 1 LOCATED / 195 DECOMPILED / 428 SPEC_READY, 87.12% -> 87.38%.
 

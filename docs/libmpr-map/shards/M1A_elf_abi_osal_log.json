@@ -1460,6 +1460,7 @@
       "cpp_class": "MprIfLog",
       "state": "DECOMPILED",
       "evidence": [
+        "E2887",
         "E0875",
         "E0882",
         "E0886"
@@ -1472,6 +1473,7 @@
       "cpp_class": "MprIfLog",
       "state": "DECOMPILED",
       "evidence": [
+        "E2887",
         "E0875",
         "E0882",
         "E0886"
@@ -1634,6 +1636,7 @@
       "cpp_class": "MprIfLog",
       "state": "DECOMPILED",
       "evidence": [
+        "E2887",
         "E0875",
         "E0882",
         "E0886"

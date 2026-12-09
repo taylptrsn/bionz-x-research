@@ -91,6 +91,11 @@ static long sc6(long n, long a, long b, long c, long d, long e, long f) {
     return r0;
 }
 
+#ifdef ARRI_CC_KIT
+/* ILCE-7M3: the colour matrix through a cc_out hook kit (mods/ilce_7m3/color/arrivederci_full) */
+#include "arri_cc_kit.h"
+#endif
+
 static uint32_t get(const volatile void *p, int sz, int i) {
     if (sz == 4) return ((const volatile uint32_t *)p)[i];
     if (sz == 2) return ((const volatile uint16_t *)p)[i];
@@ -277,6 +282,9 @@ void arri_life(int on) {
     if (c_wb != 'w' && c_wb != 'a' && c_wb != 'l') c = c_wb;
     else if (c == 'a' && (c_wb == 'w' || c_wb == 'l')) c = c_wb;
 #endif
+#elif defined(ARRI_CC_KIT)
+    (void)legacy;
+    char c = arri_cc_kit(on);
 #else
     /* No verified B8 on this build (BM-3.4): the color swap is compiled out, logged as 'u'. */
     (void)legacy;

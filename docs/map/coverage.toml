@@ -13,8 +13,8 @@ backlog = "docs/mass_research_backlog.md"
 scope = ["#vcdcodec", "#spica", "#dmm-ko", "#idtdmm", "#libmpr"]
 
 [summary]
-delivered = 0
-partial = 14
+delivered = 2
+partial = 12
 untouched = 0
 blocked = 0
 
@@ -122,22 +122,22 @@ id = "U-10"
 map_area = "dmm-idt"
 backlog_area = "#idtdmm"
 backlog_phrase = "`ERR_DMM 0xe0b00` live-view/capture errors on **`sony-a7m3`** (`E0796`)"
-verdict = "partial"
-evidence = ["E0796", "E0864", "E0871"]
-claims = ["DMM11", "DMM13", "DMM24", "DMM25", "DMM35"]
+verdict = "delivered"
+evidence = ["E0796", "E0864", "E0871", "E2781"]
+claims = ["DMM11", "DMM13", "DMM24", "DMM25", "DMM35", "DMM2781M3", "DMM2781M3POST", "DMM2781SYNC7M3", "DMM2781FULL7M3"]
 frontiers = ["F02"]
-gap = "E0864 and E0871 close the requesting consumer (sds_face_mem), D1B 0xF30317C4 read/write sites (3/3 DECOMPILED), and live-view causal chain on sony-a7m3; sony-a7m3 capture-path verification remains open (F02)."
+gap = ""
 
 [[outcome]]
 id = "U-11"
 map_area = "dmm-idt"
 backlog_area = "#idtdmm"
 backlog_phrase = "`ERR_DMM 0xe0b00` live-view/capture errors on **`sony-a7m3`** (`E0796`) and **`sony-a7c`**"
-verdict = "partial"
-evidence = ["E0864"]
-claims = ["DMM24", "DMM26"]
+verdict = "delivered"
+evidence = ["E0864", "E2780", "E2781"]
+claims = ["DMM24", "DMM26", "DMM2780A", "DMM2780B", "DMM2781", "DMM2781M3POST", "DMM2781VDF", "DMM2781COLD7C", "DMM2781SYNC7M3", "DMM2781FULL7M3"]
 frontiers = ["F02"]
-gap = "E0864 observes sony-a7c shooting live view ([VPH] ch51, 164 AllocNew(0xE0B00) hits, 0 ERR_DMM 0xe0b00 LOGB lines); decrypted FW 2.03 DmmConfig.bin and capture-path verification (qemu-a7c:F2) remain open (F02)."
+gap = ""
 
 [[outcome]]
 id = "U-12"

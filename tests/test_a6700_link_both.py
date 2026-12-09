@@ -161,6 +161,39 @@ class BridgeRouterTests(unittest.TestCase):
         self.assertEqual(decision.action, "refuse")
         self.assertEqual(ap.calls, [])
 
+    def test_ap_icdt_cp_dram_write_is_forwarded_inside_the_window(self):
+        # E9594: the data of an AP bank-A q=5 list, one part, CP PA window only.
+        router, ap, cp = self._router()
+        data = bytes(range(256)) * 15
+        body = link.Write(link.Space.CP_DRAM,
+                          (link.WritePart(0x1B800000 + 0xC800, data),))
+        decision = router.handle("ap", body)
+        self.assertEqual((decision.action, decision.target), ("forward", "cp"))
+        self.assertEqual(cp.calls[0][:2], ("write", link.Space.CP_DRAM))
+        self.assertEqual(cp.calls[0][2], ((0x1B80C800, data),))
+        self.assertEqual(link.Write.from_bytes(body.to_bytes()), body)
+
+    def test_ap_icdt_cp_dram_write_outside_the_window_or_multipart_is_refused(self):
+        for parts in (
+                (link.WritePart(0x1B7FFFFF, b"\x00\x01"),),            # straddles the low end
+                (link.WritePart(0x3FFFFFFF, b"\x00\x01"),),            # straddles the high end
+                (link.WritePart(0x0003F820, b"\x00" * 4),),            # a CP ring PA
+                (link.WritePart(0x1B800000, b"\x00" * 4),
+                 link.WritePart(0x1B800010, b"\x00" * 4))):            # two parts
+            router, ap, cp = self._router()
+            decision = router.handle("ap", link.Write(link.Space.CP_DRAM, parts))
+            self.assertEqual(decision.action, "refuse")
+            self.assertIn("CP_DRAM", decision.reason)
+            self.assertEqual(cp.calls, [])
+
+    def test_cp_never_writes_cp_dram_towards_the_ap(self):
+        router, ap, cp = self._router()
+        decision = router.handle("cp", link.Write(
+            link.Space.CP_DRAM, (link.WritePart(0x1B800000, b"\x00" * 4),)))
+        self.assertEqual(decision.action, "refuse")
+        self.assertIn("CP_DRAM", decision.reason)
+        self.assertEqual(ap.calls, [])
+
     def test_cp_read_req_is_refused(self):
         router, ap, cp = self._router()
         decision = router.handle(

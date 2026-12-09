@@ -106,7 +106,7 @@ def main():
         "--name", "Film Sims 3D",
         "--on", "fs3d_life",
         "--off", "fs3d_life",
-        "--bss", "576",
+        "--bss", "768",
         "--action",
         "--hook", f"{HOOK_ADDR}:{HOOK_ORIG}:fs3d_hook_entry",
         "--reloc-layout", str(REF_LAYOUT),
@@ -118,7 +118,9 @@ def main():
     meta = json.loads(pack_out)
     print(json.dumps(meta, indent=2))
     relocs = meta.get("reloc_words", [])
-    assert len(relocs) == 2 and all(r["lib"] == "libObj.so" for r in relocs), f"Unexpected relocs: {relocs}"
+    libs = [r["lib"] for r in relocs]
+    assert len(relocs) == 6 and libs.count("libObj.so") == 2 and libs.count("viewUnified2.so") == 4, \
+        f"Unexpected relocs (want 2 libObj resume words + 4 viewUnified2 PP-read words): {relocs}"
 
     print(f"\nBuilt {mod_out} ({mod_out.stat().st_size} B)")
 

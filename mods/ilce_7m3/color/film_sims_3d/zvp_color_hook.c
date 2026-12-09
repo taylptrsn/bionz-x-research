@@ -788,6 +788,12 @@ DEFINE_LIVE_THUNK(7)
 DEFINE_LIVE_THUNK(8)
 DEFINE_LIVE_THUNK(9)
 DEFINE_LIVE_THUNK(10)
+DEFINE_LIVE_THUNK(11)
+DEFINE_LIVE_THUNK(12)
+DEFINE_LIVE_THUNK(13)
+DEFINE_LIVE_THUNK(14)
+DEFINE_LIVE_THUNK(15)
+DEFINE_LIVE_THUNK(16)
 
 __attribute__((section(".header"), used))
 const zvp_color_header_t zvp_color_header = {
@@ -818,5 +824,11 @@ const zvp_color_header_t zvp_color_header = {
         (uint32_t)(uintptr_t)&thunk_live_8,
         (uint32_t)(uintptr_t)&thunk_live_9,
         (uint32_t)(uintptr_t)&thunk_live_10,
+        (uint32_t)(uintptr_t)&thunk_live_11,
+        (uint32_t)(uintptr_t)&thunk_live_12,
+        (uint32_t)(uintptr_t)&thunk_live_13,
+        (uint32_t)(uintptr_t)&thunk_live_14,
+        (uint32_t)(uintptr_t)&thunk_live_15,
+        (uint32_t)(uintptr_t)&thunk_live_16,
     },
 };

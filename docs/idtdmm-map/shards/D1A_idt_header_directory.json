@@ -22,10 +22,12 @@
         "E0795:ilce-7m3",
         "E0871",
         "E0872",
-        "E0878"
+        "E0878",
+        "E0886",
+        "E2776"
       ],
       "goal": "Confirm the load address and mapping window of idt_cam.bin in the a6400 recipe.",
-      "note": "E0795 pins PA 0x20152000; E0871 decodes 0x63b41356..0x63b4138c (calling validator 0x63b41270 on [r4]=0x20152000 and logging '[IDT]: IDT : Init NG : address = %x' 0x63f774df / 0x63f86c06 on -1). E0872 corrects 0x63b41270 (IDT TOP state-machine table lookup 0x63e3bfa0[state*4+cmd], not IDT validator) and traces 0x63b4114c (0x635dd754(0xfa0074)) -> 0x63b41158 (0x635dd834 pa_to_va) -> 0x63b41184 IDT_Init."
+      "note": "E0795 pins PA 0x20152000; E0871 decodes 0x63b41356..0x63b4138c (calling validator 0x63b41270 on [r4]=0x20152000 and logging '[IDT]: IDT : Init NG : address = %x' 0x63f774df / 0x63f86c06 on -1). E0872 corrects 0x63b41270 (IDT TOP state-machine table lookup 0x63e3bfa0[state*4+cmd], not IDT validator) and traces 0x63b4114c (0x635dd754(0xfa0074)) -> 0x63b41158 (0x635dd834 pa_to_va) -> 0x63b41184 IDT_Init. E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open. E2776 replays the path on the ILCE-6400 2.00 7-binary VM: Backup item 0x00fa0074 (ORIL +0x2e0, backup.ko) reads CX62600_UC2.bin word 0xb4dc0 = 0x20152000 (patching it moves the address; the copies at 0xb4ddc/0xb4df8 are not read); the +0x304 thunk 0x635dd834 is arch_phys_to_noncache 0x6011f130 (not pa_to_va), which accepts the PA only because the kemco.txt memrsv=704M@0x14000000:uc reserve lowers lim0 to 0x14000000. The whole 0x2b190-byte image (PA 0x20152000..0x2017d18f) is uncached (cachetype 0x12) at VA PA+0x60000000; with the vmlinux.bin limits the conversion returns 0."
     },
     {
       "id": "idt-header-words",
@@ -38,14 +40,15 @@
         "E0795:ilce-7m3",
         "E0849",
         "E0872",
-        "E2759"
+        "E2759",
+        "E2777"
       ],
       "goal": "Name the 32 header words and their mode meaning, starting with the `0x003D` TOP rule: word 0 reads `0xB03B003D`, size at `+0x18` (`0x2B190`), directory at `+0x1c` (`0x2B080`).",
-      "note": "E0849 records all 32 header words across ILCE-6400 2.00, ILCE-7M3 4.04, and ZV-1 2.01 (identical 0x80-byte header: +0x00 0xB03B003D, +0x08 0x20000004 slot-0 tag, +0x0C/+0x14 0x910, +0x18 total size 0x2B190, +0x1C directory offset 0x2B080, +0x7C 0xAFCD900F) and confirms zero references in ILCE-6400 av-cam.bin. Semantic field names for +0x20..+0x7C remain open until a consumer is decoded. E0872 decodes 0x63b41158/0x63b41184: av-cam.bin calls 0x635dd834 (pa_to_va), reads word[0] (0xB03B003D) and checks word[0]&0xffff==0x003d; av-cam.bin and nflasha3_unpacked contain zero reads of +0x18 (0x2b190) or +0x1c (0x2b080), so consumer header-field decode remains open (kept LOCATED). E2759 checks roles for 19 of the 32 top-header words (+0x00, +0x04 group bits = OR of all blocks, +0x08..+0x24, +0x30..+0x3C table-end copies, +0x40..+0x4C top segment attributes, +0x70 group-bit union) and corrects E0849: the header region is +0x10 = 0x280 bytes, not 0x80. +0x04 low half, +0x28, +0x2C and 11 shared constant words have no known role (kept LOCATED)."
+      "note": "E0849 records all 32 header words across ILCE-6400 2.00, ILCE-7M3 4.04, and ZV-1 2.01 (identical 0x80-byte header: +0x00 0xB03B003D, +0x08 0x20000004 slot-0 tag, +0x0C/+0x14 0x910, +0x18 total size 0x2B190, +0x1C directory offset 0x2B080, +0x7C 0xAFCD900F) and confirms zero references in ILCE-6400 av-cam.bin. Semantic field names for +0x20..+0x7C remain open until a consumer is decoded. E0872 decodes 0x63b41158/0x63b41184: av-cam.bin calls 0x635dd834 (pa_to_va), reads word[0] (0xB03B003D) and checks word[0]&0xffff==0x003d; av-cam.bin and nflasha3_unpacked contain zero reads of +0x18 (0x2b190) or +0x1c (0x2b080), so consumer header-field decode remains open (kept LOCATED). E2759 checks roles for 19 of the 32 top-header words (+0x00, +0x04 group bits = OR of all blocks, +0x08..+0x24, +0x30..+0x3C table-end copies, +0x40..+0x4C top segment attributes, +0x70 group-bit union) and corrects E0849: the header region is +0x10 = 0x280 bytes, not 0x80. +0x04 low half, +0x28, +0x2C and 11 shared constant words have no known role (kept LOCATED). E2777: the CPU reads only word 0; the whole image is handed to the IDT block register 0xF3030030, so the header words are consumed by that block, not by CPU code (kept LOCATED: words still unnamed)."
     },
     {
       "id": "idt-section-directory",
-      "state": "DECOMPILED",
+      "state": "SPEC_READY",
       "kind": "file_offset",
       "offset": "0x2b080",
       "entries": 68,
@@ -54,17 +57,19 @@
         "E0795:ilce-7m3",
         "E0849",
         "E0872",
-        "E2759"
+        "E2759",
+        "E2777"
       ],
       "goal": "Identify what each of the 68 directory slots (37 non-zero) points at and how sections load.",
-      "note": "E0849 verifies all 68 directory slots across ILCE-6400 2.00, ILCE-7M3 4.04, and ZV-1 2.01: 37 non-zero 0x80-aligned offsets partition [0x980, 0x2B080) contiguously, each sub-header carries word[0]&0xFFFF==0x003D and word[2]==0x20000004|(slot<<8), and only Slot 15 (0x10F00..0x11B80, 3,200 B) differs between ILCE-6400/ILCE-7M3 and ZV-1. Consumer load semantics remain open. E0872 confirms zero references to +0x2b080 or 0x20152000 in av-cam.bin and nflasha3_unpacked (directory is consumed outside av-cam.bin, e.g. Sabin/DSP; kept LOCATED). E2759 decodes every one of the 37 sections plus the top block with tools/research/idt_cam_container.py (fail-closed): three header classes (top 0xB03B, A 0xB033 x6, B 0xB01F x31), header-region length +0x10, block length +0x14 = align16(header region + segment sizes), segment table at +0x20/+0x24 with kind-1 and kind-2 size descriptors (kind-2 size = 3 x count), 60 segments holding 0x28270 payload bytes, 0x2E fill to the next 0x80 boundary. Payload meaning and the copying consumer remain open."
+      "note": "E0849 verifies all 68 directory slots across ILCE-6400 2.00, ILCE-7M3 4.04, and ZV-1 2.01: 37 non-zero 0x80-aligned offsets partition [0x980, 0x2B080) contiguously, each sub-header carries word[0]&0xFFFF==0x003D and word[2]==0x20000004|(slot<<8), and only Slot 15 (0x10F00..0x11B80, 3,200 B) differs between ILCE-6400/ILCE-7M3 and ZV-1. Consumer load semantics remain open. E0872 confirms zero references to +0x2b080 or 0x20152000 in av-cam.bin and nflasha3_unpacked (directory is consumed outside av-cam.bin, e.g. Sabin/DSP; kept LOCATED). E2759 decodes every one of the 37 sections plus the top block with tools/research/idt_cam_container.py (fail-closed): three header classes (top 0xB03B, A 0xB033 x6, B 0xB01F x31), header-region length +0x10, block length +0x14 = align16(header region + segment sizes), segment table at +0x20/+0x24 with kind-1 and kind-2 size descriptors (kind-2 size = 3 x count), 60 segments holding 0x28270 payload bytes, 0x2E fill to the next 0x80 boundary. Payload meaning and the copying consumer remain open. E2777 replays IDT_Init on the 7-binary VM past the header check: the image PA goes to 0x63cd2e04 -> 0x63779354, which programs the IDT block at 0xF3030000 (+0x04 bit0 clear, +0x00 bit0 set, +0x08=0x80000000, +0x30=image PA via 0x63779288, +0x04 bit0 set), then clears +0x1000..+0x17fc and writes +0x104..+0x608. The CPU reads only image word 0 and page +0x00/+0x04 (bit RMW): no status poll, no CPU-side section loader; +0x30 follows the Backup word. Direct callers: 0x63779288 <- 0x6377938a, 0x63779354 <- 0x63cd2e04 <- 0x63b4122a. The sections are read by the IDT block (hardware, not modelled)."
     }
   ],
   "summary": {
     "total": 3,
     "unmapped": 0,
     "located": 1,
-    "decompiled": 1,
-    "spec_ready": 1
+    "decompiled": 0,
+    "spec_ready": 2,
+    "items": 3
   }
 }

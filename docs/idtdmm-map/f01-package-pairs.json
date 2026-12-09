@@ -1,0 +1,18 @@
+{
+  "bodies": [
+    {
+      "name": "ILCE-6400A 1.01",
+      "module": "firmware/extracted_a6400a_v101/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked/kmod/dmm.ko",
+      "module_sha256": "4560112c05abeb5588950c9adac5a0bb5fc4cbb13cd44bdf8ad46a904ce14f01",
+      "config": "firmware/extracted_a6400a_v101/firmware.tar_unpacked/0800_appli/setting/DmmConfig.bin",
+      "config_sha256": "3e68b4f482ba24fceea1b572c8e2c5ee132f3fdd93ade64e634df47448bd3abd"
+    },
+    {
+      "name": "ILCE-7C 2.03",
+      "module": "firmware/extracted_a7c_v203/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked/kmod/dmm.ko",
+      "module_sha256": "9c32df85c8f5d5fe56fd7c4b930f1f8ee27085d1a3c2b313668765d846ab04ba",
+      "config": "firmware/extracted_a7c_v203/firmware.tar_unpacked/0800_appli/setting/DmmConfig.bin",
+      "config_sha256": "787215e2754f070d35ae51ae5dba25f082274e93e8482722fcf6bee8f121b985"
+    }
+  ]
+}

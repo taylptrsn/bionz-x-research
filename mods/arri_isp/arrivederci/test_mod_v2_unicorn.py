@@ -7,6 +7,7 @@ its lifecycle entry against emulated /dev/mem pages. Checks: ON/OFF from stock a
 previous (legacy) matrix recognized in both directions, foreign content left alone, repeated ON,
 and every byte around the two targets unchanged.
 """
+import hashlib
 import re
 import struct
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 import unicorn as uc
 from unicorn import arm_const as A
 
+A7M3_V3_PACK_SHA = "82b17130b4e92ec0e7315a4803762d0128a851915cfd23de255e524878f5eac2"
 B = Path(sys.argv[1])
 mod = (B / "Arrivederci.mod").read_bytes()
 magic, ver, flags, name, code_size, fnv, bss, on_off, off_off, hooks = struct.unpack_from("<III32s6I", mod)
@@ -154,18 +156,23 @@ on_log_sabin = "m" if embedded else "n"
 l3_w = "w" if ref_embedded else "n"
 l3_a = "a" if ref_embedded else "n"
 if IS_A7M3:
-    case("ON from stock", 1, g_stock, c_stock, g_arri, c_stock,
-         "arrivederci on=1 gamma=u color=n sabin=n lut3d=n" if False else "arrivederci on=1 gamma=w color=u sabin=n lut3d=n")
-    case("OFF from ARRI", 0, g_arri, c_stock, g_stock, c_stock,
-         "arrivederci on=0 gamma=w color=u sabin=n lut3d=n")
-    case("ON over legacy gamma", 1, g_old, c_stock, g_arri, c_stock,
-         "arrivederci on=1 gamma=l color=u sabin=n lut3d=n")
-    case("OFF from legacy gamma", 0, g_old, c_stock, g_stock, c_stock,
-         "arrivederci on=0 gamma=l color=u sabin=n lut3d=n")
-    case("repeated ON", 1, g_arri, c_stock, g_arri, c_stock,
-         "arrivederci on=1 gamma=a color=u sabin=n lut3d=n")
-    case("OFF leaves foreign gamma", 0, g_arri[:-2] + b"\0\0", c_stock, g_arri[:-2] + b"\0\0", c_stock,
-         "arrivederci on=0 gamma=x color=u sabin=n lut3d=n")
+    # The pack ships the GCC build from Ivica's v3 tester pack (82b17130..., 1140 B, camera receipt
+    # "gamma=w color=n" ON and OFF, sesion-17): its source predates the 'u' colour code, so it logs
+    # color=n. Every other ILCE-7M3 build logs color=u. Both write only record 31.
+    a7c = "n" if hashlib.sha256(mod).hexdigest() == A7M3_V3_PACK_SHA else "u"
+    for label, on, grec, want_g, code_ in (
+            ("ON from stock", 1, g_stock, g_arri, "w"),
+            ("OFF from ARRI", 0, g_arri, g_stock, "w"),
+            ("ON over legacy gamma", 1, g_old, g_arri, "l"),
+            ("OFF from legacy gamma", 0, g_old, g_stock, "l"),
+            ("repeated ON", 1, g_arri, g_arri, "a"),
+            ("repeated OFF", 0, g_stock, g_stock, "a"),
+            ("ON leaves foreign gamma", 1, g_stock[:-2] + b"\0\0", g_stock[:-2] + b"\0\0", "x"),
+            ("OFF leaves foreign gamma", 0, g_arri[:-2] + b"\0\0", g_arri[:-2] + b"\0\0", "x")):
+        case(label, on, grec, c_stock, want_g, c_stock,
+             f"arrivederci on={on} gamma={code_} color={a7c} sabin=n lut3d=n")
+        # RAM-only, gamma only: the build maps exactly one page (record 31) and nothing else.
+        assert mapped == [GAMMA_PA >> 12], (label, [hex(x) for x in mapped])
     print("ALL ARRIVEDERCI ILCE-7M3 CHECKS PASSED (base %#x)" % BASE)
     sys.exit(0)
 if IS_A6400_8257:

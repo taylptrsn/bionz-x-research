@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Same-length edit of the launcher script embedded in an ILCE-7M3 4.04 USB-to-RAM libJit.so.
 
-The colour mods (Arrivederci, FilmSims3D, RecipeLab) change the same colour pipeline and must not run
+The colour mods (Arrivederci, FilmSims3D, RecipeLab, SLog3Ext) change the same colour pipeline and must not run
 together. core.bin already keeps at most one mod of a folder ON (enabling one switches the others OFF), so
-the launcher moves those three into /tmp_bt/mods/Color/, and its failure cleanup removes that folder.
+the launcher moves those four into /tmp_bt/mods/Color/, and its failure cleanup removes that folder.
 This is the edit made to tools/native_camera/mlv2/ram_launch_ilce7m3_usb.sh, applied to an already built
 libJit.so: the script lives in a fixed-size array, so the header comment is shortened by exactly the bytes
 the edit adds and nothing else in the ELF moves.
@@ -21,7 +21,7 @@ done
 NEW_LOOP = b'''for item in *.mod; do
     [ -f "$item" ] || continue
     d=$mods
-    case "$item" in Arrivederci.mod|FilmSims3D.mod|RecipeLab.mod) d=$mods/Color; "$bb" mkdir -p "$d" ;; esac
+    case "$item" in Arrivederci.mod|FilmSims3D.mod|RecipeLab.mod|SLog3Ext.mod) d=$mods/Color; "$bb" mkdir -p "$d" ;; esac
     "$bb" mv -f "$item" "$d/$item"
 done
 '''

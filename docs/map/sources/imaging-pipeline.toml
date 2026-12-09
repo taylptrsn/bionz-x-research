@@ -4071,8 +4071,8 @@ summary = "The two closed-set user-space geometry gates in libmpr.so (the 13-val
 id = "C424"
 entities = ["img.opengate-user-space-gates"]
 status = "verified-offline"
-text = "OpenGateA1 hooked two unreachable libmpr.so functions: captured +0x8612AC (updater +0x87072C) writes the video-track hdlr name 'Video Media Handler' and captured +0x8615F4 (+0x870A74) writes the avc1 sample-entry compressor name 'AVC Coding'. Neither writes a width or height, neither has any direct bl caller, and neither entry address occurs anywhere as a 32-bit pointer, so no recording path could reach them; this refutes the E0757 hypothesis that they are the XAVC S tkhd/stsd dimension writers and explains the missing HOOK lines."
-evidence = ["E0795:a6400-libmpr"]
+text = "OpenGateA1 targeted the video handler-name helper at updater 0x87072C and sample-entry setup at 0x870A74. E0795 observed no direct BL callers to either entry. Tail branches at 0x858260 and 0x8582AA reach the respective helpers. The latter also stages two input halfwords for the mode-5 visual descriptor. Whether live XAVC S recording uses that path remains open."
+evidence = ["E0795:a6400-libmpr", "E2894"]
 
 [[claim]]
 id = "C425"
@@ -4401,15 +4401,15 @@ evidence = ["E0813:a6400"]
 id = "C0813-2"
 entities = ["img.opengate-user-space-gates"]
 status = "verified-offline"
-text = "Capstone disassembly and cross-build translation of all 7 tkhd (0x746b6864) literal sites in ILCE-6400 2.00 libmpr.so (updater 40a86215... -> captured bb31351c..., -0xF480) shows E0803's active writers +0x7F4FF4 (+0x7E5B74) and +0x82F258 (+0x81FDD8) belong to the 0x7Fxxxx..0x83xxxx MP4 box module, where +0x837238 (+0x827DB8, callers 0x7F9736 and 0x8306E0) builds the 0x54/0x60-byte tkhd box and calls +0x836FA4 (+0x827B24, unique 16-byte PIC prologue 2de9f04fb7b004af4ff000084ff00009), which serializes 16.16 width [r5+0x5C] and height [r5+0x60] into big-endian offsets +0x24 and +0x28."
-evidence = ["E0813:a6400", "E0803"]
+text = "Capstone disassembly and cross-build translation of all 7 tkhd (0x746b6864) literal sites in ILCE-6400 2.00 libmpr.so (updater 40a86215... -> captured bb31351c..., -0xF480) shows E0803's active writers +0x7F4FF4 (+0x7E5B74) and +0x82F258 (+0x81FDD8) belong to the 0x7Fxxxx..0x83xxxx MP4 box module, where +0x837238 (+0x827DB8, callers 0x7F9736 and 0x8306E0) builds the tkhd box with a 0x54/0x60-byte payload and calls +0x836FA4 (+0x827B24, unique 16-byte PIC prologue 2de9f04fb7b004af4ff000084ff00009), which serializes 16.16 width [r5+0x5C] and height [r5+0x60] as big-endian words at matrix-relative offsets +0x24 and +0x28."
+evidence = ["E0813:a6400", "E0803", "E2881"]
 
 [[claim]]
 id = "C8106"
 entities = ["img.opengate-user-space-gates"]
 status = "verified-offline"
-text = "Bounded Unicorn execution of libmpr.so tkhd payload serializer +0x836FA4 (updater 40a86215...) and +0x827B24 (captured bb31351c...) with stubbed box I/O helpers emits exact 84-byte (0x54) tkhd boxes with big-endian 16.16 dimensions 0654000004380000 (1620x1080) and 0ca8000008700000 (3240x2160) at offsets +0x24/+0x28 (4/4 PASS); E0753's dd8f8d0c 4K output descriptor tables (0xAC 0x03E11D28, 0x34 0x03E11890, 0xA0 0x03E0E664, 0x1A4 0x03E0F384) are cross-mapped to 90d515cf."
-evidence = ["E0814", "E0753"]
+text = "Bounded Unicorn execution of libmpr.so tkhd payload serializer +0x836FA4 (updater 40a86215...) and +0x827B24 (captured bb31351c...) with stubbed box I/O helpers emits 84-byte (0x54) version 0 tkhd payloads with big-endian 16.16 dimensions 0654000004380000 (1620x1080) and 0ca8000008700000 (3240x2160) at payload offsets +0x4C/+0x50 (4/4 PASS); E0753's dd8f8d0c 4K output descriptor tables (0xAC 0x03E11D28, 0x34 0x03E11890, 0xA0 0x03E0E664, 0x1A4 0x03E0F384) are cross-mapped to 90d515cf."
+evidence = ["E0814", "E0753", "E2881"]
 
 [[frontier]]
 id = "F04"

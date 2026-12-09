@@ -21,24 +21,26 @@
         "E0796",
         "E0871",
         "E0878",
-        "E0886"
+        "E0886",
+        "E2774"
       ],
       "goal": "Model the RCRAW/IDT page rule and its readable registers.",
-      "note": "E0871 locates 9 0xF3030000 literal sites in both ILCE-6400 (0x63778e20..9278) and ILCE-7M3 (0x6379d6a0..dc04); page rule must allow read-back (E0796). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open."
+      "note": "E0871 locates 9 0xF3030000 literal sites in both ILCE-6400 (0x63778e20..9278) and ILCE-7M3 (0x6379d6a0..dc04); page rule must allow read-back (E0796). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open. E2774: on the 7-binary VM, 0x63b3bc9c requests unit 0x346 and writes its granted base 0x17AE3000 to 0xF303159C, and the IDT register +0x17C4 replays (see rcraw-idt-register). The page 0xF3030000-0xF3031FFF has about 150 literal references to dozens of registers; only these two are replayed, so the page rule stays open."
     },
     {
       "id": "rcraw-idt-register",
-      "state": "DECOMPILED",
+      "state": "SPEC_READY",
       "kind": "mmio_register",
       "address": "0xF30317C4",
       "evidence": [
         "E0796",
         "E0871",
         "E0878",
-        "E0886"
+        "E0886",
+        "E2774"
       ],
       "goal": "Define the write/read contract of the IDT buffer-address register.",
-      "note": "E0871 decodes 5 0xF30317C4 sites on both ILCE-6400 and ILCE-7M3, including str r0,[r3] write (0x63b3aa3e / 0x63b52d46) and ldr r3,[r3] read-back (0x63b37f46). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open."
+      "note": "E0871 decodes 5 0xF30317C4 sites on both ILCE-6400 and ILCE-7M3, including str r0,[r3] write (0x63b3aa3e / 0x63b52d46) and ldr r3,[r3] read-back (0x63b37f46). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open. E2774 (tests/test_idtdmm_d1b_seven_binary_register.py, on the accepted 7-binary VM of the S2D closure tests): av-cam 0x63b3aa14 sends AllocUnitNew for unit 0x20600 through ORIL slot 176 to the real dmm.ko dmm_direct_call; dmm.ko's timer requests (queue 0x910042, request 0x20) are answered by the real utimer.ko; no slot stub is hit. Contract: the first call writes the granted base 0x16796000 to 0xF30317C4 exactly once, keeps a copy at 0x643D17D8 and returns 1; a second call makes no access; 0x63b37f3c reads 0xF30317C4 back into out[0]. The harness serves memzero/memset/memcpy, spin lock/unlock and the hardware clock (hwtimer_read_clock_cpu); the clock is a declared input and three clock behaviours give the same register outcome. Earlier cold-slice stop at osal_snd_sync_direct is kept in E2774 as history."
     },
     {
       "id": "vph-ch51-buffers",
@@ -55,18 +57,19 @@
         "E0870",
         "E0871",
         "E0878",
-        "E0886"
+        "E0886",
+        "E2774"
       ],
       "goal": "Derive the YUV layer geometry and buffer layout behind VPH channel 51.",
-      "note": "Extents 0038/0039 under root 0005, 0x12C000 each (E0796); live QEMU /proc/udm/dmm_units confirms h=0x0479 unit 0x296 at PA 0x14e90000 (0x10a400 B, 01b2 < 0038 < 0005) (E0870). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open."
+      "note": "Extents 0038/0039 under root 0005, 0x12C000 each (E0796); live QEMU /proc/udm/dmm_units confirms h=0x0479 unit 0x296 at PA 0x14e90000 (0x10a400 B, 01b2 < 0038 < 0005) (E0870). E0886 strict-bar recalibration: static ARM disassembly complete; replayable runtime contract open. E2774: the original dmm.ko dmm_unit_ctrl_Alloc/Open in Unicorn (cold-module slice, no supplied behaviour) places unit 0x296 at 0x14E90000 + 0x10A400 (handle 0x405), equal to the live QEMU row of E0870. The YUV layer geometry is still not derived."
     }
   ],
   "summary": {
     "total": 3,
     "unmapped": 0,
     "located": 0,
-    "decompiled": 3,
-    "spec_ready": 0,
+    "decompiled": 2,
+    "spec_ready": 1,
     "items": 3
   }
 }

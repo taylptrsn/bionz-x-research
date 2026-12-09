@@ -80,6 +80,7 @@ is only written under `--unimp`.
 | --- | --- | --- |
 | a6700_link | `venv/bin/python -m tools.research.a6700_link` | Library. Transport-agnostic AP to CP link protocol for the simulator. |
 | a6700_link_harness | `venv/bin/python -m tools.research.a6700_link_harness <dir> [--side {ap,cp,both}] [--peer {fake,protocol}] [--ap-extra ARGS] [--cp-extra ARGS] [--dry-run] ...` | CLI. Repeatable host harness for the typed AP to CP socket link. `--ap-extra`/`--cp-extra` pass runner gates (`--stall-after`, `--stop-on-uart`, ...). E9413 pair snapshots (lockstep): `--pair-save TAG --snapshot-at-epoch N|--snapshot-on EVENT` saves AP+CP at the first quiescent boundary (rung `artifacts/a6700-boot/snapshots/cosim/TAG/`), `--load-pair TAG` or auto start from the latest matching rung (`--cold REASON`, `--require-snapshot`), `--stop-at-epoch X` ends at boundary X. |
+| a6700_cosim.sh | `QBIN=<E9605+ binary> tools/research/a6700_cosim.sh NAME BUDGET_S [harness args]` | Canonical lockstep co-sim launcher (E9605). Hardware models are default on in the binary; it passes only the run inputs, the co-sim port counts and the stand-ins you add (`AP_STANDINS`, `CP_MORE`), with `LEGACY_RUNG_QEMU` for rungs saved before the flip (`A6700_REBIND_DROPPED_OPTS` / `A6700_REBIND_DROPPED_CP_ARGS`). Env: `A6700_PY`, `A6700_RUNS`, `A6700_PAIR_ROOT`, `GATES=1` + `A6700_GATE_PLUGIN`/`CP_GATES`/`AP_GATES`. |
 | a6700_cosim_snapshot | `venv/bin/python -m tools.research.a6700_cosim_snapshot {list [--root DIR], compare COLD LOADED}` | CLI + library (E9413). Pair identity, quiescence proof, boundary saver, rung manifest/verify/select for the link harness; `compare` prints the identity table (icounts at the last epoch, trace digest after the rung, UART segments; exit 0 when identical). Tests: `tests/test_a6700_cosim_snapshot.py`. |
 | a6700_cp_dmac | `venv/bin/python -m tools.research.a6700_cp_dmac` | Library. Fail-closed reference model of the CP-side PCIe DMAC (`0xF6780000`). |
 | a6700_cp_backup_overlay | `venv/bin/python -m tools.research.a6700_cp_backup_overlay {make,check} ...` | CLI. Derived CP config-blob inputs for the CAM_INIT Backup overlay. |
@@ -147,3 +148,25 @@ UVC work) or are generic. Check each module's docstring before use for `sony-a67
 | qemu_uvc_smoke | `venv/bin/python -m tools.research.qemu_uvc_smoke` | Offline QEMU UVC smoke test using captured firmware and the standalone UVC module. |
 | qemu_wbi_media_flows | `venv/bin/python -m tools.research.qemu_wbi_media_flows` | Headless QEMU WBI playback, format, still-capture and movie-recording runner. |
 | qemu_zve10_menu | `venv/bin/python -m tools.research.qemu_zve10_menu` | Adapted ZV-E10 menu experiment on the upstream sony-a6400 board. |
+
+## Interactive panel (E9608, not evidence)
+
+| Tool | Invocation | Purpose |
+| --- | --- | --- |
+| a6700_panel | `python3 emulators/qemu-a6700/tools/a6700_panel.py [--port 8643] [--runs DIR] [--pair-root DIR] [--qbin PATH] [--py PATH]` | Interactive. Browser panel (WSL, 127.0.0.1 only; open `http://localhost:8643` from Windows): the screen from the display-scanout tap files, co-sim start/stop/attach from the pair rungs or cold, and harness and UART log tails. |
+
+- **Interactive only.** Its runs are ordinary `a6700_cosim.sh` co-sims; the screen is a read-only view of the tap
+  files. No stop claim, rung or record comes from the panel. Observer-free evidence runs stay with `a6700_run` and
+  `a6700_cosim.sh` (E9211).
+- **Screen.** The tap (`display-scanout=on,scanout-dir=...`, E9271) updates per guest GPE draw, not per displayed frame.
+  The view stops at `scanout-max-frames`. The panel reads the newest complete `surf*-c*-draw*.raw/.json` pair. It never
+  opens QMP: QEMU serves one QMP client, and the harness owns the AP socket for its lockstep clock (E9608 test). So
+  `screendump` is not used here.
+- **Keys.** None live. The ILCE-6700 has no QMP key device. Hardware keys are the `ap-keys=<file>` schedule (E9448),
+  read once at machine init. The panel's key buttons are disabled; a run can take an `ap_keys` file under the
+  repository keys folder or the run root.
+- **Starts.** A rung and the tap cannot be combined: the tap adds options that change the rung identity, so the harness
+  refuses the rung (E9608). Use a cold start with the tap, or untick it for a rung.
+- **Stops.** Stop sends SIGTERM to the harness runner whose argv names the run directory; the runner stops its QEMU.
+  QEMU is never killed by name.
+- Hermetic tests: `venv/bin/python -m unittest tests.test_a6700_panel -q`.

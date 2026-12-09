@@ -79,6 +79,19 @@ class ToolbarActions(unittest.TestCase):
 
 
 class RearControls(unittest.TestCase):
+    def test_full_press_sequences_both_contacts_on_the_a7c(self):
+        from rear_panel import press_control
+        for model, codes, hold in (("ilce_7c", ["s", "spc"], 600), ("ilce_6400", ["spc"], 180)):
+            with self.subTest(model=model):
+                qmp = Mock()
+                qmp.command.return_value = model
+                press_control(qmp, "shutter-full")
+                self.assertEqual(qmp.command.call_count, 2)
+                qmp.command.assert_any_call("qom-get", path="/machine", property="camera-model")
+                qmp.command.assert_called_with("send-key", keys=[
+                    {"type": "qcode", "data": code} for code in codes
+                ], **{"hold-time": hold})
+
     def test_wheel_and_lever_bypass_the_timed_key_queue(self):
         from rear_panel import press_control
         for name, qcode in (("wheel-left", "bracket_left"), ("wheel-right", "bracket_right"),

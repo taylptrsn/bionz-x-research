@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from project_paths import PROJECT_ROOT, host_config, host_platform
+from project_paths import PROJECT_ROOT, emulator_dir, emulators_location, host_config, host_platform
 from tools.research import a6700_run as run
 from tools.research.ghidra_mcp import (A6700_SERVERS, JAVA_FALLBACK_MIN, ghidra_java_min,
                                        installed_jdks, instance_info, resolve_java)
@@ -42,8 +42,9 @@ GIB = 1024 ** 3
 DISK_WARN, DISK_FAIL = 20 * GIB, 4 * GIB
 ANALYSIS = run.BOOT / "analysis"
 HANDOFF = PROJECT_ROOT / "docs" / "a6700-cp" / "NEXT_SESSION.md"
-MACHINE_SOURCES = tuple(PROJECT_ROOT / "emulators" / "qemu-a6700" / "hw" / "arm" / name
-                        for name in ("sony-a6700.c", "sony-a6700-cp.c"))
+MACHINE_NAMES = ("sony-a6700.c", "sony-a6700-cp.c")
+IN_TREE_EMULATOR = PROJECT_ROOT / "emulators" / "qemu-a6700"
+MACHINE_SOURCES = tuple(emulator_dir("qemu-a6700") / "hw" / "arm" / name for name in MACHINE_NAMES)
 STATUS_ORDER = ("PASS", "WARN", "FAIL")
 ANALYSIS_MODULES = ("unicorn", "capstone", "elftools")
 JAVA_MIN = JAVA_FALLBACK_MIN  # used only if the Ghidra install declares no application.java.min
@@ -233,10 +234,32 @@ def check_binary_age(binary: Path) -> Check:
                  "<src> <private-dir>) and pass QBIN, or confirm with strings <binary> | rg <flag>")
 
 
+def check_emulator_sources(location=None, in_tree: Path = IN_TREE_EMULATOR) -> Check:
+    """Which copy of the machine sources the tools read (split layout: AlphaPrism-dev/emulators)."""
+    name = "emulator sources"
+    directory, kind = location or emulators_location()
+    machine = directory / "qemu-a6700"
+    if not (machine / "hw" / "arm" / MACHINE_NAMES[0]).is_file():
+        return Check(name, "FAIL", f"no sony-a6700 machine sources under {machine}")
+    if kind == "in-tree":
+        return Check(name, "WARN",
+                     f"{rel(machine)} (pre-split copy); emulator changes land in AlphaPrism-dev/emulators:\n"
+                     "clone it beside this checkout (docs/A6700_SESSION_SETUP.md, repository layout)")
+    stale = [n for n in MACHINE_NAMES
+             if (in_tree / "hw" / "arm" / n).is_file()
+             and (in_tree / "hw" / "arm" / n).read_bytes() != (machine / "hw" / "arm" / n).read_bytes()]
+    if stale:
+        return Check(name, "WARN",
+                     f"{machine} ({kind}); the pre-split copy {rel(in_tree)} differs "
+                     f"({', '.join(stale)}):\n"
+                     "it is not built or tested, edit only the emulators checkout")
+    return Check(name, "PASS", f"{machine} ({kind})")
+
+
 def check_inputs() -> list[Check]:
     emmc_src = "A6700_EMMC" if "A6700_EMMC" in os.environ else "default"
     bk_src = "A6700_BACKUP" if "A6700_BACKUP" in os.environ else "default"
-    checks = [check_file("qemu binary", run.QBIN), check_binary_age(run.QBIN),
+    checks = [check_emulator_sources(), check_file("qemu binary", run.QBIN), check_binary_age(run.QBIN),
               check_file(f"eMMC base ({emmc_src})", run.EMMC_BASE),
               check_file(f"Backup.bin ({bk_src})", run.BACKUP)]
     checks += [check_file(f"input {p.name}", p) for p in

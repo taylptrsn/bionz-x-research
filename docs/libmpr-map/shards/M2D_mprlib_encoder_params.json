@@ -184,6 +184,7 @@
       "cpp_class": "MprLibCore",
       "state": "DECOMPILED",
       "evidence": [
+        "E2896",
         "E0875",
         "E0882",
         "E0886"
@@ -196,6 +197,7 @@
       "cpp_class": "MprLibCore",
       "state": "DECOMPILED",
       "evidence": [
+        "E2896",
         "E0875",
         "E0882",
         "E0886"
@@ -234,7 +236,8 @@
       "evidence": [
         "E0795:M2D:aspect",
         "E0882",
-        "E0886"
+        "E0886",
+        "E2882"
       ]
     },
     {
@@ -246,7 +249,8 @@
       "evidence": [
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E2882"
       ]
     },
     {
@@ -258,7 +262,8 @@
       "evidence": [
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E2882"
       ]
     },
     {
@@ -327,6 +332,7 @@
       "cpp_class": "MprLibCore",
       "state": "DECOMPILED",
       "evidence": [
+        "E2896",
         "E0875",
         "E0882",
         "E0886"

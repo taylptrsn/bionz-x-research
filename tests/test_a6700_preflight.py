@@ -82,6 +82,38 @@ class GhidraAndBinaryAgeTests(unittest.TestCase):
             self.assertEqual(p.stale_sources(binary, [src]), [])
 
 
+class EmulatorSourcesTests(unittest.TestCase):
+    def _tree(self, parent, name, text):
+        import pathlib
+        arm = pathlib.Path(parent) / name / "qemu-a6700" / "hw" / "arm"
+        arm.mkdir(parents=True)
+        for source in p.MACHINE_NAMES:
+            (arm / source).write_text(text)
+        return arm.parents[2], arm.parents[1]
+
+    def test_in_tree_copy_warns_and_split_clone_passes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            split_root, _ = self._tree(d, "split", "new")
+            in_tree_root, in_tree = self._tree(d, "research", "new")
+            self.assertEqual(p.check_emulator_sources((in_tree_root, "in-tree"), in_tree).status, "WARN")
+            self.assertEqual(p.check_emulator_sources((split_root, "sibling"), in_tree).status, "PASS")
+
+    def test_diverged_in_tree_copy_is_reported(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            split_root, _ = self._tree(d, "split", "new")
+            _, in_tree = self._tree(d, "research", "old")
+            check = p.check_emulator_sources((split_root, "sibling"), in_tree)
+            self.assertEqual(check.status, "WARN")
+            self.assertIn("sony-a6700.c", check.detail)
+
+    def test_missing_sources_fail(self):
+        import pathlib, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(p.check_emulator_sources((pathlib.Path(d), "env")).status, "FAIL")
+
+
 class TableTests(unittest.TestCase):
     def test_format_and_overall(self):
         checks = [p.Check("qemu binary", "PASS", "/q (1 bytes)"),

@@ -209,7 +209,7 @@ class SyntheticS2bSensIdtAndShardAccountingTests(unittest.TestCase):
             {
                 "GENLOCK": "SPEC_READY",
                 "IDT": "DECOMPILED",
-                "NSX_OPD": "DECOMPILED",
+                "NSX_OPD": "SPEC_READY",
                 "SENS": "SPEC_READY",
                 "SENSER": "SPEC_READY",
                 "idt_SetAF_sync": "SPEC_READY",

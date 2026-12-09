@@ -701,7 +701,7 @@ class ExtensionCodecTests(unittest.TestCase):
             "truncated entries": header + entry[:12],
             "short data": header + struct.pack("<QII", 0x403F80020, 8, 0) + b"\0" * 4,
             "trailing data": header + entry + b"\0" * 5,
-            "unknown space": bytes([4, 1]) + b"\0" * 6 + entry + b"\0" * 4,
+            "unknown space": bytes([5, 1]) + b"\0" * 6 + entry + b"\0" * 4,
         }
         for name, payload in cases.items():
             with self.subTest(name=name):
@@ -741,7 +741,7 @@ class ExtensionCodecTests(unittest.TestCase):
             "zero length": struct.pack("<IB3xQII", 7, 2, 0x600000000, 0, 0),
             "oversize length": struct.pack("<IB3xQII", 7, 2, 0x600000000,
                                            link.MAX_PAYLOAD + 1, 0),
-            "unknown space": struct.pack("<IB3xQII", 7, 4, 0x600000000, 96, 0),
+            "unknown space": struct.pack("<IB3xQII", 7, 5, 0x600000000, 96, 0),
         }
         for name, payload in cases.items():
             with self.subTest(name=name):

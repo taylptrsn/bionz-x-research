@@ -261,7 +261,7 @@ From `./venv/bin/python -m tools.research.knowledge_map todo`, only `l2-kernel-b
   4. **Adam G8+ (`E9428`):** Answer `LoadFile /system/adam_app.bin` (`0x80BD017A`) -> G9..G17.
   5. **Replace PROBE stand-ins** (`cp-seq-probe-zero-sync`, `cp-front-key`, `cp-front-media`, `cp-udate`, `ap-keys`), close **`F26`** (DWC3 PHY poll `-110`, gated on user GO), and decode CP `osdTrans 0x2002` (`E9552`).
 - **`sony-a7c` QEMU (`qemu-a7c:F1`..`F2`):**
-  - Trace `S1` (`0x002`) input path (`FRONT(CA) port:6000-0` / `L1` found in `E0841`) to unblock QEMU still capture, fix `Camera Error` dialog (`F1`), and test `Fn` (`f`) + movie MP4 writes (`F2`).
+  - Isolate the `Camera Error` dialog (F1). F2 is verified on virtual SD for Fn, two-second RAW + JPEG and XAVC S movie output ([E0892](evidence/0892-ilce-7c-203-self-timer-and-media-output.md)).
 - **`sony-a6400` (`qemu-a6400:F01`):**
   - Extend F01 to `AVCHD` and remaining controls, fix residual `1/6` pre-`CamPig1` timing edge, and couple `RdcW0` Bayer DRAM frames into live `CamCore`/`IDT_CAM` ISP runs.
 - **`UnicornMachine` L2 & `InterpreterProbe` L3:**

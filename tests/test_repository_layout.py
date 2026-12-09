@@ -104,7 +104,8 @@ class TestRootDirectory(unittest.TestCase):
 
     def test_moved_directories_live_in_their_group(self):
         for old, new in MOVED_DIRECTORIES.items():
-            self.assertTrue((ROOT / new).is_dir(), f"missing {new}")
+            # Tracked but hidden by a sparse checkout still counts (split layout, A6700_SESSION_SETUP 0).
+            self.assertTrue((ROOT / new).is_dir() or self._tracked_under(new), f"missing {new}")
             self.assertFalse(self._tracked_under(old),
                              f"{old}/ moved to {new}/; do not recreate it at the root")
 

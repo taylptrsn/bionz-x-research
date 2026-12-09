@@ -785,8 +785,8 @@
       {
         "tag": "Error",
         "strings": 31,
-        "state": "DECOMPILED",
-        "notes": "Log/diagnostic convention (severity token inside bracketed string prefixes, e.g. 'YC: [Error] ...'). 31 strings, 23 refs in 15 functions. Representative PIC refs: 'YC: [Error] MemOpen (%X)' 0x63ee868a at 0x6375459c in 0x637544cc (callers 0x6392c48c/0x6392c7b8/0x6392ca34); 'YC: [Error] WiriteMsDebug = %x' 0x63f225bf at 0x6395ab48 in 0x6395ab1c (caller 0x638c5634). 13/15 functions call the YC log-emitter 0x6393ff0c (varargs to a 0x81-byte stack buffer, formatted by vsnprintf-like 0x63abea24, emitted via 0x6393f794 ring). E1921 E7033: promoted LOCATED -> DECOMPILED via local Thumb-2 CFG/callee/PIC-site decode and 6-binary linked Unicorn consumer replay (docs/avcam-map/s9r-tag-contracts.jsonl; 67 string refs across 23 consumers [0x637212a4, 0x63752444, 0x637525d8, 0x63752768, 0x63752b4e, 0x63752be0, ... (23 consumers)], 21/23 replayed cleanly, 801/3764 local instructions).",
+        "state": "SPEC_READY",
+        "notes": "Log/diagnostic convention (severity token inside bracketed string prefixes, e.g. 'YC: [Error] ...'). 31 strings, 23 refs in 15 functions. Representative PIC refs: 'YC: [Error] MemOpen (%X)' 0x63ee868a at 0x6375459c in 0x637544cc (callers 0x6392c48c/0x6392c7b8/0x6392ca34); 'YC: [Error] WiriteMsDebug = %x' 0x63f225bf at 0x6395ab48 in 0x6395ab1c (caller 0x638c5634). 13/15 functions call the YC log-emitter 0x6393ff0c (varargs to a 0x81-byte stack buffer, formatted by vsnprintf-like 0x63abea24, emitted via 0x6393f794 ring). E1921 E7033: promoted LOCATED -> DECOMPILED via local Thumb-2 CFG/callee/PIC-site decode and 6-binary linked Unicorn consumer replay (docs/avcam-map/s9r-tag-contracts.jsonl; 67 string refs across 23 consumers [0x637212a4, 0x63752444, 0x637525d8, 0x63752768, 0x63752b4e, 0x63752be0, ... (23 consumers)], 21/23 replayed cleanly, 801/3764 local instructions). E7059: Promoted to SPEC_READY on av-cam.bin 90d515cf via 10-binary LinkedHarnessV15 + 7-binary DMM-linked order-independent (ascending and descending, 0 diffs, stub_hits == []) closure of all 23/23 live consumers across 31/31 indexed strings (0 dead), including 0x637212a4 via genuine 0x637056c0 singleton constructor and unmodified .data vtable 0x644e38a8 plus DMM-backed YC MemOpen consumers 0x63752768 and 0x63752ffc; verified in tests/test_avcam_nsx_cdiag_error_10bin_closure.py.",
         "auto": {
           "domain": "9R"
         }
@@ -5714,8 +5714,8 @@
     "total": 56782,
     "unmapped": 171,
     "located": 776,
-    "decompiled": 12174,
-    "spec_ready": 43661,
+    "decompiled": 11878,
+    "spec_ready": 43957,
     "entry_points": []
   },
   "notes": [
@@ -6035,6 +6035,7 @@
     "E2669: 0x63aeb44e (native 0x63aeb448) advances from E6021 DECOMPILED to SPEC_READY for the primary and class matrix publications under valid staged inputs and ordinary counts 6, 7 and 13. E2667 owns the row selector separately.",
     "E7055 (avcam_linked_v12_specs, unified 10-binary full-image SuperHarness v12): cold reverse-order verified 888 contracts (0 diffs, stub_hits == []) across S1..S5: 483 DECOMPILED->SPEC_READY (docs/avcam-map/linked-v12-upgrades-1.jsonl), 215 UNMAPPED->SPEC_READY (docs/avcam-map/linked-v12-functions-1.jsonl), and 190 UNMAPPED->DECOMPILED (docs/avcam-map/linked-v12-decompiled-1.jsonl).",
     "E7057 (avcam_linked_v13_specs, subsystem-booted Cold+Booted + callee_reads 3-deep frontier + UNMAPPED closure): cold reverse-order verified 370 contracts (0 diffs, stub_hits == []): 249 DECOMPILED->SPEC_READY (docs/avcam-map/linked-v13-upgrades-1.jsonl), 49 UNMAPPED->SPEC_READY (docs/avcam-map/linked-v13-functions-1.jsonl), and 72 UNMAPPED->DECOMPILED (docs/avcam-map/linked-v13-decompiled-1.jsonl).",
-    "E7058 (avcam_linked_v14_specs, blx-rN & VFP/float + literal-pool audit): cold reverse-order verified 4 DECOMPILED->SPEC_READY upgrades (0 diffs, docs/avcam-map/linked-v14-upgrades-1.jsonl) and audited 392 proven LDR [PC, #imm] literal-pool false prologues UNMAPPED->LOCATED (.text.litpool, byte-exact SHA-256, docs/avcam-map/linked-v14-litpool-located-1.jsonl)."
+    "E7058 (avcam_linked_v14_specs, blx-rN & VFP/float + literal-pool audit): cold reverse-order verified 4 DECOMPILED->SPEC_READY upgrades (0 diffs, docs/avcam-map/linked-v14-upgrades-1.jsonl) and audited 392 proven LDR [PC, #imm] literal-pool false prologues UNMAPPED->LOCATED (.text.litpool, byte-exact SHA-256, docs/avcam-map/linked-v14-litpool-located-1.jsonl).",
+    "E7060: Linked Unicorn Scale Engine v15 (tools/research/avcam_linked_v15_specs.py) upgrades 296 S9R DECOMPILED functions to SPEC_READY (docs/avcam-map/linked-v15-upgrades-1.jsonl, verified 296 v15 contracts with 0 diffs in cold reverse order across 10 workers, stub_hits == [], visited_insns == body_insns) using compile-time constant-return callee dead-edge proof, 2-hop rich constant extraction with Sony sentinels, iterative NULL-pointer-chain healing, non-zero hwtimer (0xF240000C), own-reads-first 4-deep frontier, genuine .data vtables (0x644e3d60/0x644e38a8/0x644e3934), and the 0x637056c0 singleton constructor (decompiled: 12174 -> 11878, spec_ready: 43661 -> 43957, total == 56782)."
   ]
 }

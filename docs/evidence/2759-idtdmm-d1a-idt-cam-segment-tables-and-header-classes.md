@@ -140,6 +140,8 @@ and `0x10` with `0x8800` (8). For a kind-2 second segment, the attribute is
 
 ## Shard effect
 
+> **Superseded figures (2026-12-08, [E2773](2773-idtdmm-e0886-strict-bar-reconciliation.md)):** the D1A and overall percentages below predate [E0886](0886-tier1-strict-bar-grade-recalibration.md). Under E0886's strict bar D1A is 48.33% (`idt-load-pa` `DECOMPILED`); the `idt-section-directory` promotion to `DECOMPILED` stands.
+
 - `idt-section-directory`: `LOCATED -> DECOMPILED`. Every section the directory
   points at has been read in full and its header, segment table, length and
   fill are checked.

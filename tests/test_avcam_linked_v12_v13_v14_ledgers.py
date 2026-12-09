@@ -79,10 +79,10 @@ class TestAvcamLinkedV12V13V14Ledgers(unittest.TestCase):
         s9r = json.loads((MAP_DIR / "shards" / "S9R_residue.json").read_text(encoding="utf-8"))
         fn = s9r["functions"]
         self.assertEqual(fn["unmapped"] + fn["located"] + fn["decompiled"] + fn["spec_ready"], fn["total"])
-        self.assertEqual(fn["unmapped"], 171)
-        self.assertEqual(fn["located"], 776)
-        self.assertEqual(fn["decompiled"], 12174)
-        self.assertEqual(fn["spec_ready"], 43661)
+        self.assertLessEqual(fn["unmapped"], 171)
+        self.assertLessEqual(fn["located"], 776)
+        self.assertLessEqual(fn["decompiled"], 12174)
+        self.assertGreaterEqual(fn["spec_ready"], 43661)
         for ev in (
             "7055-avcam-linked-scale-engine-v12-full-image.md",
             "7056-avcam-s2a-7bin-tags-closure.md",

@@ -25,7 +25,7 @@ from project_paths import HOST_STATE_REL, PROJECT_ROOT, host_config, host_platfo
 
 GHIDRA_TCP_PORT = 8089
 _QEMU_RE = re.compile(r"qemu-system-(aarch64|arm)")
-_PINNED_KEYS = ("tools_root", "venv", "ghidra_home", "ghidra_projects", "qemu_build")
+_PINNED_KEYS = ("tools_root", "venv", "ghidra_home", "ghidra_projects", "qemu_build", "emulators")
 # Shown wherever a bootstrap is the fix; Windows uses the .ps1 twin.
 BOOTSTRAP_HINT = "scripts/bootstrap.ps1 (Windows) or scripts/bootstrap.sh (macOS/Linux)"
 # Same "pid etime command" shape as ``ps -axo pid=,etime=,command=`` on POSIX.
@@ -130,6 +130,7 @@ def collect(root=PROJECT_ROOT) -> dict:
             "ghidra_home": path_state(config["ghidra_home"], expect_dir=True),
             "ghidra_projects": path_state(config["ghidra_projects"], expect_dir=True),
             "qemu_build": path_state(config["qemu_build"], expect_dir=True),
+            "emulators": path_state(config["emulators"], expect_dir=True),
         },
         "processes": processes,
         "ghidra_port_free": port_is_free(GHIDRA_TCP_PORT),
@@ -163,7 +164,7 @@ def format_report(report: dict) -> str:
         f"interpreter {config['repo_python']}  [{report['paths']['repo_python']}]",
         f"state dir   {Path(config['state_dir']).relative_to(PROJECT_ROOT).as_posix()}",
     ]
-    for key in ("tools_root", "ghidra_home", "ghidra_projects", "qemu_build"):
+    for key in ("tools_root", "ghidra_home", "ghidra_projects", "qemu_build", "emulators"):
         value = config.get(key) or "(unset)"
         lines.append(f"{key:<11} {value}  [{report['paths'][key]}]")
     procs = report["processes"]

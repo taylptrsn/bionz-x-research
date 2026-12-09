@@ -348,6 +348,8 @@ records = [
   "E7056",
   "E7057",
   "E7058",
+  "E7059",
+  "E7060",
   "E1888",
   "E1889",
   "E1890:dual-axis",
@@ -830,6 +832,12 @@ records = [
   "E0830",
   "E0866:ilce-7m3",
   "E0867:ilce-7m3",
+  "E0868:ilce-7m3",
+  "E0869:ilce-7m3",
+  "E0870:ilce-7m3",
+  "E0871:ilce-7m3",
+  "E0872:ilce-7m3",
+  "E0873:ilce-7m3",
   "E2311",
   "E2312",
   "E2313",
@@ -8949,3 +8957,17 @@ entities = ["qemu.avcam-map"]
 status = "verified-offline"
 text = "Register-callback (blx rN) & VFP/float Engine v14 (tools/research/avcam_linked_v14_specs.py) cold reverse-order verifies 4 DECOMPILED->SPEC_READY upgrades (0 diffs, stub_hits == []), and whole-image Thumb LDR Rt, [PC, #imm] literal-pool auditing classifies 392 remaining strictly-uncited S9R literal-pool false prologues as UNMAPPED->LOCATED (.text.litpool, byte-exact SHA-256) in docs/avcam-map/linked-v14-litpool-located-1.jsonl."
 evidence = ["E7058", "E7057"]
+
+[[claim]]
+id = "C7059"
+entities = ["qemu.avcam-map"]
+status = "verified-offline"
+text = "10-binary linked Unicorn (LinkedHarnessV15) + 7-binary DMM-linked order-independent closure (ascending and descending, 0 diffs, stub_hits == [], tests/test_avcam_nsx_cdiag_error_10bin_closure.py) promotes 3 remaining DECOMPILED tags to SPEC_READY across 66/66 live consumers: NSX_OPD (S2B, 14/14 consumers across 58/59 strings), CDIAG (S2A, 29/29 consumers incl. daemon loop 0x63a01888 1-iter to 0x63a018fa across 35/37 strings), and Error (S9R, 23/23 consumers across 31/31 strings via genuine 0x637056c0 ctor, .data vtable 0x644e38a8, and booted dmm.ko+DmmConfig.bin)."
+evidence = ["E7059", "E7056"]
+
+[[claim]]
+id = "C7060"
+entities = ["qemu.avcam-map"]
+status = "verified-offline"
+text = "Linked Unicorn Scale Engine v15 (tools/research/avcam_linked_v15_specs.py: compile-time constant-return callee dead-edge proof, 2-hop rich constants with Sony sentinels, iterative NULL-pointer-chain healing, non-zero hwtimer 0xF240000C, own-reads-first 4-deep frontier, genuine .data vtable 0x644e38a8, and 0x637056c0 ctor) cold reverse-order verifies 296 S9R DECOMPILED->SPEC_READY upgrades in docs/avcam-map/linked-v15-upgrades-1.jsonl (0 diffs, stub_hits == [], visited_insns == body_insns), advancing av-cam.bin overall maturity to 96.60% (45,053 SPEC_READY functions, 719/748 SPEC_READY tags)."
+evidence = ["E7060", "E7059", "E7058"]

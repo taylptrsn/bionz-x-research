@@ -24,8 +24,8 @@ records = [
   "E0850",
   "E0853",
   "E0862",
-  "E0868",
-  "E0873",
+  "E0868:vcdcodec",
+  "E0873:vcdcodec",
   "E0877:vcdcodec-string-xref-callgraph-and-non-avc-decode",
   "E0879:vcdcodec-full-mips32-function-string-decode-and-spec-contracts",
   "E0881:vcdcodec-bk4-sabin-58-container-table-and-spec-consolidation",
@@ -38,8 +38,8 @@ deep_reviewed = [
   "E0850",
   "E0853",
   "E0862",
-  "E0868",
-  "E0873",
+  "E0868:vcdcodec",
+  "E0873:vcdcodec",
   "E0877:vcdcodec-string-xref-callgraph-and-non-avc-decode",
   "E0879:vcdcodec-full-mips32-function-string-decode-and-spec-contracts",
   "E0881:vcdcodec-bk4-sabin-58-container-table-and-spec-consolidation",
@@ -368,49 +368,49 @@ id = "VCD25"
 entities = ["vcdcodec.start-param", "vcdcodec.inputformat-contract"]
 status = "verified-offline"
 text = "0x80118c98 (3 JAL callers 0x8011656c/7268/7c78, preceded by 0x80B D-cache invalidation cache 0x19 at 0x8011651c) validates the full shared enc_start_param struct: +0x00/+0x01 flags (0x3001/0x3002), +0x04/+0x08 x/y_off (0x3004/0x3005), +0x0c width [0x20..0x1000] (0x3006), +0x10 height [0x10..0x1000] (0x3007), +0x14 stride >= 0x40 & >= align_up(width+xoff, align) & %16==0 (0x3008, align=64 for InputFormat==3), +0x18..+0x1b (0x3009..0x300c), +0x48 InputFormat < 7 (0x301e), and +0x49 OutputFormat in [3..6] (0x301f)."
-evidence = ["E0868"]
+evidence = ["E0868:vcdcodec"]
 
 [[claim]]
 id = "VCD26"
 entities = ["vcdcodec.start-param", "vcdcodec.width-align"]
 status = "verified-offline"
 text = "Because 0x80118c98 enforces stride >= align_up(width+xoff, 64) for InputFormat=3 (err 0x3008), 3240x2160 requires stride >= 3264 (an unaligned 3240/3248 caller stride aborts with 0x3008), whereas 1996x1332 passes [32..4096]x[16..4096] if stride >= 2048 and 6000x4000 exceeds 4096 (err 0x3006)."
-evidence = ["E0868"]
+evidence = ["E0868:vcdcodec"]
 
 [[claim]]
 id = "VCD27"
 entities = ["vcdcodec.vbb-rx", "vcdcodec.reg-input-format", "vcdcodec.reg-output-format"]
 status = "verified-offline"
 text = "Exhaustive lui 0xbf07 scan of vcd_firmware.bin confirms 0xbf075100, 0xbf075110, and 0xbf0751b0 are accessed exclusively inside VBB_RX (0x8000e6c0..0x8000e7e0); dead-bitdepth-helper 0x8000e074 checks *a1 < 2 and dispatches *a2 < 8 via jump table 0x801714d8."
-evidence = ["E0868"]
+evidence = ["E0868:vcdcodec"]
 
 [[claim]]
 id = "VCD28"
 entities = ["vcdcodec.header-creator-avc", "vcdcodec.start-param"]
 status = "verified-offline"
 text = "SPS writer 0x80071c38 and VUI writer 0x800718f0 (+0x66c) serialize pic_width_in_mbs_minus1, pic_height_in_map_units_minus1, frame_cropping_flag/frame_crop_{left,right,top,bottom}_offset, and VUI aspect_ratio_idc/sar_width/sar_height directly from host parameters populated by 0x80099ac4 (KSEG0(*(msg+4))+0x84: +0x11/+0x12 MB dims via 0x8009c28c, +0x31..+0x33 aspect/SAR, u8 +0x34/+0x35 right/bottom crop) and 0x8009a77c; vcd_firmware.bin does not hardcode 16:9 or clamp 3:2 Open Gate dimensions (1996x1332, 3240x2160, 3840x2160)."
-evidence = ["E0873"]
+evidence = ["E0873:vcdcodec"]
 
 [[claim]]
 id = "VCD29"
 entities = ["vcdcodec.bin", "vcdcodec.mips32le"]
 status = "verified-offline"
 text = "vcd_firmware.bin boots at 0x80000000 -> 0x80000040 -> 0x80000400 (CP0 Config=3, Status=0x10400000, clear BEV) -> crt0 0x80004300 ($gp=0x802f2920, $sp=0x804c7008, BSS 0x802fc8b4..0x80304e78, heap 0x80325ff0+0x1a0000) -> RTOS init 0x800f2348 (22 tasks at 0x8019da98); unified exception/ISR dispatcher 0x80004aec handles CP0 IP7 timer (0x0032a8c0 ticks -> 0x800f046c) and indexes 0x8019e618 (ExcCode=0 -> 0x8000400c scanning IP0..IP7 table 0x8019e570)."
-evidence = ["E0873"]
+evidence = ["E0873:vcdcodec"]
 
 [[claim]]
 id = "VCD30"
 entities = ["vcdcodec.start-param", "vcdcodec.mips32le"]
 status = "verified-offline"
 text = "ARM IMOLA<->VCD mailbox IPC (0x800dc78c/0x800dc8d8/0x800db7b0) uses 64B-aligned packets (CmdPacketAlign=0x40, cache 0x19), 4 groups at 0x8019da48 (stride 0x18), doorbell 0x80000000|(sub<<16)|code at *(grp+8), and timer 0xbe0000ac ring 0x80666aa0..0x80666c20; CmdNum (<0x4b) dispatches via 75-entry KSEG0 table 0x8019d490 (0x1e ENC_START -> 0x80116378 calling 0x80118c98 at 0x8011656c) and 75-entry PMF table 0x8019d5bc."
-evidence = ["E0873"]
+evidence = ["E0873:vcdcodec"]
 
 [[claim]]
 id = "VCD31"
 entities = ["vcdcodec.bin"]
 status = "verified-offline"
 text = "All 58 magic-bearing 0x91130AAA SABIN files in nflasha15_unpacked/sabin/ are format v5 containers (header_size 0x200..0xe80 in word[1]>>16, sub_count in word[2]>>24, 12B ASCII tag at +0x14, 16B sub-image directory from +0x44) carrying ZIMA/SA DSP microcode (0x3442/0x3453, not MIPS32) with relative offsets and no 32-bit KSEG0/ARM load addresses; ARM parser 0x63a71be8 in av-cam.bin validates magic/version/0x60 header check."
-evidence = ["E0873"]
+evidence = ["E0873:vcdcodec"]
 
 [[claim]]
 id = "VCD32"
@@ -490,7 +490,7 @@ id = "F01"
 title = "Functional shard map of vcd_firmware.bin"
 state = "in-progress"
 entities = ["vcdcodec.bin", "vcdcodec.vbb-rx", "vcdcodec.start-param", "vcdcodec.rate-object", "vcdcodec.rate-integrator", "vcdcodec.qp-scale-table", "vcdcodec.hrd-vbv", "vcdcodec.gop-ctrl"]
-evidence = ["E0815:pre-imola-donor-audit", "E0873", "E9566:f01-bitrate-vbv-gop"]
+evidence = ["E0815:pre-imola-donor-audit", "E0873:vcdcodec", "E9566:f01-bitrate-vbv-gop"]
 next = "C1A/C1B/C1C/C2A/C2B/C2C/C2E questions are decoded (10/12 DECOMPILED, 36/11764 functions). Remaining boundaries: rate vtable slots +0x24/+0x30/+0x38 of 0x80047a70 and writer of +0x2f; HRD constants timebase/units; C2D non-AVC adaptors; and C9R residue functions/strings and mixed MIPS32/MIPS64 question."
 
 [[frontier]]
@@ -506,7 +506,7 @@ id = "F03"
 title = "ILCE-6100 3240x2160 4K 24p abort root cause"
 state = "in-progress"
 entities = ["vcdcodec.bin", "vcdcodec.inputformat-contract", "vcdcodec.width-align", "vcdcodec.rate-object"]
-evidence = ["E0850", "E0868", "E9106:a6100-open-gate-hd-catch-all-identity-and-profile"]
+evidence = ["E0850", "E0868:vcdcodec", "E9106:a6100-open-gate-hd-catch-all-identity-and-profile"]
 next = "E0868 proves codec start-param (0x80118c98) enforces stride >= align_up(width+xoff, 64) for InputFormat=3 (err 0x3008 -> 3240 requires stride >= 3264). Remaining open: check ARM enc_start_param stride on captured ILCE-6100 boot dump and verify on ILCE-6100 hardware."
 
 [[frontier]]
@@ -514,6 +514,6 @@ id = "F04"
 title = "Non-stub H.264 encode path beyond SPS/PPS/VUI header emission and VBB receive"
 state = "in-progress"
 entities = ["vcdcodec.header-creator-avc", "vcdcodec.venc-ctrl-avc"]
-evidence = ["E0853", "E0873"]
+evidence = ["E0853", "E0873:vcdcodec"]
 next = "E0873 decoded slot +0x1c SPS (0x80071c38), VUI (0x800718f0), and host open-param populators (0x80099ac4, 0x8009c28c, 0x8009a77c). Remaining: trace the slice/macroblock encode submission loop below venc_ctrl_avc (0x8007d7a4)."
 read_in_result = "Slice/MB encode submission path below venc_ctrl_avc (0x8007d7a4)."

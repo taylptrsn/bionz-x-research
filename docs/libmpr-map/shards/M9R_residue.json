@@ -2259,6 +2259,7 @@
       "cpp_class": "K10MprMonCtrl16CnvVideoBitDepthEN3MPR13VideoBitDepthE",
       "state": "DECOMPILED",
       "evidence": [
+        "E2890",
         "E2749",
         "E0882",
         "E0886"
@@ -2319,6 +2320,7 @@
       "cpp_class": "K10MprMonCtrl13CnvResolutionEN3MPR11VResolutionE",
       "state": "DECOMPILED",
       "evidence": [
+        "E2890",
         "E2749",
         "E0882",
         "E0886"
@@ -2331,6 +2333,7 @@
       "cpp_class": "K10MprMonCtrl14CnvAspectRatioEN3MPR7VAspectE",
       "state": "DECOMPILED",
       "evidence": [
+        "E2890",
         "E2749",
         "E0882",
         "E0886"

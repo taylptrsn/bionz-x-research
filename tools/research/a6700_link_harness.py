@@ -192,6 +192,11 @@ CP_CORES = 4
 #: Address ranges of the routing table (inclusive lower, exclusive upper).
 CP_RING_LOW = link.RING_PAGE_BASE[link.Side.CP]              # 0x03F80000
 CP_RING_HIGH = CP_RING_LOW + 4 * link.RING_PAGE_SIZE         # 0x04000000
+#: E9594: the CP physical window an AP icdt (bank A q=5) list may write, one part per
+#: frame (CP memcfg2 start .. 1 GiB, [I] E9249/E9552).  The CP endpoint re-checks it and
+#: refuses the space unless its own opt-in ``cp-link-dram-write`` is on.
+CP_DRAM_LOW = 0x1B800000
+CP_DRAM_HIGH = 0x40000000
 AP_RING_LOW = link.RING_PAGE_BASE[link.Side.AP]              # 0x403F80000
 AP_RING_HIGH = AP_RING_LOW + 4 * link.RING_PAGE_SIZE         # 0x404000000
 
@@ -706,12 +711,23 @@ def prepare_socket_path(path) -> Path:
     return path
 
 
-def connect_bounded(path, deadline: float, poll_s: float = 0.1) -> socket.socket:
+def _log_tail(path, lines: int = 6) -> str:
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "(no runner log)"
+    return " | ".join(text.strip().splitlines()[-lines:]) or "(empty runner log)"
+
+
+def connect_bounded(path, deadline: float, poll_s: float = 0.1, owner=None) -> socket.socket:
     """Connect a client UNIX socket to the QEMU server before ``deadline``.
 
     The server appears seconds after the runner starts; a missing path or a
     not-yet-listening path is retried inside the deadline (a bounded wait),
-    and a deadline miss is a :class:`HarnessError`.
+    and a deadline miss is a :class:`HarnessError`.  ``owner`` is an optional
+    ``(name, Popen, log_path)`` of the runner that starts that QEMU: if it exits
+    before the socket accepts, the wait ends at once with a :class:`HarnessError`
+    (E9579: a refused rung load left the harness waiting out the 940 s window).
     """
     path = Path(path)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -720,6 +736,10 @@ def connect_bounded(path, deadline: float, poll_s: float = 0.1) -> socket.socket
         if remaining <= 0:
             sock.close()
             raise HarnessError(f"cannot connect to {path} before the deadline")
+        if owner is not None and owner[1].poll() is not None:
+            sock.close()
+            raise HarnessError(f"{owner[0]} exited (rc {owner[1].returncode}) before {path} "
+                               f"accepted a connection: {_log_tail(owner[2])}")
         try:
             sock.connect(str(path))
             return sock
@@ -1270,6 +1290,18 @@ def classify_route(source: str, body, pending_reads=(),
                     "refuse", kind, source, None,
                     "AP WRITE into space AP is the AP peer-shadow side; refusing "
                     "to loop it back into the AP's own DRAM")
+            if body.space is link.Space.CP_DRAM:
+                if len(body.parts) == 1 and _parts_in(body.parts, CP_DRAM_LOW,
+                                                      CP_DRAM_HIGH):
+                    return RouteDecision(
+                        "forward", kind, source, "cp",
+                        "AP icdt q=5 list data -> CP DRAM",
+                        "space CP_DRAM kept; one part, PA 0x1B800000..0x3FFFFFFF")
+                return RouteDecision(
+                    "refuse", kind, source, None,
+                    "AP WRITE space CP_DRAM needs one part inside "
+                    "0x1B800000..0x3FFFFFFF: "
+                    f"{[(hex(p.pa), p.length) for p in body.parts]}")
             return RouteDecision("refuse", kind, source, None,
                                  "AP WRITE into CP_POOL has no decoded route")
         # source == "cp"
@@ -1288,7 +1320,7 @@ def classify_route(source: str, body, pending_reads=(),
                 "refuse", kind, source, None,
                 "CP WRITE into CP_RING would loop back into the CP's own DRAM")
         return RouteDecision("refuse", kind, source, None,
-                             "CP WRITE into CP_POOL has no decoded route")
+                             f"CP WRITE into {body.space.name} has no decoded route")
 
     if isinstance(body, link.ReadReq):
         if source == "cp" and body.space is link.Space.AP_DRAM:
@@ -2529,7 +2561,8 @@ def run_harness(plan: HarnessPlan) -> dict:
                                       plan.harness_dir / "runner.out")
             log("runner spawned; QEMU owns the listening socket and its own group")
             if plan.effective_peer == "protocol":
-                sock = connect_bounded(plan.socket_path, connect_deadline)
+                sock = connect_bounded(plan.socket_path, connect_deadline, owner=(
+                    "AP runner", runner_proc, plan.harness_dir / "runner.out"))
                 session = ProtocolPeerSession(sock, end_deadline, log)
                 log("connected; driving the in-process protocol peer")
                 try:
@@ -2555,7 +2588,8 @@ def run_harness(plan: HarnessPlan) -> dict:
             cp_proc = procs.spawn("cp-runner", plan.cp.runner_command,
                                   plan.harness_dir / "cp-runner.out")
             log("CP runner spawned; QEMU owns the listening socket and its own group")
-            sock = connect_bounded(plan.socket_path, connect_deadline)
+            sock = connect_bounded(plan.socket_path, connect_deadline, owner=(
+                "CP runner", cp_proc, plan.harness_dir / "cp-runner.out"))
             session = ProtocolAPSession(sock, end_deadline, log)
             log("connected to the CP machine; driving the AP-role reference peer")
             try:
@@ -2592,8 +2626,10 @@ def run_harness(plan: HarnessPlan) -> dict:
             receipt["timebase"] = {"mode": plan.timebase,
                                    "determinism": tbase.describe_mode(plan.timebase)}
             try:
-                ap_sock = connect_bounded(plan.ap.socket_path, connect_deadline)
-                cp_sock = connect_bounded(plan.cp.socket_path, connect_deadline)
+                ap_sock = connect_bounded(plan.ap.socket_path, connect_deadline, owner=(
+                    "AP runner", ap_proc, plan.harness_dir / "runner.out"))
+                cp_sock = connect_bounded(plan.cp.socket_path, connect_deadline, owner=(
+                    "CP runner", cp_proc, plan.harness_dir / "cp-runner.out"))
                 if plan.timebase != "host":
                     clock = tbase.LockstepClock(
                         tbase.QmpClient(plan.ap.qmp_path, "ap-qmp"),
@@ -2680,7 +2716,9 @@ def run_harness(plan: HarnessPlan) -> dict:
     except HarnessError as exc:
         receipt["failures"].append(f"harness refusal: {exc}")
         receipt["verdict"] = "fail"
-        if plan.runctl is not None and "before the deadline" in str(exc):
+        if plan.runctl is not None and "accepted a connection" in str(exc):
+            receipt["guard"] = f"runner exited before its QEMU listened (not a guest result): {exc}"
+        elif plan.runctl is not None and "before the deadline" in str(exc):
             receipt["guard"] = f"connect deadline (host wall time, not a guest result): {exc}"
     except Exception:
         receipt["failures"].append(

@@ -118,6 +118,7 @@ records = [
   "E8585",
   "E8586",
   "E8587",
+  "E8588",
 ]
 deep_reviewed = [
   "E0015-E0020",
@@ -1422,3 +1423,10 @@ entities = ["lib.viewunified2"]
 status = "verified-offline"
 text = "Shard V2C (`docs/viewunified2-map/shards/V2C_still_drive_wb_iso.json`) reads eight viewUnified2.so still/drive/WB/ISO exports in full from the updater 2.00 image (`1e2867b6...`, 11,530,552 B, load base 0) and moves them `UNMAPPED -> DECOMPILED` (E9560): `CmnViewIsoDataMgr::isMfNR` 0x002c65b4 (18 B), `CmnViewStillAFSlectionStateMgr::setStateAFSelection` 0x003f50c8 (14 B), `setStateNormal` 0x003f50d6 (14 B), `isStateAFSelection` 0x003f5118 (20 B), `CmnViewBigModelUtil::isSimultaneousStillOn` 0x00419540 (40 B), `CmnViewIsoUtil::isAutoAct` 0x00438f40 (22 B), `CmnForUseMultipleViewStatus::getStillShootingStatus` 0x00411c4c (24 B) and `setViewIntervalShoot` 0x004120fc (24 B), 176 B total; all eight are Thumb (`dynsym` `st_value` odd) and decode exactly to their `dynsym` size. The shard function block moves `unmapped 57 -> 49`, `decompiled 0 -> 8`; V2C maturity 0.00 -> 7.87 % and overall 6.74 -> 6.79 %. No tag, ABI item, import or function outside V2C moves, and nothing is `SPEC_READY`: no original byte was executed."
 evidence = ["E9560:viewunified2"]
+
+[[claim]]
+id = "C8589"
+entities = ["lib.libobj"]
+status = "verified-offline"
+text = "Shard O9R (`docs/libobj-map/shards/O9R_residue.json`) advances six `ObjPlayer` `MonCmd` playback and direct-edit `[TAG]` entries (`ParamId` 0x01060e97, `pbSpeed` 0x01060ecf, `handle` 0x010610c0, `itemNo` 0x010610c0 [3 occurrences], `rootHandle` 0x010610eb, `value` 0x0106114d) `UNMAPPED -> DECOMPILED` (E8588) via static Thumb-2 disassembly of their six `.data.rel.ro` subcommand handlers (`0x009783d8` SetPbConfig, `0x009781cc` ChangePbSpeed, `0x00977964` CheckCapablePb, `0x009778a4` SsCapablePb, `0x009791e4` DirectEdit, `0x00978e98` GetDirectEdit) in updater 2.00 `libObj.so` (`60ffd2b0...`). Each resolves `ObjPlayer` via `MWF::ObjIf::GetInstance` and dispatches `MWF::ObjMsg` commands under `0x3600` (`0x1008`, `0x1004`, `0x1046`, `0x1042`/`0x1044`, `0x104c`/`0x1050`, `0x1052`). No function count moves and nothing is `SPEC_READY` (no Unicorn replay)."
+evidence = ["E8588"]

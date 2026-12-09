@@ -62,10 +62,11 @@
         "entry_count": 21,
         "valid_entries": 19,
         "first_res_id": "0x7e0a6001",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9573"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -249,10 +250,11 @@
         "entry_count": 7,
         "valid_entries": 4,
         "first_res_id": "0x7e0ec002",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9573"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },
@@ -300,10 +302,11 @@
         "entry_count": 3,
         "valid_entries": 3,
         "first_res_id": "0x7e01e000",
-        "state": "UNMAPPED",
+        "state": "LOCATED",
         "evidence": [
           "E0857",
-          "index:uxcscn_map"
+          "index:uxcscn_map",
+          "E9573"
         ],
         "note": "Outer header and offset table parsed; internal scene/widget payload unverified."
       },

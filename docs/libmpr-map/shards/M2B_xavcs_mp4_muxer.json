@@ -12,11 +12,14 @@
       "state": "DECOMPILED",
       "description": "MP4 tkhd/stsd/avc1 width/height and sample-entry writer contract",
       "evidence": [
+        "E2892",
+        "E2891",
         "E0795:M2B:writer-chain",
         "E9568",
         "E0854",
         "E0882",
-        "E0886"
+        "E0886",
+          "E2881"
       ],
       "notes": "E9568 decodes the writer chain above the serializer (+0x7F9580 moov -> +0x837238 tkhd -> +0x836FA4). E0854 completes +0x7F4FF4 (dispatcher), +0x82F258 (tkhd/MTHD classifier), and +0x813d9c (box allocator) and rules out all 45 non-stack [+0x5c/+0x60/+0x64] stores in 0x7F0000..0x840000 as 16.16 width/height writers; runtime store-watch at clip close remains open (F02)."
     },
@@ -197,60 +200,65 @@
       "tag": "MP4",
       "occurrences": 3,
       "sample_vaddr": "0x00a0e1b7",
-      "state": "LOCATED",
+      "state": "DECOMPILED",
       "evidence": [
         "E2742",
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E9572"
       ]
     },
     {
       "tag": "MP4AVC",
       "occurrences": 1,
       "sample_vaddr": "0x009dbda0",
-      "state": "LOCATED",
+      "state": "DECOMPILED",
       "evidence": [
         "E2742",
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E9572"
       ]
     },
     {
       "tag": "MP4FILELIB",
       "occurrences": 1,
       "sample_vaddr": "0x00b15c29",
-      "state": "LOCATED",
+      "state": "DECOMPILED",
       "evidence": [
         "E2742",
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E9572"
       ]
     },
     {
       "tag": "MP4M",
       "occurrences": 3,
       "sample_vaddr": "0x00a4a7f9",
-      "state": "LOCATED",
+      "state": "DECOMPILED",
       "evidence": [
         "E2742",
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E9572"
       ]
     },
     {
       "tag": "MP4MPEG4",
       "occurrences": 1,
       "sample_vaddr": "0x009dbda9",
-      "state": "LOCATED",
+      "state": "DECOMPILED",
       "evidence": [
         "E2742",
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E9572"
       ]
     },
     {
@@ -329,12 +337,13 @@
       "tag": "mp4FileLib_LocalCache",
       "occurrences": 2,
       "sample_vaddr": "0x00b1b049",
-      "state": "LOCATED",
+      "state": "DECOMPILED",
       "evidence": [
         "E2742",
         "E0875",
         "E0882",
-        "E0886"
+        "E0886",
+        "E9572"
       ]
     }
   ],

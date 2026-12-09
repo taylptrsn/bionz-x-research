@@ -11,9 +11,14 @@ emulators/qemu-a6400 (sony-a7c profile): live-view CamCore sequencing and ParamS
 the S-Ele Refresh limit and its forced exception, the 0xF3040110 DRO/RCRAW stop-and-wait,
 IIF0 SGC3 (0xF3120410), VPH and front-end AIF busy bits, the SG raster clock, FW 2.03 bringup
 (fe_xram, PCIe SD card-detect, cakey_latch), and Mod Loader v2 core loading on this machine."""
-evidence_span = "E0828-E0839, E9317-E9318"
-reviewed = "2026-12-07"
+evidence_span = "E0828-E0839, E0888-E0892, E9317-E9318"
+reviewed = "2026-12-09"
 deep_reviewed = [
+  "E0892",
+  "E0891",
+  "E0890",
+  "E0889",
+  "E0888",
   "E0828:ilce-7c",
   "E0829:ilce-7c",
   "E0833",
@@ -24,6 +29,11 @@ deep_reviewed = [
   "notes/ilce-7c-fw200-usb-and-sd-ground-truth.md",
 ]
 records = [
+  "E0892",
+  "E0891",
+  "E0890",
+  "E0889",
+  "E0888",
   "E0828:ilce-7c",
   "E0829:ilce-7c",
   "E0833",
@@ -154,13 +164,48 @@ entities = ["qemu.a7c-board"]
 next = "Break on the error-dialog request; rerun with A7C_SGC3=0, A7C_VPH_AIF_BUSY_US=0 and A7C_SG_CLOCK_HZ=36000000 one at a time."
 evidence = ["E9317:ilce-7c"]
 
+[[claim]]
+id = "C_A7C_0888"
+entities = ["qemu.a7c-board"]
+status = "verified-offline"
+text = "In FW 2.03, libObj.so names local code 0x002 (E0841 FRONT(CA) port 6000-0) KEY_TACT_POWER. LOCK, CAP and Fn have distinct codes 0x1f1, 0x0a7 and 0x7095. viewUnified2.so maps them to the event bases in E0888. The shutter input producer and capture file output remain open."
+evidence = ["E0888", "E0841"]
+
+[[claim]]
+id = "C_A7C_0889"
+entities = ["qemu.a7c-board"]
+status = "verified-offline"
+text = "FW 2.03 QEMU opens the stock Fn menu after wizard dismissal and responds beyond 83 s guest uptime. S1/S2 reach EventManager::push. Single Shooting reaches pvt_ActionExeCaptureStart and returns on PARAMID_STS_SPINAL (0x109) = 1. The stock two-second self-timer reads 0 and passes both device flags. Closed FAT images contain the database but no photo in either bounded trial."
+evidence = ["E0889"]
+
+[[claim]]
+id = "C_A7C_0890"
+entities = ["qemu.a7c-board"]
+status = "verified-offline"
+text = "In the E0890 replay with DFS clock control disabled, the recorder issues 0x7506 and 0x753e. The camera sequence receives a 0x404c reply with status 0xf000, sends the 9-byte 0x400f request and returns 2 with sequence byte +0x34 clear. Observer-free shutter and idle runs have identical closed FAT listings and file contents, with no photo."
+evidence = ["E0890"]
+
+[[claim]]
+id = "C_A7C_0891"
+entities = ["qemu.a7c-board"]
+status = "verified-offline"
+text = "In the E0891 DFS-disabled ILCE-7C 2.03 replay, liro-kliro_69 receives self-timer request 0x400f on queue 0x30001. It sends event 0x206 to liro-kliro_97 on 0x302d9. The capture-control task reads zero from HandleInfo+4 and defers the event. The observer-free shutter endpoint has one pending ring entry and no photo on the closed SD. The idle control has an empty ring."
+evidence = ["E0891"]
+
+[[claim]]
+id = "C_A7C_0892"
+entities = ["qemu.a7c-board"]
+status = "verified-offline"
+text = "With DFS clock control enabled, task 97 services self-timer event 0x206 and the recorder accepts the 0x400f reply with status 0xf000. Single Shooting also adds a new JPEG after a live snapshot restore, or after reopening a matched eMMC/SD snapshot pair in a new process with the same virtual card still attached. Immediate Single Shooting saves a 6000×4000 JPEG with parameter 0x109 still set to 1. The two-second shutter writes a JPEG and, with the declared 60 MiB capture buffer, a 6048×4024 ARW on the reopened FAT. LibRaw decodes the synthetic bars. With the requested 100 MiB encoder ring mapped, movie recording writes a decodable 1920×1080 H.264 MP4."
+evidence = ["E0892"]
+
 [[frontier]]
 id = "F2"
 title = "Post-ch51 shooting-mode UI key handling, capture pipelines, and MLV2_TARGET_A7C_203 on FW 2.03"
-state = "open"
+state = "done"
 entities = ["qemu.a7c-board", "mod.loader-v2-a7c"]
-next = "Investigate Fn (f) and still/movie capture file output (PRIVATE/M4ROOT DB created, no JPG/ARW/MP4 yet), verify post-wizard liveview past 80 s guest time, wire MLV2_TARGET_A7C_203 (0x801688) in mlv2, and locate pa_to_va_va + cc_buf_idx_pa (pp_* and cc_out* now wired per E0839)."
-evidence = ["E0828:ilce-7c", "E0829:ilce-7c"]
+next = "F2 verified offline on FW 2.03: Fn navigation, post-wizard live view beyond 80 s, immediate Single Shooting JPEG, two-second RAW + JPEG and XAVC S output on reopened SD, and the existing 2.03 target and address wiring."
+evidence = ["E0892", "E0891", "E0890", "E0889", "E0888", "E0829:ilce-7c", "E0841", "E0834", "E0840"]
 
 [[claim]]
 id = "C9"

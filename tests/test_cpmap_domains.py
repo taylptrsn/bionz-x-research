@@ -7,8 +7,10 @@ import unittest
 
 from tools.research import cpmap_domains as d
 
+from project_paths import emulator_dir, emulators_location
+
 ROOT = Path(__file__).resolve().parents[1]
-CP_SOURCE = ROOT / "emulators" / "qemu-a6700" / "hw" / "arm" / "sony-a6700-cp.c"
+CP_SOURCE = emulator_dir("qemu-a6700") / "hw" / "arm" / "sony-a6700-cp.c"
 
 
 class DomainTests(unittest.TestCase):
@@ -68,7 +70,8 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(d.seed_page_state(0xF42A0000)[0], "DECODED")
         self.assertIsNone(d.seed_page_state(0xF1388000))
 
-    @unittest.skipUnless(CP_SOURCE.exists(), "sony-a6700-cp.c not present")
+    @unittest.skipIf(emulators_location()[1] == "in-tree" or not CP_SOURCE.exists(),
+                     "needs a checkout of AlphaPrism-dev/emulators")
     def test_declared_model_table_covers_every_literal_cp_create_regs_window(self):
         wins = d.parse_cp_create_regs(CP_SOURCE)
         self.assertGreater(len(wins), 10)

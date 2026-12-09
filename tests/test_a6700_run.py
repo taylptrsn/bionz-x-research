@@ -700,5 +700,19 @@ event = "G1"
         self.assertIn("-S", s["command"])
 
 
+class PcGatesEventLineTests(unittest.TestCase):
+    """The runctl plugin patch (AlphaPrism-dev/emulators) adds EVENT lines to pc_gates.log."""
+
+    def test_pc_gates_parser_ignores_event_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "pc_gates.log"
+            log.write_text(
+                "HIT name=g1 hits=1 seq=0 vcpu=0 pc=0x10 base=- icount=5 wall_ns=1\n"
+                "EVENT name=g1 kind=target icount=5 vcpu=0 pc=0x10 via=runctl\n")
+            gates = r.parse_pc_gates(log)
+            self.assertEqual(list(gates), ["g1"])
+            self.assertEqual(gates["g1"]["icount"], "5")
+
+
 if __name__ == "__main__":
     unittest.main()

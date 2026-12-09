@@ -103,6 +103,21 @@ class RebindTests(unittest.TestCase):
                                    rec, cur))
         self.assertTrue(self._diff(env, rec, dict(cur, quantum_ns=2 * Q)))
 
+    def test_rebind_waives_declared_added_ap_machine_opts_only(self):
+        rec = ps.pair_identity(qemu_sha256=self.OLD, quantum_ns=Q,
+                               ap_runner=["--machine-opts", "a=on,b=on"], cp_runner=[],
+                               ap_identity={"q": self.OLD})
+        cur = ps.pair_identity(qemu_sha256=self.NEW, quantum_ns=Q,
+                               ap_runner=["--machine-opts", "a=on,b=on,x=on"], cp_runner=[],
+                               ap_identity={"q": self.NEW})
+        base = {"A6700_REBIND_QEMU": self.OLD, "A6700_REBIND_CP_ARGS": ""}
+        self.assertEqual(self._diff(dict(base, A6700_REBIND_AP_OPTS="x=on"), rec, cur), [])
+        # undeclared, or declared without a rebind, or a different option: still refused
+        self.assertTrue(self._diff(dict(base, A6700_REBIND_AP_OPTS=""), rec, cur))
+        self.assertTrue(self._diff({"A6700_REBIND_QEMU": "", "A6700_REBIND_AP_OPTS": "x=on"},
+                                   rec, cur))
+        self.assertTrue(self._diff(dict(base, A6700_REBIND_AP_OPTS="y=on"), rec, cur))
+
 
 class QuiescenceTests(unittest.TestCase):
     def proof(self, **kw):

@@ -173,9 +173,10 @@ class CpJpegQtest(unittest.TestCase):
         self.assertIn("REFUSED unit 2 mode is not a decode mode", log)
         self.assertIn("REFUSED unit 2 read outside the decoded register windows", log)
 
-    def test_default_off_window_is_unmapped(self):
+    def test_off_window_is_unmapped(self):
+        """cp-jpeg is default on since E9605; cp-jpeg=off is the flag-off control."""
         err = Path(self.tmp.name) / "stderr.log"
-        q = Qtest(cp.QBIN, self.machine(""), err)
+        q = Qtest(cp.QBIN, self.machine(",cp-jpeg=off"), err)
         try:
             try:
                 q.cmd("readl 0x%x" % (UNIT + 0x10))

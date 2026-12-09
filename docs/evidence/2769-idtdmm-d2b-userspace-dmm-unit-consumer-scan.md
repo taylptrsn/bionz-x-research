@@ -99,6 +99,8 @@ requested only after a first `0x199404` call, with a literal-pool unit, returns 
 
 ## Shard effect
 
+> **Superseded (2026-12-08, [E2773](2773-idtdmm-e0886-strict-bar-reconciliation.md)):** the shard states and maturity figures below follow the bar before [E0886](0886-tier1-strict-bar-grade-recalibration.md). Under E0886's strict bar the units named here are `DECOMPILED` (static reading of the original code, no runtime replay). The findings themselves are unchanged.
+
 `D2B`: 198 DECOMPILED / 394 SPEC_READY (86.15% -> 86.62%). Overall: 624 items,
 1 LOCATED / 199 DECOMPILED / 424 SPEC_READY, 86.67% -> 87.12%.
 

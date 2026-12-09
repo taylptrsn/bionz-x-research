@@ -126,6 +126,8 @@ index from memory.
 
 ## Shard effect
 
+> **Superseded (2026-12-08, [E2773](2773-idtdmm-e0886-strict-bar-reconciliation.md)):** the shard states and maturity figures below follow the bar before [E0886](0886-tier1-strict-bar-grade-recalibration.md). Under E0886's strict bar the units named here are `DECOMPILED` (static reading of the original code, no runtime replay). The findings themselves are unchanged.
+
 `0x209`: DECOMPILED -> SPEC_READY. `D2B`: 193 DECOMPILED / 399 SPEC_READY
 (86.89% -> 86.96%). Overall: 624 items, 1 LOCATED / 194 DECOMPILED / 429
 SPEC_READY, 87.38% -> 87.44%.
