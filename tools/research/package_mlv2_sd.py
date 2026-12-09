@@ -14,6 +14,7 @@ def build_mlv2_sd_package(
     *,
     target: str = "ilce_6400",
     include_arrivederci: bool = False,
+    slim: bool = False,
     mods: list[Path] | None = None,
     dirs: list[Path] | None = None,
     card_out: Path | None = None,
@@ -38,12 +39,17 @@ def build_mlv2_sd_package(
     }
     mod_list = list(mods or [])
     dir_list = list(dirs or [])
-    if mod_list or dir_list:
+    for mod_path in mod_list:
+        if mod_path.name == "SubmenuTest.mod":
+            raise ValueError("Refusing to package Unicorn-only fixture SubmenuTest.mod for camera use (E0846)")
+    if mod_list or dir_list or slim:
         for mod_path in mod_list:
             members[mod_path.name] = mod_path.read_bytes()
         for dir_path in dir_list:
             for item in sorted(dir_path.iterdir()):
                 if item.is_file():
+                    if item.name == "SubmenuTest.mod":
+                        raise ValueError("Refusing to package Unicorn-only fixture SubmenuTest.mod for camera use (E0846)")
                     members[f"{dir_path.name}/{item.name}"] = item.read_bytes()
     elif norm_target == "ilce_7rm4a":
         # No released mods for this body yet (E0828): the build's three hookless demo mods.
@@ -138,6 +144,11 @@ def main(argv: list[str] | None = None):
         help="Explicitly bundle Arrivederci.mod into MLV2.TAR (color matrix persists in Backup.bin if powered off while ON).",
     )
     parser.add_argument(
+        "--slim",
+        action="store_true",
+        help="Include only guard + mlv2.req + core.bin plus any explicitly listed --mod files (for fast USB iteration).",
+    )
+    parser.add_argument(
         "--mod",
         type=Path,
         action="append",
@@ -156,6 +167,7 @@ def main(argv: list[str] | None = None):
         args.build,
         target=args.target,
         include_arrivederci=args.include_arrivederci,
+        slim=args.slim,
         mods=args.mod,
         dirs=args.dir,
     )

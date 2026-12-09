@@ -168,12 +168,16 @@ code, pre, .mono {
   box-shadow: 0 0 8px var(--green);
 }
 
-.camera-pill.state-msc_verified {
+.camera-pill.state-msc_verified,
+.camera-pill.state-msc_sd_boot,
+.camera-pill.state-msc_jiritsu_ram {
   border-color: rgba(59, 130, 246, 0.45);
   background: rgba(59, 130, 246, 0.08);
 }
 
-.camera-pill.state-msc_verified .status-dot {
+.camera-pill.state-msc_verified .status-dot,
+.camera-pill.state-msc_sd_boot .status-dot,
+.camera-pill.state-msc_jiritsu_ram .status-dot {
   background: var(--blue);
   box-shadow: 0 0 8px var(--blue);
 }

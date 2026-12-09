@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 import struct
 import sys
+import threading
 import time
 import os
 import errno
@@ -92,13 +93,15 @@ class Debugger:
         self.exchange = exchange
         self.sequence = 0
         self.transport_name = transport_name
+        self._lock = threading.Lock()
 
     def request(self, op, payload=b'', arg0=0, arg1=0):
-        self.sequence = (self.sequence + 1) & 0xffffffff
-        result = decode(self.exchange(encode(op,self.sequence,payload,arg0,arg1)),op,self.sequence)
-        if result['status'] < 0:
-            raise DebuggerError(result['status'], result['payload'])
-        return result
+        with self._lock:
+            self.sequence = (self.sequence + 1) & 0xffffffff
+            result = decode(self.exchange(encode(op,self.sequence,payload,arg0,arg1)),op,self.sequence)
+            if result['status'] < 0:
+                raise DebuggerError(result['status'], result['payload'])
+            return result
 
     def read(self, path, offset=0, size=MAX_DATA):
         encoded = _validate_camera_path(path)
@@ -125,20 +128,23 @@ class Debugger:
             raise ProtocolError('Short successful process-memory read')
         return result['payload']
 
-    def push(self,path,data):
+    def _write_chunks(self, path, data):
         _validate_camera_path(path)
-        if len(data)>1024*1024:
+        if len(data) > 1024 * 1024:
             raise ValueError('Invalid camera upload path or file larger than 1 MiB')
-        quoted=shlex.quote(path)
+        quoted = shlex.quote(path)
         # Camera BusyBox v1.13.4 omits the `printf` applet; `echo -ne '\xHH'` is compiled in.
         # 768 raw bytes expand to <= 3072 escaped chars, staying within MAX_DATA (4064).
-        chunks=[data[i:i+768] for i in range(0,len(data),768)] or [b'']
-        for index,chunk in enumerate(chunks):
-            escaped=''.join('\\x%02x'%byte for byte in chunk)
-            command="echo -ne "+shlex.quote(escaped)+(' > ' if index==0 else ' >> ')+quoted
-            result=self.request(OP_EXEC,command.encode())
+        chunks = [data[i:i + 768] for i in range(0, len(data), 768)] or [b'']
+        for index, chunk in enumerate(chunks):
+            escaped = ''.join('\\x%02x' % byte for byte in chunk)
+            command = "echo -ne " + shlex.quote(escaped) + (' > ' if index == 0 else ' >> ') + quoted
+            result = self.request(OP_EXEC, command.encode())
             if result['status'] or result['flags']:
-                raise DebuggerError(result['status'] or -5,result['payload'])
+                raise DebuggerError(result['status'] or -5, result['payload'])
+
+    def push(self,path,data):
+        self._write_chunks(path, data)
         actual,truncated=self.read_all(path,max(1,len(data)+1))
         if truncated or actual!=data:
             raise ProtocolError('Upload read-back mismatch')
@@ -346,20 +352,20 @@ def connect(transport='auto', host=None, port=4640, socket_path=None):
             exchange.close()
         return
     if transport in ('auto', 'winusb'):
-        try:
-            from src.a6400.winusb_transport import open_winusb_exchange, TransportUnavailable
-            exchange, details = open_winusb_exchange()
-        except TransportUnavailable as exc:
-            if transport == 'winusb':
-                raise
-            transport = 'extcmd'
-        else:
-            with host_lock():
+        with host_lock():
+            try:
+                from src.a6400.winusb_transport import open_winusb_exchange, TransportUnavailable
+                exchange, details = open_winusb_exchange()
+            except TransportUnavailable:
+                if transport == 'winusb':
+                    raise
+            else:
                 try:
                     yield Debugger(exchange, transport_name='winusb')
                 finally:
                     exchange.close()
-            return
+                return
+        transport = 'extcmd'
     with connect_device() as (debugger, _device):
         yield debugger
 
@@ -391,6 +397,23 @@ def _ensure_pmca_path():
         ROOT.parent / 'Sony-PMCA-RE',
         ROOT.parent / 'Sony-PMCA-RE-master',
     ))
+    git_entry = ROOT / '.git'
+    if git_entry.is_file():
+        try:
+            gd = git_entry.read_text(encoding='utf-8', errors='ignore').strip()
+            if gd.startswith('gitdir:'):
+                gd_path = Path(gd.split(':', 1)[1].strip())
+                if not gd_path.is_absolute():
+                    gd_path = (ROOT / gd_path).resolve()
+                # Worktree gitdir is <main_repo>/.git/worktrees/<name>
+                if gd_path.parent.name == 'worktrees' and gd_path.parent.parent.name == '.git':
+                    common_root = gd_path.parent.parent.parent
+                    candidates.extend((
+                        common_root / 'Sony-PMCA-RE',
+                        common_root / '.cache' / 'Sony-PMCA-RE',
+                    ))
+        except Exception:
+            pass
     for candidate in candidates:
         if (candidate / 'pmca' / 'usb' / 'sony.py').is_file() and (candidate / 'config.py').is_file():
             if str(candidate) not in sys.path:
@@ -448,8 +471,28 @@ def pmca_device_with_fallback(find_device):
 def connect_device():
     """Yield (Debugger, device) so a mode switch can use the same open session."""
     _ensure_pmca_path()
+    from pmca.usb.sony import SonyMscExtCmdDevice, SonyMtpExtCmdDevice
+    if sys.platform == 'win32':
+        try:
+            from pmca.usb.driver.windows.msc import MscContext
+        except ImportError:
+            MscContext = None
+        if MscContext is not None:
+            with MscContext() as ctx:
+                handles = list(ctx.listDevices(0x054C) or [])
+                if not handles:
+                    time.sleep(0.25)
+                    handles = list(ctx.listDevices(0x054C) or [])
+                if len(handles) > 1:
+                    raise RuntimeError(
+                        f'Expected one existing MSC/MTP camera; found {len(handles)}. No mode switch attempted.'
+                    )
+                if len(handles) == 1:
+                    dev = SonyMscExtCmdDevice(ctx.openDevice(handles[0]))
+                    with host_lock():
+                        yield Debugger(NativeExchange(dev), transport_name='extcmd'), dev
+                    return
     from pmca.commands.usb import listDevices
-    from pmca.usb.sony import SonyMscExtCmdDevice,SonyMtpExtCmdDevice
     def find(driver):
         devices=[d for d in listDevices(driver,True) if isinstance(d,(SonyMscExtCmdDevice,SonyMtpExtCmdDevice))]
         if not devices:
@@ -582,6 +625,179 @@ def recover_to_msc(output=None, timeout=30, transport='auto'):
     return receipt
 
 
+def _enumerate_sony_usb_devices():
+    """Read-only enumeration of connected Sony (VID 0x054C) USB devices."""
+    devices = []
+    if sys.platform == 'win32':
+        try:
+            import re as _re
+            import subprocess as _sp
+            ps = (
+                "Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | "
+                r"Where-Object { $_.InstanceId -match '^USB\\VID_054C&PID_([0-9A-Fa-f]{4})\\' } | "
+                "Select-Object InstanceId, Status, Service, FriendlyName | "
+                "ConvertTo-Json -Compress"
+            )
+            res = _sp.run(
+                ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            raw = (res.stdout or '').strip()
+            if res.returncode == 0 and raw:
+                rows = json.loads(raw)
+                if isinstance(rows, dict):
+                    rows = [rows]
+                seen = set()
+                for row in rows:
+                    iid = str(row.get('InstanceId') or '')
+                    m = _re.search(r'VID_054C&PID_([0-9A-Fa-f]{4})', iid, _re.IGNORECASE)
+                    if not m:
+                        continue
+                    pid = int(m.group(1), 16)
+                    key = (pid, iid)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    devices.append({
+                        'vid': 0x054C,
+                        'pid': pid,
+                        'status': row.get('Status'),
+                        'service': row.get('Service'),
+                        'friendly_name': row.get('FriendlyName'),
+                    })
+        except Exception:
+            pass
+    if not devices and _ensure_pmca_path() is not None:
+        try:
+            with pmca_device_with_fallback(lambda d: list(d.listDevices(0x054C))) as found:
+                for item in (found or []):
+                    dev = item[0] if isinstance(item, tuple) and item else item
+                    pid = getattr(dev, 'idProduct', None)
+                    if pid is not None:
+                        devices.append({'vid': 0x054C, 'pid': int(pid)})
+        except Exception:
+            pass
+    return devices
+
+
+@contextlib.contextmanager
+def _open_libusb1_msc_device(vendor=0x054C):
+    """Open single Sony MSC device via libusb1 and dispose its handle on exit."""
+    import usb.core
+    import usb.util
+    from pmca.usb.driver.generic import MscBbbDriver, MscCbiDriver
+    from pmca.usb.driver.generic.libusb import UsbBackend
+    from pmca.usb.sony import SonyMscExtCmdDevice
+
+    backend = None
+    try:
+        import libusb_package
+        backend = libusb_package.get_libusb1_backend()
+    except Exception:
+        pass
+    devs = list(usb.core.find(find_all=True, idVendor=vendor, backend=backend) or [])
+    msc_candidates = []
+    for dev in devs:
+        for cfg in dev:
+            for intf in cfg:
+                if intf.bInterfaceClass == 8:
+                    msc_candidates.append((dev, intf.bInterfaceProtocol))
+                    break
+            else:
+                continue
+            break
+    if not msc_candidates:
+        yield None
+        return
+    if len(msc_candidates) > 1:
+        raise RuntimeError(f'Expected one Sony MSC camera; found {len(msc_candidates)}.')
+    raw_dev, proto = msc_candidates[0]
+    try:
+        be = UsbBackend(raw_dev)
+        drv = MscCbiDriver(be) if proto in (0, 1) else MscBbbDriver(be)
+        yield SonyMscExtCmdDevice(drv)
+    finally:
+        with contextlib.suppress(Exception):
+            usb.util.dispose_resources(raw_dev)
+
+
+def _query_msc_model_info(usb_devices=None):
+    """Read-only SCSI GetModelInfo via PMCA when a Sony MSC camera is present."""
+    if sys.platform == 'win32':
+        has_usbstor = any((d.get('service') or '').upper() == 'USBSTOR' for d in (usb_devices or []))
+        has_winusb = any((d.get('service') or '').upper() == 'WINUSB' for d in (usb_devices or []))
+        if has_winusb and not has_usbstor:
+            return {'skipped': 'WinUSB-bound device detected; skipping SCSI GetModelInfo to avoid stalling EP 0x02 before Senser.'}
+    if _ensure_pmca_path() is None:
+        return None
+    from pmca.usb.sony import SonyExtCmdCamera, SonyMscExtCmdDevice
+    if sys.platform == 'win32':
+        try:
+            from pmca.usb.driver.windows.msc import MscContext
+            with MscContext() as ctx:
+                devs = list(ctx.listDevices(0x054C) or [])
+                if len(devs) == 1:
+                    dev = SonyMscExtCmdDevice(ctx.openDevice(devs[0]))
+                    info = SonyExtCmdCamera(dev).getCameraInfo()
+                    return {
+                        'model_name': getattr(info, 'modelName', None),
+                        'firmware_version': getattr(info, 'firmwareVersion', None),
+                        'model_code': getattr(info, 'modelCode', None),
+                    }
+                if len(devs) > 1:
+                    return {'error': f'Expected one Sony MSC camera; found {len(devs)}.'}
+        except Exception:
+            pass
+        return None
+    try:
+        with _open_libusb1_msc_device(0x054C) as dev:
+            if dev is None:
+                return None
+            info = SonyExtCmdCamera(dev).getCameraInfo()
+            return {
+                'model_name': getattr(info, 'modelName', None),
+                'firmware_version': getattr(info, 'firmwareVersion', None),
+                'model_code': getattr(info, 'modelCode', None),
+            }
+    except Exception as exc:
+        return {'error': str(exc)}
+
+
+def run_preflight(transport='auto', host=None, port=4640, socket_path=None, output=None):
+    """Read-only MSC preflight & debugger readiness report (no mode switch, no Senser)."""
+    from tools.camera_telemetry import build_preflight_report
+
+    usb_devices = _enumerate_sony_usb_devices()
+    model_info = _query_msc_model_info(usb_devices=usb_devices) if usb_devices else None
+    debugger_info = None
+    probe_transport_name = transport
+    if (
+        transport == 'auto'
+        and not host
+        and not socket_path
+        and not os.environ.get('A6400_DEBUG_HOST')
+        and not os.environ.get('A6400_DWC3_SOCKET')
+        and isinstance(model_info, dict)
+        and 'skipped' in model_info
+    ):
+        probe_transport_name = 'winusb'
+    try:
+        with connect(probe_transport_name, host=host, port=port, socket_path=socket_path) as dbg:
+            raw = dbg.request(OP_INFO)['payload'].decode('utf-8', 'replace')
+            debugger_info = {'raw': raw, 'transport': dbg.transport_name}
+    except Exception:
+        debugger_info = None
+
+    report = build_preflight_report(
+        usb_devices=usb_devices,
+        model_info=model_info,
+        debugger_info=debugger_info,
+    )
+    if output:
+        _write_json(output, report)
+    return report
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--transport',choices=('auto','extcmd','winusb','tcp','qemu'),default='auto',
@@ -605,7 +821,23 @@ def main():
     memory.add_argument('--output',type=Path)
     command=sub.add_parser('exec'); command.add_argument('command')
     push=sub.add_parser('push'); push.add_argument('local',type=Path); push.add_argument('remote')
-    snapshot=sub.add_parser('snapshot'); snapshot.add_argument('pid',type=int); snapshot.add_argument('directory',type=Path)
+    snapshot=sub.add_parser('snapshot')
+    snapshot.add_argument('pid',nargs='?',type=int,default=None)
+    snapshot.add_argument('directory',nargs='?',type=Path,default=None)
+    snapshot.add_argument('--target',default=None)
+    snapshot.add_argument('--req',type=Path,default=None)
+    snapshot.add_argument('--output',type=Path,default=None)
+    snapshot.add_argument('--osd-png',type=Path,default=None)
+    snapshot.add_argument('--dump-ring',action='store_true')
+    snapshot.add_argument('--dump-ring-dir',type=Path,default=None)
+    snapshot.add_argument('--full-osal',action='store_true')
+    watch=sub.add_parser('watch')
+    watch.add_argument('--interval',type=float,default=1.0)
+    watch.add_argument('--count',type=int,default=None)
+    watch.add_argument('--log',type=Path,default=None)
+    watch.add_argument('--dump-ring-dir',type=Path,default=None)
+    preflight=sub.add_parser('preflight')
+    preflight.add_argument('--output',type=Path,default=None)
     dmesg=sub.add_parser('dmesg'); dmesg.add_argument('--output',type=Path)
     ring=sub.add_parser('dump-ring'); ring.add_argument('--output',type=Path)
     ring.add_argument('--json',type=Path)
@@ -614,6 +846,11 @@ def main():
     recover.add_argument('--output',type=Path)
     recover.add_argument('--timeout',type=float,default=30)
     args=parser.parse_args()
+    if args.operation=='preflight':
+        report = run_preflight(args.transport, host=args.host, port=args.port,
+                               socket_path=args.socket, output=args.output)
+        print(json.dumps(report, indent=2))
+        return 0
     if args.operation=='recover':
         receipt = recover_to_msc(args.output, args.timeout, args.transport) if args.to_msc else None
         if receipt is None:
@@ -646,15 +883,44 @@ def main():
         elif args.operation=='push':
             print(json.dumps(debugger.push(args.remote,args.local.read_bytes()),indent=2))
         elif args.operation=='snapshot':
-            args.directory.mkdir(parents=True,exist_ok=False)
-            manifest={'pid':args.pid,'mode_switches':False,'files':{}}
-            for name in ('comm','status','maps'):
-                data,truncated=debugger.read_all(f'/proc/{args.pid}/{name}')
-                (args.directory/name).write_bytes(data)
-                manifest['files'][name]={'bytes':len(data),'truncated':truncated,'sha256':hashlib.sha256(data).hexdigest()}
-            info=debugger.request(OP_INFO)['payload']; (args.directory/'debugger-info.txt').write_bytes(info)
-            (args.directory/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
-            print(args.directory.resolve())
+            if args.pid is not None or args.directory is not None:
+                if args.pid is None or args.directory is None:
+                    parser.error('legacy process snapshot requires both pid and directory')
+                args.directory.mkdir(parents=True,exist_ok=False)
+                manifest={'pid':args.pid,'mode_switches':False,'files':{}}
+                for name in ('comm','status','maps'):
+                    data,truncated=debugger.read_all(f'/proc/{args.pid}/{name}')
+                    (args.directory/name).write_bytes(data)
+                    manifest['files'][name]={'bytes':len(data),'truncated':truncated,'sha256':hashlib.sha256(data).hexdigest()}
+                info=debugger.request(OP_INFO)['payload']; (args.directory/'debugger-info.txt').write_bytes(info)
+                (args.directory/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
+                print(args.directory.resolve())
+            else:
+                from tools.camera_telemetry import collect_snapshot
+                ring_dir = args.dump_ring_dir or (args.output.parent if args.output else (ROOT / 'artifacts/analysis' if args.dump_ring else None))
+                snap = collect_snapshot(
+                    debugger,
+                    target_id=args.target,
+                    req_path=args.req,
+                    osd_png_dir=args.osd_png,
+                    dump_ring_dir=ring_dir,
+                    force_dump_ring=args.dump_ring,
+                    full_osal=args.full_osal,
+                )
+                if args.output:
+                    _write_json(args.output, snap)
+                    print(args.output)
+                else:
+                    print(json.dumps(snap, indent=2))
+        elif args.operation=='watch':
+            from tools.camera_telemetry import watch_camera
+            watch_camera(
+                debugger,
+                interval=args.interval,
+                count=args.count,
+                log_path=args.log,
+                dump_ring_dir=args.dump_ring_dir,
+            )
         elif args.operation=='dmesg':
             data,total,_=debugger.dmesg()
             output=getattr(args,'output',None)

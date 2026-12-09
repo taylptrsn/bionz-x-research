@@ -127,9 +127,36 @@ while [ ! -f "$stage/usb_ready" ]; do
     "$bb" sleep 1
 done
 
+mem_free_kib=""
+buffers_kib=0
+cached_kib=0
+while read -r key val _rest; do
+    case "$key" in
+        MemFree:) mem_free_kib="$val" ;;
+        Buffers:) buffers_kib="$val" ;;
+        Cached:)  cached_kib="$val" ;;
+    esac
+done < /proc/meminfo
+case "$mem_free_kib" in ""|*[!0-9]*) echo "A7M3_RAM_LOW_MEM memfree_kib=unknown"; exit 1 ;; esac
+case "$buffers_kib" in ""|*[!0-9]*) buffers_kib=0 ;; esac
+case "$cached_kib" in ""|*[!0-9]*) cached_kib=0 ;; esac
+avail_kib=$((mem_free_kib + buffers_kib + cached_kib))
+if [ "$avail_kib" -lt 8192 ]; then
+    echo "A7M3_RAM_LOW_MEM free=$mem_free_kib buffers=$buffers_kib cached=$cached_kib avail=$avail_kib"
+    exit 1
+fi
+echo "A7M3_RAM_MEMFREE free=$mem_free_kib buffers=$buffers_kib cached=$cached_kib avail=$avail_kib"
+bb_applets=$("$bb" --list 2>/dev/null | "$bb" tr '\n' ' ' || true)
+echo "A7M3_RAM_BUSYBOX $bb_applets"
+
 cd "$stage"
-"$bb" cat p[0-9][0-9][0-9] > card.tar
-"$bb" rm -f p[0-9][0-9][0-9] usb_ready
+: > card.tar
+for chunk in p[0-9][0-9][0-9]; do
+    [ -f "$chunk" ] || continue
+    "$bb" cat "$chunk" >> card.tar
+    "$bb" rm -f "$chunk"
+done
+"$bb" rm -f usb_ready
 printf '%s  card.tar\n' "$digest" | "$bb" sha256sum -c -
 for member in $("$bb" tar -tf card.tar); do
     case "$member" in

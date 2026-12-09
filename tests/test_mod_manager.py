@@ -2758,6 +2758,95 @@ class TestIlce7m3Target(unittest.TestCase):
             self.assertEqual(cam["bootstrap_mode"], "jiritsu_ram_only")
             self.assertEqual(cam["mlv2_hook_state"], "v2")
 
+    def test_camera_service_ilce_7m3_msc_jiritsu_ram_plan_and_execute(self) -> None:
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data_dir = tmp_path / "data"
+            bdir = tmp_path / "mlv2_ilce_7m3"
+            bdir.mkdir(parents=True)
+            core_b = b"MLCR" + b"\x02\x00\x00\x00" + b"\x11" * 32
+            req_b = b"ML2Q" + b"\x02\x00\x00\x00" + b"\x22" * 64
+            guard_b = b"\x7fELF" + b"\x33" * 32
+            (bdir / "core.bin").write_bytes(core_b)
+            (bdir / "mlv2.req").write_bytes(req_b)
+            (bdir / "mlv2_guard_arm").write_bytes(guard_b)
+            (bdir / "build.json").write_text(
+                json.dumps(
+                    {
+                        "target": "ilce_7m3",
+                        "core": {"sha256": hashlib.sha256(core_b).hexdigest()},
+                        "request": {"sha256": hashlib.sha256(req_b).hexdigest()},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            called: list[dict[str, object]] = []
+
+            class _JiritsuFakeTransport(_FakeTransport):
+                def run_jiritsu_ram_install(
+                    self,
+                    *,
+                    target_id: str,
+                    archive_path: Path,
+                    libjit_path: Path,
+                    output_path: Path,
+                    poll_receipt: bool = True,
+                ) -> dict[str, object]:
+                    called.append(
+                        {
+                            "target_id": target_id,
+                            "archive_path": archive_path,
+                            "libjit_path": libjit_path,
+                            "poll_receipt": poll_receipt,
+                        }
+                    )
+                    out = {"execution": {"receipt_status": {"state": "ok", "marker": "A7M3_RAM_USB_DONE"}}}
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                    output_path.write_text(json.dumps(out), encoding="utf-8")
+                    return out
+
+            transport = _JiritsuFakeTransport(
+                debugger=None,
+                msc_identity={"model_name": "ILCE-7M3", "firmware_version": "4.04", "model_code": "ILCE-7M3"},
+            )
+            svc = CameraService(root=tmp_path, data_dir=data_dir, transport=transport)
+            mlv2_status = {"target_id": "ilce_7m3", "available": True, "path": str(bdir)}
+            cam = svc.detect_camera(mlv2_status=mlv2_status)
+            self.assertEqual(cam["state"], "msc_jiritsu_ram")
+            self.assertEqual(cam["bootstrap_mode"], "jiritsu_ram_only")
+
+            cat = build_catalog(root=PROJECT_ROOT, data_dir=data_dir, target_id="ilce_7m3")
+            avail_mod = next(m for m in cat["runtime_mods"] if m.get("available"))
+            sel = {"runtime_mods": {avail_mod["id"]: True}, "pmca_tweaks": {}}
+
+            # Missing libJit.so must block cleanly
+            plan_missing = svc.plan_install(sel, cat, cam, mlv2_status)
+            self.assertTrue(any("libJit.so" in str(e) for e in plan_missing["blocking_errors"]))
+
+            # With libJit.so present, plan succeeds and execute packages slim MLV2.TAR + runs Jiritsu
+            libjit = bdir / "libJit.so"
+            libjit.write_bytes(b"\x7fELF" + b"J" * 1024)
+            plan_ok = svc.plan_install(sel, cat, cam, mlv2_status)
+            self.assertEqual(plan_ok["blocking_errors"], [])
+            self.assertTrue(plan_ok["needs_jiritsu_ram_install"])
+            self.assertFalse(plan_ok["needs_debugger_bootstrap"])
+            self.assertFalse(plan_ok["needs_runtime_sync"])
+            self.assertTrue(any(c["kind"] == "jiritsu_ram_install" for c in plan_ok["confirmation_items"]))
+
+            receipt = svc.execute_install(plan_ok, cat, mlv2_status, confirmed_permanent=True)
+            self.assertEqual(receipt["status"], "success")
+            self.assertEqual(len(called), 1)
+            self.assertEqual(called[0]["target_id"], "ilce_7m3")
+            self.assertTrue(called[0]["poll_receipt"])
+            with tarfile.open(called[0]["archive_path"], "r") as tf:
+                self.assertEqual(
+                    sorted(tf.getnames()),
+                    sorted(["core.bin", "guard", "mlv2.req", str(avail_mod["filename"])]),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
