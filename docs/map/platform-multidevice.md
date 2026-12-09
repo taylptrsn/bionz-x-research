@@ -4,7 +4,7 @@
 
 - **Scope:** Thirteen official updaters, nine kernels, command tables, IPC and call graphs, update-chain integrity, firmware signatures, additional bodies (ILCE-7RM4A, ILCE-7M3, ILCE-7RM3A QEMU profile) and the project checkpoint inventory.
 - **Evidence span:** see record index; last reviewed 2026-12-01.
-- **Deep review:** 0 of 34 records read in full and checked claim by claim ([curation plan](CURATION_PLAN.md)); the rest are curated from titles, lead paragraphs and consolidated documents.
+- **Deep review:** 0 of 35 records read in full and checked claim by claim ([curation plan](CURATION_PLAN.md)); the rest are curated from titles, lead paragraphs and consolidated documents.
 - **Status legend:** PHYSICAL = observed on the camera/host; OFFLINE = disassembly, Unicorn or static proof; INFERENCE = argued from evidence, not observed directly; RETRACTED/REFUTED = do not rely on, kept to prevent re-derivation.
 
 The evidence records are authoritative; follow the links before acting on a claim.
@@ -140,7 +140,7 @@ Current knowledge:
 
 - **C21** `OFFLINE` Offline verification of ZVE10-Plugin (44d74f5b, GPL-3.0) across ZV-E10 2.03, ILCE-6400 2.00, and ILCE-6400A 1.01 confirms shared CXD90045 VPH 0xF3445300/0xF3445400 register counts (54 and 3), shared libObj.so GEN_CacheInsImg/sys_getInternalObject/onAnimate encodings, 32-byte avsystemsound .bin alignment, and EABI5 soft-float im.elf ABI, while proving body-specific VMAs, single-library viewUnified2.so menu layout on ILCE-6400/ILCE-6400A, and absence of isValidWifi5GHz on ILCE-6400/ILCE-6400A. ([E0812](../evidence/0812-zve10-plugin-cxd90045-cross-body-contract-verification.md))
 
-## Record index (50 files)
+## Record index (51 files)
 
 Extracted from the files themselves: title, first date, and up to two lines that mention a correction, retraction or supersession. Every file under `docs/evidence/` belongs to at least one area.
 
@@ -191,6 +191,7 @@ Extracted from the files themselves: title, first date, and up to two lines that
 | [8155-dfeout-60p-writers.csv](../evidence/manifests/8155-dfeout-60p-writers.csv) |  | attachment |  |  |
 | [8155-dfeout-additional-mode-writers.csv](../evidence/manifests/8155-dfeout-additional-mode-writers.csv) |  | attachment |  |  |
 | [8155-dfeout-boot-writers.csv](../evidence/manifests/8155-dfeout-boot-writers.csv) |  | attachment |  |  |
+| [2026-12-08-multibody-liro-cc-and-zerotouch-learnings.md](../evidence/notes/2026-12-08-multibody-liro-cc-and-zerotouch-learnings.md) | 2026-12-08 | Multi-Body 4-Stage LIRO CC & Zero-Touch Calibration Learnings (`ILCE-6400`, `ILCE-7C`, `ILCE-7M3`) |  |  |
 | [README.md](../evidence/notes/README.md) | 2026-11-06 | Unnumbered notes |  | that area's record index. A numbered record supersedes a note on the same subject. |
 | [a6100-picture-profiles.md](../evidence/notes/a6100-picture-profiles.md) |  | a6100 Picture Profiles — status |  |  |
 | [bm74-playback-capture-receipts.md](../evidence/notes/bm74-playback-capture-receipts.md) |  | BM-7.4 playback capture receipts (E9276/E9245) |  |  |

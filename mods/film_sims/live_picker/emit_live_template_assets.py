@@ -47,6 +47,7 @@ OFFSET_FIELDS = (
     "tgt_magic", "n_targets", "n_banks", "bank_off", "targets", "bss_rel_off", "film_post_cfg", "categories",
     "movie_magic", "movie_targets", "slog3_ec_stock", "b8_stock",
     "slog3_ec", "b8", "slog3_refadr", "slog3_lut_enabled", "ec_is_u16", "tgt_ec_is_u16",
+    "liro_cc_magic", "liro_cc_targets", "liro_coef8",
 )
 # (name, element size, elements per look or 1 for the shared stock tables)
 ARRAYS = {
@@ -140,6 +141,10 @@ def main() -> None:
             need = 1
         elif name == "tgt_ec_is_u16":
             need = 16
+        elif name == "liro_cc_targets":
+            need = 16 * 32
+        elif name == "liro_coef8":
+            need = 2 * 8 * LIVE_MAX_LOOKS
         else:
             need = 4  # a uint32 scalar
         if end - start < need:

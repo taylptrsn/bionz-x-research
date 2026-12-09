@@ -106,6 +106,8 @@ class Harness:
         self.log = []
         self.files = {}
         self.open_paths = {}
+        self.file_pos = {}
+        self.mono_ms = 1000
         self.mmaps = []
         self.mapped = {}
         self.maps_text = MAPS
@@ -213,16 +215,32 @@ class Harness:
             elif path in ("/dev/mem", "/tmp_bt/mods/film_sim_live.log"):
                 ret = {"/dev/mem": FD_DEV_MEM, "/tmp_bt/mods/film_sim_live.log": FD_LOG}[path]
             else:
-                fd = 20 + len(self.open_paths)
-                self.open_paths[fd] = path
                 if (r[1] & 0x240) != 0:
                     self.files[path] = bytearray()
-                ret = fd
+                    fd = 20 + len(self.open_paths)
+                    self.open_paths[fd] = path
+                    self.file_pos[fd] = 0
+                    ret = fd
+                elif path in self.files:
+                    fd = 20 + len(self.open_paths)
+                    self.open_paths[fd] = path
+                    self.file_pos[fd] = 0
+                    ret = fd
+                else:
+                    ret = (-2) & 0xFFFFFFFF  # -ENOENT
         elif nr == 3:  # read
             if r[0] == FD_MAPS:
                 chunk = self.maps_text[self.maps_pos:self.maps_pos + r[2]].encode()
                 self.maps_pos += len(chunk)
                 mu.mem_write(r[1], chunk)
+                ret = len(chunk)
+            elif r[0] in self.open_paths:
+                data = self.files.get(self.open_paths[r[0]], b"")
+                pos = self.file_pos.get(r[0], 0)
+                chunk = bytes(data[pos:pos + r[2]])
+                self.file_pos[r[0]] = pos + len(chunk)
+                if chunk:
+                    mu.mem_write(r[1], chunk)
                 ret = len(chunk)
             else:
                 ret = 0
@@ -234,12 +252,15 @@ class Harness:
                 self.files.setdefault(self.open_paths[r[0]], bytearray()).extend(data)
             ret = len(data)
         elif nr == 192:  # mmap2
+            if r[3] == 0x22:  # MAP_PRIVATE|MAP_ANONYMOUS (worker stack): decline in Unicorn
+                mu.reg_write(A.UC_ARM_REG_R0, (-12) & 0xFFFFFFFF)
+                return
             assert r[1] == 4096 and r[2] in (1, 3) and r[3] == 1, f"unexpected mmap2 args {r}"
             page_no = r[5]
             if page_no == 0:
                 raise AssertionError("mmap2 of physical page 0 (E0647)")
-            if page_no in self.refuse_pages:
-                ret = -12  # ENOMEM: the template must leave the table untouched
+            if page_no in self.refuse_pages or (page_no not in self.pages and page_no in (0x4700, 0x4780, 0x4860)):
+                ret = -12  # ENOMEM: unmapped LCC1 SHM or explicitly refused page fails closed
                 mu.reg_write(A.UC_ARM_REG_R0, ret)
                 return
             if page_no not in self.pages:
@@ -255,6 +276,11 @@ class Harness:
             for page_no, addr in list(self.mapped.items()):
                 if addr == r[0]:
                     self.pages[page_no] = bytearray(mu.mem_read(addr, 0x1000))
+        elif nr in (120, 156, 162, 241):  # clone, sched_setscheduler, nanosleep, sched_setaffinity
+            ret = -1 if nr == 120 else 0  # fail-safe in Unicorn: fall back to event_push ticks
+        elif nr == 263:  # clock_gettime(CLOCK_MONOTONIC, ts)
+            mu.mem_write(r[1], struct.pack("<ii", self.mono_ms // 1000, (self.mono_ms % 1000) * 1000000))
+            ret = 0
         elif nr in (20, 224):  # getpid, gettid
             ret = 143
         elif nr == 10:  # unlink
@@ -268,12 +294,25 @@ class Harness:
                 if src in self.files:
                     self.files[dst] = self.files.pop(src)
             ret = 0
+        elif nr == 144:  # msync probe (find_osd_maps fast path): 0 iff [r0, r0+r1) lies inside the synthetic maps, else -ENOMEM (handlers without maps always answer "mapped")
+            _maps = getattr(self, "maps_text", None)
+            if _maps is None:
+                ret = 0
+            else:
+                ret = (-12) & 0xFFFFFFFF
+                for _line in _maps.splitlines():
+                    _rng = _line.split(" ", 1)[0]
+                    if "-" in _rng:
+                        _a, _b = _rng.split("-")
+                        if int(_a, 16) <= r[0] and r[0] + r[1] <= int(_b, 16):
+                            ret = 0
+                            break
         elif nr != 6:
             raise AssertionError(f"unexpected syscall {nr}")
         mu.reg_write(A.UC_ARM_REG_R0, ret)
 
     # -- entry points ----------------------------------------------------------
-    def _run(self, entry, args=(), count=1500000):
+    def _run(self, entry, args=(), count=3000000):
         A = self.A
         for reg, value in zip((A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2), args):
             self.m.reg_write(reg, value)
@@ -285,6 +324,8 @@ class Harness:
         self._run(self.on_off, (on,))
 
     def event(self, event_id):
+        if event_id in (0x15070300, 0x15070190):
+            self.mono_ms += 35
         ev = STACK + 0x8000
         self.m.mem_write(ev, struct.pack("<II", event_id, event_id))
         self._run(self.event_push_off, (0x1234, ev, 0))
@@ -1023,6 +1064,166 @@ class TestLivePicker(unittest.TestCase):
         self.assertEqual(self.cc_word(h), 0x1234,
                          "out-of-range lut_idx >= LIVE_MAX_LOOKS must not enable RefAdr or read OOB")
 
+    def _harness_3slot_a0(self):
+        h = self.harness(presets=3)
+        h.set_array("a0_stock", list(range(100, 109)), width=2)
+        h.set_array("a0", list(range(200, 209)) + list(range(300, 309)), width=2)
+        return h
+
+    def test_f1_timed_cycle_and_f6_drift_check_unicorn(self):
+        h = self._harness_3slot_a0()
+        h.live_life(1)
+        h.event(KEY_ENTER_PRESS)  # lock so armed == 0 (F1 polls while collapsed)
+        for _ in range(34):
+            h.event(0x15070300)
+        self.assertNotIn("test_start", "".join(h.log))
+
+        h.files["/tmp_bt/mods/filmsim_test"] = bytearray(b"cycle 1000 0\n")
+        for _ in range(32):
+            h.event(0x15070300)
+        logs = "".join(h.log)
+        self.assertIn("test_start", logs)
+        self.assertIn("test_step", logs)
+
+        for _ in range(95):
+            h.event(0x15070300)
+        logs = "".join(h.log)
+        self.assertIn("drift_ok", logs)
+        self.assertIn("test_done", logs)
+        self.assertNotIn("/tmp_bt/mods/filmsim_test", h.files)
+        a0_got = struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF)
+        self.assertEqual(a0_got, tuple(range(100, 109)))
+
+    def test_f6_register_drift_auto_fix_and_fail(self):
+        h = self._harness_3slot_a0()
+        h.live_life(1)
+        h.event(KEY_ENTER_PRESS)  # locks slot 1 (A0 = 200..208)
+
+        # Corrupt live A0 in mapped page + backing page, then advance clock >= 1000 ms.
+        a0_pa = PA["a0"]
+        struct.pack_into("<2h", h.page(a0_pa), a0_pa & 0xFFF, 999, 999)
+        if (a0_pa >> 12) in h.mapped:
+            h.m.mem_write(h.mapped[a0_pa >> 12] + (a0_pa & 0xFFF), struct.pack("<2h", 999, 999))
+        for _ in range(32):
+            h.event(0x15070300)
+        self.assertIn("drift_fix", "".join(h.log))
+        a0_got = struct.unpack_from("<9h", h.page_bytes(a0_pa), a0_pa & 0xFFF)
+        self.assertEqual(a0_got, tuple(range(200, 209)))
+
+        # Second corruption hits the 1-retry cap and logs drift_fail.
+        struct.pack_into("<2h", h.page(a0_pa), a0_pa & 0xFFF, 888, 888)
+        if (a0_pa >> 12) in h.mapped:
+            h.m.mem_write(h.mapped[a0_pa >> 12] + (a0_pa & 0xFFF), struct.pack("<2h", 888, 888))
+        for _ in range(32):
+            h.event(0x15070300)
+        self.assertIn("drift_fail", "".join(h.log))
+
+    def test_pc_remote_lockstep_protocol_unicorn(self):
+        """Opt-in 3-knock PC Remote lockstep (0xD2CD-0xD2D0 and 0xD2C9/0xD2D9)."""
+        KEY_REMOTE_FEL = 0x15080042
+        KEY_REMOTE_UP = 0x150801A2
+        KEY_REMOTE_DOWN = 0x150801B2
+        KEY_REMOTE_LEFT = 0x150801C2
+        KEY_REMOTE_RIGHT = 0x150801D2
+        KEY_REMOTE_RIGHT_REL = 0x150801D1
+        KEY_REMOTE_AWBL = 0x15080202
+
+        h = self._harness_3slot_a0()
+        h.live_life(1)
+        h.event(KEY_ENTER_PRESS)  # collapse banner (normal Live View)
+
+        # Disarmed: RIGHT and two UP presses pass straight through to Sony untouched.
+        orig_before = h.orig_calls
+        h.event(KEY_REMOTE_RIGHT)
+        h.event(KEY_REMOTE_UP)
+        h.event(KEY_REMOTE_UP)
+        self.assertEqual(h.orig_calls, orig_before + 3)
+        self.assertNotIn("rc_arm", "".join(h.log))
+
+        # 3rd rapid UP arms lockstep (swallowed) and applies Stock (slot 0).
+        h.event(KEY_REMOTE_UP)
+        self.assertEqual(h.orig_calls, orig_before + 3)
+        self.assertIn("rc_arm", "".join(h.log))
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(100, 109)))
+
+        # Step +1 via RIGHT (slot 1, A0 = 200..208) and release both swallowed.
+        h.event(KEY_REMOTE_RIGHT)
+        h.event(KEY_REMOTE_RIGHT_REL)
+        self.assertEqual(h.orig_calls, orig_before + 3)
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(200, 209)))
+
+        # Advance clock >= 1 s and step +1 via AWBL (slot 2): triggers F6 drift_ok on slot 1 + applies slot 2.
+        h.mono_ms += 1200
+        h.event(KEY_REMOTE_AWBL)
+        self.assertIn("drift_ok", "".join(h.log))
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(300, 309)))
+
+        # Step -1 via LEFT back to slot 1, then UP resets idempotently to Stock (slot 0).
+        h.event(KEY_REMOTE_LEFT)
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(200, 209)))
+        h.event(KEY_REMOTE_UP)
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(100, 109)))
+
+        # DOWN disarms and restores Stock; subsequent RIGHT passes through again.
+        h.event(KEY_REMOTE_DOWN)
+        self.assertIn("rc_disarm", "".join(h.log))
+        orig_after_disarm = h.orig_calls
+        h.event(KEY_REMOTE_RIGHT)
+        self.assertEqual(h.orig_calls, orig_after_disarm + 1)
+
+        # Fallback FEL 3x knock also arms lockstep cleanly, and MENU auto-disarms.
+        h.event(KEY_REMOTE_FEL)
+        h.event(KEY_REMOTE_FEL)
+        h.event(KEY_REMOTE_FEL)
+        self.assertGreaterEqual("".join(h.log).count("rc_arm"), 2)
+        h.event(KEY_REMOTE_AWBL)
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(200, 209)))
+        h.event(KEY_MENU_EVENT)
+        orig_after_menu = h.orig_calls
+        h.event(KEY_REMOTE_AWBL)
+        self.assertEqual(h.orig_calls, orig_after_menu + 1)
+
+        # Popup-free Focus Step Near (0xD2D7) 3x knock + Focus Step Far (0xD2D8) step +1.
+        h.event(KEY_MENU_EVENT)  # exit MENU back to Live View
+        KEY_REMOTE_FOCUS_NEAR = 0x15080252
+        KEY_REMOTE_FOCUS_FAR = 0x15080262
+        h.event(KEY_REMOTE_FOCUS_NEAR)
+        h.event(KEY_REMOTE_FOCUS_NEAR)
+        h.event(KEY_REMOTE_FOCUS_NEAR)
+        h.event(KEY_REMOTE_FOCUS_FAR)
+        self.assertEqual(struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF), tuple(range(200, 209)))
+
+    def test_banner_blocked_outside_live_view_menu_and_playback(self):
+        """Hardening: touch summon & banner interaction are refused while in MENU or Playback."""
+        h = self._harness_3slot_a0()
+        h.live_life(1)
+        h.event(KEY_ENTER_PRESS)  # collapse to corner pill in Live View
+
+        def call_touch(kind, x, y, sx, sy):
+            raw_cb = h.files["/tmp_bt/mods/.live_touch_cb"]
+            _magic, cb = struct.unpack("<II", raw_cb[:8])
+            A = h.A
+            sp = STACK + 0xF000
+            h.m.mem_write(sp - 4, struct.pack("<i", sy))
+            for reg, val in zip((A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3),
+                                (kind, x, y, sx)):
+                h.m.reg_write(reg, val)
+            h.m.reg_write(A.UC_ARM_REG_SP, sp - 4)
+            h.m.reg_write(A.UC_ARM_REG_LR, STOP | 1)
+            h.m.emu_start(cb | 1, STOP, count=1500000)
+            return h.m.reg_read(A.UC_ARM_REG_R0)
+
+        # In Live View: bottom-left pill hit-test succeeds.
+        self.assertEqual(call_touch(0, 40, 454, 40, 454), 1)
+        # Enter Playback: touch hit-test and summon MUST be refused (0).
+        h.event(KEY_PLAYBACK)
+        self.assertEqual(call_touch(0, 40, 454, 40, 454), 0)
+        self.assertEqual(call_touch(1, 320, 460, 320, 380), 0)
+        self.assertNotIn("touch_summon", "".join(h.log))
+        # Return from Playback -> Live View: touch hit-test works again.
+        h.event(0x150702A2)
+        self.assertEqual(call_touch(0, 40, 454, 40, 454), 1)
+
 
 # --------------------------------------------------------------------------------------------------
 # MovieFilmSims container (BM-3.5). Built by `build_movie_macos.sh`; the suite skips loudly when the
@@ -1144,6 +1345,19 @@ class MovieHarness:
                 if src in self.files:
                     self.files[dst] = self.files.pop(src)
             ret = 0
+        elif nr == 144:  # msync probe (find_osd_maps fast path): 0 iff [r0, r0+r1) lies inside the synthetic maps, else -ENOMEM (handlers without maps always answer "mapped")
+            _maps = getattr(self, "maps_text", None)
+            if _maps is None:
+                ret = 0
+            else:
+                ret = (-12) & 0xFFFFFFFF
+                for _line in _maps.splitlines():
+                    _rng = _line.split(" ", 1)[0]
+                    if "-" in _rng:
+                        _a, _b = _rng.split("-")
+                        if int(_a, 16) <= r[0] and r[0] + r[1] <= int(_b, 16):
+                            ret = 0
+                            break
         elif nr != 6:
             raise AssertionError(f"unexpected syscall {nr}")
         mu.reg_write(A.UC_ARM_REG_R0, ret)
@@ -2061,7 +2275,7 @@ class TestUnifiedPhotoMovieRibbon(unittest.TestCase):
         b8 = struct.unpack_from("<9h", h.page(MOVIE_8257_B8_PA), MOVIE_8257_B8_PA & 0xFFF)
         self.assertLess(abs(b8[0] - b8[6]), 20, "Acros PP8 COLOR_B8 applied")
         sl_ec = struct.unpack_from("<96I", h.page(MOVIE_8257_EC_PA), MOVIE_8257_EC_PA & 0xFFF)
-        self.assertTrue(240 <= (sl_ec[16] >> 6) <= 275, "PP8 Record-31 EC applied")
+        self.assertTrue(240 <= (sl_ec[16] >> 6) <= 335, "PP8 Record-31 EC applied")
 
         # Advance PP8 to slot 3, then tap (110, 205) again -> returns to STD (Auto=0), restores PP8, resumes STD slot 2.
         h.event(0x15010082)
@@ -2157,6 +2371,15 @@ class TestUnifiedPhotoMovieRibbon(unittest.TestCase):
 
         # 1. Menu active: render draws nothing, touch returns 0.
         set_views(["view/STLREC", "view/GLOBAL_MENU"])
+        h.m.mem_write(OSD_VA_A, bytes(0x96000))
+        h.render(pa=OSD_A_PA, fmt=2)
+        self.assertEqual(struct.unpack("<H", h.m.mem_read(OSD_VA_A + (434 * 640 + 10) * 2, 2))[0], 0)
+        self.assertEqual(self.call_touch(h, 0, 40, 454, 40, 454), 0)
+
+        # 1b. Unknown non-live overlay on top of STLREC (e.g. USB Mass Storage / Check Connected Device):
+        # fail-closed topmost-view whitelist must hide pill and refuse touch.
+        view_ids["view/USB_MASS_STORAGE_UNKNOWN"] = 0x7777
+        set_views(["view/STLREC", "view/USB_MASS_STORAGE_UNKNOWN"])
         h.m.mem_write(OSD_VA_A, bytes(0x96000))
         h.render(pa=OSD_A_PA, fmt=2)
         self.assertEqual(struct.unpack("<H", h.m.mem_read(OSD_VA_A + (434 * 640 + 10) * 2, 2))[0], 0)
@@ -2348,6 +2571,9 @@ class TestUnifiedPhotoMovieRibbon(unittest.TestCase):
         self.assertNotIn("vm_show", new_logs)
 
 
+
+
+
 class TestShippedFullFrameFilmSimulations(unittest.TestCase):
     """End-to-end Unicorn verification of shipped a7c_203 and a7m3_404 FilmSimulations.mod binaries."""
 
@@ -2460,7 +2686,7 @@ class TestShippedFullFrameFilmSimulations(unittest.TestCase):
 
         h.live_life(0)
         self.assertEqual(struct.unpack_from("<9h", h.page(0x044DECDE), 0x044DECDE & 0xFFF), stock_a0)
-        self.assertEqual(struct.unpack_from("<9h", h.page(0x044DFC6E), 0x044DFC6E & 0xFFF), stock_b8)
+        self.assertEqual(struct.unpack_from("<9h", h.page(0x044DFC6E), 0x044DFC6E & 0xFFF), stock_b6)
         self.assertEqual(struct.unpack_from("<9h", h.page(0x044DFC4A), 0x044DFC4A & 0xFFF), stock_b6)
 
     def test_shipped_a7m3_404_filmsimulations_mod_u16_ec_and_movie(self):
@@ -2563,6 +2789,110 @@ class TestShippedFullFrameFilmSimulations(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<9h", h.page(0x046273C6), 0x046273C6 & 0xFFF), stock_a0)
         self.assertEqual(struct.unpack_from("<9h", h.page(0x04628356), 0x04628356 & 0xFFF), stock_b8)
 
+
+    def test_lcc1_install_publish_other_pp_bypass_and_neg_cache(self):
+        """M1+M2+M3 regression test: LCC1 install/readback/publish, OTHER_PP bypass, and refusal negative-cache."""
+        mod_path = ROOT / "mods/ilce_7c_203/FilmSimulations.mod"
+        self.assertTrue(mod_path.is_file(), f"missing {mod_path}")
+
+        def setup_a7c(corrupt_fill: bool):
+            h, code, payload, fields = self._load_mod(mod_path)
+            h.oril = (0x64588400, 0x000CA5C4)
+            struct.pack_into("<II", h.page(ORIL_PA), 0xB8, 0x64588400, 0x000CA5C4)
+            for pa in (
+                0x03EC0E84, 0x03EFF90A, 0x044DECDE, 0x044DECF0, 0x044DFC02,
+                0x044DEC38, 0x04544F9A, 0x03EBF190, 0x044DFC6E, 0x044DEC2E,
+                0x044B62E8, 0x04457EA0, 0x04459120, 0x0454EA77,
+            ):
+                h.page(pa)
+                h.page(pa + 0x1000)
+
+            def write_pa(pa: int, data: bytes) -> None:
+                pg = pa >> 12
+                off = pa & 0xFFF
+                h.page(pa)[off : off + len(data)] = data
+                if pg in h.mapped:
+                    h.m.mem_write(h.mapped[pg] + off, data)
+
+            # Read packed LCC1 descriptor for a7c_203 (target 0)
+            shm_pa, code_pa, vt_a_pa, vt_b_pa, ec_dir_va, orig_cap0, orig_live0, orig_ec0 = struct.unpack_from(
+                "<8I", code, payload + fields["liro_cc_targets"]
+            )
+            self.assertEqual(shm_pa, 0x04780000)
+
+            # Map 64 KiB guard + 32 KiB window + 64 KiB guard filled with 0xAAAAAAAA
+            fill_page = b"\xaa\xaa\xaa\xaa" * 1024
+            for pg_pa in range(shm_pa - 0x10000, code_pa + 0x4000 + 0x10000, 0x1000):
+                h.pages[pg_pa >> 12] = bytearray(fill_page)
+            if corrupt_fill:
+                write_pa(shm_pa + 0x100, struct.pack("<I", 0xDEADBEEF))
+
+            # Seed stock VTable A, VTable B, and EC_DIR
+            write_pa(vt_a_pa, struct.pack("<I", orig_cap0))
+            write_pa(vt_b_pa + 8, struct.pack("<I", orig_live0))
+            write_pa(ec_dir_va - 0x60000000, struct.pack("<I", orig_ec0))
+
+            stock_a0 = (1141, -205, 88, -52, 1229, -154, 70, -225, 1179)
+            write_pa(0x044B62E8, struct.pack("<I", 0))  # PP Off (STD)
+            write_pa(0x044DECDE, struct.pack("<9h", *stock_a0))
+            write_pa(0x044DEC38, struct.pack("<H", 0xFFFF))
+            write_pa(0x044DEC2E, bytes([0x02]))
+            write_pa(0x0454EA77, bytes([1]))
+            for idx_pa, cp2_pa in ((0x04457EA0, 0x044584A2), (0x04459120, 0x04459722)):
+                write_pa(idx_pa, bytes([0x00]))
+                write_pa(idx_pa + 0x50, struct.pack("<9h", *stock_a0))
+                write_pa(cp2_pa, struct.pack("<9h", *stock_a0))
+
+            def call_touch(kind: int, x: int, y: int, sx: int, sy: int) -> int:
+                raw_cb = h.files["/tmp_bt/mods/.live_touch_cb"]
+                _magic, cb = struct.unpack("<II", raw_cb[:8])
+                A = h.A
+                sp = STACK + 0xF000
+                h.m.mem_write(sp - 4, struct.pack("<i", sy))
+                for reg, val in zip((A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3),
+                                    (kind, x, y, sx)):
+                    h.m.reg_write(reg, val)
+                h.m.reg_write(A.UC_ARM_REG_SP, sp - 4)
+                h.m.reg_write(A.UC_ARM_REG_LR, STOP | 1)
+                h.m.emu_start(cb | 1, STOP, count=2500000)
+                return h.m.reg_read(A.UC_ARM_REG_R0)
+
+            return h, write_pa, call_touch, shm_pa, vt_a_pa, vt_b_pa
+
+        # Case 1 (M1 + M2): clean install -> ACTIVE publish -> OTHER_PP switch must set BYPASS
+        h, write_pa, call_touch, shm_pa, vt_a_pa, vt_b_pa = setup_a7c(corrupt_fill=False)
+        h.live_life(1)
+        h.event(KEY_MENU_EVENT)
+        self.assertEqual(call_touch(0, 40, 454, 40, 454), 1)
+        self.assertEqual(call_touch(1, 40, 454, 40, 454), 1)
+        self.assertEqual(call_touch(1, 400, 244, 300, 244), 1)  # Acros (slot 1)
+        self.assertIn("lcc_installed ", "".join(h.log))
+        magic, ver, mode = struct.unpack_from("<III", h.page(shm_pa), 0)
+        self.assertEqual(magic, 0x42434353)  # "BCCS"
+        self.assertEqual(mode, 1)            # BIONZ_CC_MODE_ACTIVE
+
+        # Switch to OTHER_PP (pp_mode=1, pp_gamma=3 != S-Log3 12) and nudge via touch -> must BYPASS LCC1
+        write_pa(0x044B62E8, struct.pack("<I", 1))
+        write_pa(0x044B62EC, struct.pack("<I", 3))
+        write_pa(0x044B630D, bytes([3]))
+        call_touch(1, 400, 244, 300, 244)
+        _, _, mode_after_opp = struct.unpack_from("<III", h.page(shm_pa), 0)
+        self.assertEqual(mode_after_opp, 0, "M1: switching to OTHER_PP must set LCC1 to BYPASS")
+
+        # Case 2 (M3): non-fill tail RAM refuses once (lcc_err 8) and negative-caches on subsequent switches
+        h2, _, call_touch2, _, _, _ = setup_a7c(corrupt_fill=True)
+        h2.live_life(1)
+        h2.event(KEY_MENU_EVENT)
+        call_touch2(0, 40, 454, 40, 454)
+        call_touch2(1, 40, 454, 40, 454)
+        call_touch2(1, 400, 244, 300, 244)  # slot 1 -> fails fill scan (-8) and caches failure
+        err_cnt_1 = "".join(h2.log).count("lcc_err 00000008")
+        self.assertEqual(err_cnt_1, 1)
+        mmaps_before = len(h2.mmaps)
+        call_touch2(1, 400, 244, 300, 244)  # slot 2 -> must NOT re-scan 160 KiB window or log lcc_err again
+        err_cnt_2 = "".join(h2.log).count("lcc_err 00000008")
+        self.assertEqual(err_cnt_2, 1)
+        self.assertLess(len(h2.mmaps) - mmaps_before, 40, "M3: negative-cache must skip 160 KiB re-scan")
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

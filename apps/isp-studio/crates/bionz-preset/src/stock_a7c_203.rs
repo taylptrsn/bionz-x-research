@@ -58,6 +58,8 @@ pub const STOCK_B2_PA: u32 = 0x044DFC02;
 pub const STOCK_B2: [i16; 9] = [762, 304, -41, -46, 1163, -93, -57, -317, 1399];
 pub const STOCK_B8_PA: u32 = 0x044DFC6E;
 pub const STOCK_B8: [i16; 9] = [1063, -5, -34, -55, 1048, 31, 0, -190, 1214];
+/// ILCE-7C FW 2.03 live PP8 (S-Gamut3.Cine) relaxes toward B-table slot 6 (`color_b8_pa - 36`).
+pub const STOCK_B6_SG3C: [i16; 9] = [1229, -50, -155, -17, 1060, -19, 35, -209, 1198];
 
 /// 32-byte digest exactly as stored in a BZLK `avcam_sha256` field.
 pub fn avcam_sha256_bytes() -> [u8; 32] {

@@ -1327,6 +1327,11 @@ mod tests {
         for k in 1..96 {
             assert!(fit.ec[k] >= fit.ec[k - 1]);
         }
+        // Video-range black floor (64/1023) + sRGB shadow toe at knot 1 (>= 100/1023).
+        let k0 = fit.ec[0] >> 6;
+        let k1 = fit.ec[1] >> 6;
+        assert!(k0 >= 64, "PP8 black floor below video black 64: {k0}/1023");
+        assert!(k1 >= 100, "PP8 shadow toe crushed at knot 1: {k1}/1023");
     }
 
     #[test]
@@ -1407,18 +1412,18 @@ pub struct Pp8HardwareFit {
 
 fn base_filmic_channel(lin: f64) -> f64 {
     let x = lin.max(0.0);
+    // Use the exact sRGB OETF below 18% gray so dark shadows (x < 0.024) are not crushed
+    // by linear interpolation across STILL_STANDARD_FC's coarse first bin [0..0.0239],
+    // meeting the filmic highlight shoulder continuously at x = 0.18 (y = 0.4614).
     if x <= 0.18 {
-        let u = (x / 2.2690).clamp(0.0, 1.0);
-        let span = (bionz_core::STILL_STANDARD_FC.len() - 1) as f64;
-        let pos = u * span;
-        let i0 = (pos.floor() as usize).min(bionz_core::STILL_STANDARD_FC.len() - 2);
-        let frac = pos - i0 as f64;
-        let a = bionz_core::STILL_STANDARD_FC[i0] as f64 / 1023.0;
-        let b = bionz_core::STILL_STANDARD_FC[i0 + 1] as f64 / 1023.0;
-        a * (1.0 - frac) + b * frac
+        if x <= 0.0031308 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        }
     } else {
         let u = x - 0.18;
-        0.4578 + (0.985 - 0.4578) * (u / (u + 0.34))
+        0.4614 + (0.985 - 0.4614) * (u / (u + 0.34))
     }
 }
 
@@ -1514,14 +1519,16 @@ pub fn fit_pp8_hardware(
     let neut_tgt = eval_recipe_linear_709(&neut_in, recipe);
     let mut ec = [0u32; 96];
     let mut ec_norm = [0.0f64; 88];
-    let mut prev = 0i32;
+    // Sony PP8 Record-31 EC outputs 10-bit BT.709 limited video range (64..940, i.e. 16..235 in 8-bit).
+    // Mapping 0.0 -> 0 clipped the bottom 64 codes to black, dropping dark PP8 scenes by ~7-8 L*.
+    let mut prev = 64i32;
     for k in 0..88 {
-        let avg = (neut_tgt[k * 3] + neut_tgt[k * 3 + 1] + neut_tgt[k * 3 + 2]) / 3.0;
-        let mut code = (avg * 1023.0).round() as i32;
-        code = code.clamp(prev, 1023);
+        let avg = ((neut_tgt[k * 3] + neut_tgt[k * 3 + 1] + neut_tgt[k * 3 + 2]) / 3.0).clamp(0.0, 1.0);
+        let mut code = (64.0 + avg * 876.0).round() as i32;
+        code = code.clamp(prev, 940);
         prev = code;
         ec[k] = (code as u32) << 6;
-        ec_norm[k] = code as f64 / 1023.0;
+        ec_norm[k] = (code - 64) as f64 / 876.0;
     }
     for k in 88..96 {
         ec[k] = ec[87];
@@ -1783,5 +1790,78 @@ impl Recipe {
             red_luma: 0.0, red_sat: 0.0, red_highlight_hue: 0.0, yellow_hue: 0.0, skin_protect: 0.65, shadow_warmth: 0.0, shadow_tint: 0.0,
             highlight_warmth: 0.0, highlight_tint: 0.0, monochrome: false, bw_weights: [0.30, 0.59, 0.11], sepia: false,
         }
+    }
+}
+
+/// Fit 8-sector hardware chroma correction (`coef8[8]`, Q10 delta in [-512, 512])
+/// from source YCbCr samples (post-matrix, pre-LUT) to target YCbCr samples.
+pub fn fit_coef8(src_ycc: &[bionz_core::YccI], tgt_ycc: &[bionz_core::YccI]) -> [i16; 8] {
+    let mut num = [0.0f64; 8];
+    let mut den = [0.0f64; 8];
+    for (s, t) in src_ycc.iter().zip(tgt_ycc.iter()) {
+        let scb = s.cb as f64;
+        let scr = s.cr as f64;
+        let r2 = scb * scb + scr * scr;
+        if r2 < 16.0 {
+            continue;
+        }
+        let angle = scr.atan2(scb).rem_euclid(std::f64::consts::TAU);
+        let sector_f = angle * 8.0 / std::f64::consts::TAU;
+        let s0 = (sector_f.floor() as usize) % 8;
+        let s1 = (s0 + 1) % 8;
+        let frac = sector_f - sector_f.floor();
+        let dot = scb * (t.cb as f64) + scr * (t.cr as f64);
+        let ratio_delta = (dot / r2) - 1.0;
+        let w0 = (1.0 - frac) * r2;
+        let w1 = frac * r2;
+        num[s0] += w0 * ratio_delta;
+        den[s0] += w0;
+        num[s1] += w1 * ratio_delta;
+        den[s1] += w1;
+    }
+    let mut out = [0i16; 8];
+    for i in 0..8 {
+        if den[i] > 1.0 {
+            let q10 = (num[i] / den[i] * 1024.0).round() as i32;
+            out[i] = q10.clamp(-512, 512) as i16;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod coef8_tests {
+    use super::fit_coef8;
+    use bionz_core::{integer_pipeline, IntegerParams, RgbI, YccI};
+
+    #[test]
+    fn coef8_reduces_sector_chroma_error() {
+        let mut src = Vec::new();
+        let mut tgt = Vec::new();
+        for deg in (0..360).step_by(5) {
+            let rad = (deg as f64).to_radians();
+            let cb = (rad.cos() * 60.0).round() as i32;
+            let cr = (rad.sin() * 60.0).round() as i32;
+            let boost = if deg < 90 { 1.25 } else if deg < 180 { 0.80 } else { 1.0 };
+            src.push(YccI { y: 128, cb, cr });
+            tgt.push(YccI {
+                y: 128,
+                cb: ((cb as f64) * boost).round() as i32,
+                cr: ((cr as f64) * boost).round() as i32,
+            });
+        }
+        let c8 = fit_coef8(&src, &tgt);
+        assert!(c8[0] > 100 && c8[1] > 200, "expected +chroma in Q1, got {c8:?}");
+        assert!(c8[3] < -150, "expected -chroma in Q2, got {c8:?}");
+
+        // Verify IntegerParams::coef8 actually shifts pipeline output when enabled
+        let mut p_base = IntegerParams::default();
+        p_base.bypass[11] = true; // bypass 3D LUT to isolate coef8
+        let mut p_c8 = p_base.clone();
+        p_c8.coef8 = c8;
+        let px = [RgbI { r: 3000, g: 1200, b: 800 }];
+        let out_base = integer_pipeline(&px, 1, &p_base);
+        let out_c8 = integer_pipeline(&px, 1, &p_c8);
+        assert_ne!(out_base[0].ycc, out_c8[0].ycc);
     }
 }

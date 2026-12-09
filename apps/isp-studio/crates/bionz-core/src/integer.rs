@@ -143,6 +143,8 @@ pub struct IntegerParams {    pub gamma_max: i32,
     pub delta: Vec<i8>,
     pub detail: [i32; 9],
     pub ec_full_scale: i32,
+    /// 8-sector hardware chroma correction (Q10 delta, 0 = identity).
+    pub coef8: [i16; 8],
     /// EC knot positions on the 0..=`ec_full_scale` input axis (catalog rows 9 and 13).
     pub ec_knots: [i32; 96],
 }
@@ -220,6 +222,7 @@ impl Default for IntegerParams {
             delta: vec![0; 5 * 9 * 9 * 3],
             detail: [0, 0, 0, 0, 256, 0, 0, 0, 0],
             ec_full_scale: 8191,
+            coef8: [0; 8],
             ec_knots: ec_knot_positions(&EC_RECORD31_EXPONENTS).expect("record 31 has 96 knots"),
         }
     }
@@ -456,6 +459,24 @@ struct Chain {
     encoded: Vec<(u8, u8, u8)>,
 }
 
+fn apply_coef8(ycc: YccI, coef8: &[i16; 8]) -> YccI {
+    if coef8.iter().all(|&c| c == 0) || (ycc.cb == 0 && ycc.cr == 0) {
+        return ycc;
+    }
+    let angle = (ycc.cr as f64).atan2(ycc.cb as f64).rem_euclid(std::f64::consts::TAU);
+    let sector_f = angle * 8.0 / std::f64::consts::TAU;
+    let s0 = (sector_f.floor() as usize) % 8;
+    let s1 = (s0 + 1) % 8;
+    let frac = sector_f - sector_f.floor();
+    let gain = (coef8[s0] as f64) * (1.0 - frac) + (coef8[s1] as f64) * frac;
+    let scale = 1024.0 + gain;
+    YccI {
+        y: ycc.y,
+        cb: (((ycc.cb as f64) * scale / 1024.0).round() as i32).clamp(-128, 128),
+        cr: (((ycc.cr as f64) * scale / 1024.0).round() as i32).clamp(-128, 128),
+    }
+}
+
 fn develop_chain(input: &[RgbI], width: i32, params: &IntegerParams) -> Chain {
     let mut working = input.to_vec();
     if !params.bypass[5] {
@@ -537,7 +558,7 @@ fn develop_chain(input: &[RgbI], width: i32, params: &IntegerParams) -> Chain {
             rgb_to_ycc(*rgb, params.gamma_max)
         };
         ycc.push(plain);
-        let mut graded = plain;
+        let mut graded = apply_coef8(plain, &params.coef8);
         if !params.bypass[11] {
             let d = sample_lut(&params.delta, plain, params.lut_level.clamp(0, 8));
             graded.y = (plain.y + d[0]).clamp(0, 256);

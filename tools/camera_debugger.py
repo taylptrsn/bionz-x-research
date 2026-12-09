@@ -18,6 +18,8 @@ import json
 from pathlib import Path
 import struct
 import sys
+import types
+import threading
 import time
 import os
 import errno
@@ -92,13 +94,15 @@ class Debugger:
         self.exchange = exchange
         self.sequence = 0
         self.transport_name = transport_name
+        self._lock = threading.Lock()
 
     def request(self, op, payload=b'', arg0=0, arg1=0):
-        self.sequence = (self.sequence + 1) & 0xffffffff
-        result = decode(self.exchange(encode(op,self.sequence,payload,arg0,arg1)),op,self.sequence)
-        if result['status'] < 0:
-            raise DebuggerError(result['status'], result['payload'])
-        return result
+        with self._lock:
+            self.sequence = (self.sequence + 1) & 0xffffffff
+            result = decode(self.exchange(encode(op,self.sequence,payload,arg0,arg1)),op,self.sequence)
+            if result['status'] < 0:
+                raise DebuggerError(result['status'], result['payload'])
+            return result
 
     def read(self, path, offset=0, size=MAX_DATA):
         encoded = _validate_camera_path(path)
@@ -346,20 +350,20 @@ def connect(transport='auto', host=None, port=4640, socket_path=None):
             exchange.close()
         return
     if transport in ('auto', 'winusb'):
-        try:
-            from src.a6400.winusb_transport import open_winusb_exchange, TransportUnavailable
-            exchange, details = open_winusb_exchange()
-        except TransportUnavailable as exc:
-            if transport == 'winusb':
-                raise
-            transport = 'extcmd'
-        else:
-            with host_lock():
+        with host_lock():
+            try:
+                from src.a6400.winusb_transport import open_winusb_exchange, TransportUnavailable
+                exchange, details = open_winusb_exchange()
+            except TransportUnavailable:
+                if transport == 'winusb':
+                    raise
+            else:
                 try:
                     yield Debugger(exchange, transport_name='winusb')
                 finally:
                     exchange.close()
-            return
+                return
+        transport = 'extcmd'
     with connect_device() as (debugger, _device):
         yield debugger
 
@@ -378,6 +382,8 @@ def pin_pmca(path):
 
 def _ensure_pmca_path():
     """Ensure ``pmca`` is importable from a pinned, bundled, repo, or cached checkout."""
+    if "pmca.apk" not in sys.modules:
+        sys.modules["pmca.apk"] = types.ModuleType("pmca.apk")
     if _PINNED_PMCA is not None:
         return _PINNED_PMCA
     candidates = []

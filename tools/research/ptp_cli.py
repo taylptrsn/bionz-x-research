@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.research.ptp_liveview_client import SonyWpdPTPLiveView  # noqa: E402
+from tools.research.ptp_liveview_client import SonyLibusbPTPLiveView, SonyWpdPTPLiveView  # noqa: E402
 from tools.research.sony_ptp_controls import SONY_PROP_MOVIE_REC, SonySettings  # noqa: E402
 
 
@@ -41,27 +41,116 @@ def collect_status(settings: SonySettings) -> dict:
     }
 
 
-def _open_ptp(device_index: int = 0, device_id: str | None = None) -> tuple[SonyWpdPTPLiveView, SonySettings]:
-    client = SonyWpdPTPLiveView()
-    with contextlib.redirect_stdout(sys.stderr):
-        client.connect(device_index=device_index, device_id=device_id)
-    settings = SonySettings(client.drv)
-    settings.refresh()
-    return client, settings
+def _connect_ptp_client(
+    device_index: int = 0,
+    device_id: str | None = None,
+    backend: str = "auto",
+    preserve_objects: bool = False,
+    target: str | None = None,
+    pid: int | None = None,
+) -> SonyWpdPTPLiveView | SonyLibusbPTPLiveView:
+    if backend == "libusb":
+        client = SonyLibusbPTPLiveView(pid=pid, target=target)
+        with contextlib.redirect_stdout(sys.stderr):
+            client.connect(device_index=device_index, device_id=device_id, preserve_objects=preserve_objects)
+        return client
+    if backend == "wpd":
+        client = SonyWpdPTPLiveView()
+        with contextlib.redirect_stdout(sys.stderr):
+            client.connect(device_index=device_index, device_id=device_id)
+        return client
+    try:
+        client = SonyWpdPTPLiveView()
+        with contextlib.redirect_stdout(sys.stderr):
+            client.connect(device_index=device_index, device_id=device_id)
+        return client
+    except Exception:
+        client = SonyLibusbPTPLiveView(pid=pid, target=target)
+        with contextlib.redirect_stdout(sys.stderr):
+            client.connect(device_index=device_index, device_id=device_id, preserve_objects=preserve_objects)
+        return client
 
 
-def _close_ptp(client: SonyWpdPTPLiveView | None) -> None:
-    if client and getattr(client, "drv", None) is not None:
+def _dispose_ptp_no_close(client: SonyWpdPTPLiveView | SonyLibusbPTPLiveView | None) -> None:
+    if client is None:
+        return
+    udev = getattr(client, "udev", None)
+    if udev is not None:
         try:
-            client.drv.close()
+            import usb.util
+            usb.util.dispose_resources(udev)
         except Exception:
             pass
+        client.udev = None
+        client.drv = None
+    else:
+        _close_ptp(client)
+
+
+def _open_ptp(
+    device_index: int = 0,
+    device_id: str | None = None,
+    backend: str = "auto",
+    preserve_objects: bool = False,
+    target: str | None = None,
+    pid: int | None = None,
+) -> tuple[SonyWpdPTPLiveView | SonyLibusbPTPLiveView, SonySettings]:
+    client = _connect_ptp_client(
+        device_index=device_index,
+        device_id=device_id,
+        backend=backend,
+        preserve_objects=preserve_objects,
+        target=target,
+        pid=pid,
+    )
+    for attempt in range(2):
+        try:
+            time.sleep(0.5 if attempt == 0 else 0.35)
+            if hasattr(client, "drain_events"):
+                client.drain_events()
+            settings = SonySettings(client.drv)
+            settings.refresh()
+            return client, settings
+        except Exception:
+            if attempt == 1:
+                if preserve_objects:
+                    _dispose_ptp_no_close(client)
+                else:
+                    _close_ptp(client)
+                raise
+            if preserve_objects:
+                _dispose_ptp_no_close(client)
+            else:
+                _close_ptp(client)
+            client = _connect_ptp_client(
+                device_index=device_index,
+                device_id=device_id,
+                backend=backend,
+                preserve_objects=preserve_objects,
+                target=target,
+                pid=pid,
+            )
+    raise RuntimeError("unreachable")
+
+
+def _close_ptp(client: SonyWpdPTPLiveView | SonyLibusbPTPLiveView | None) -> None:
+    if client is None:
+        return
+    is_libusb = getattr(client, "udev", None) is not None
+    if hasattr(client, "close"):
+        try:
+            client.close()
+        except Exception:
+            pass
+    if is_libusb:
+        time.sleep(0.8)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="One-shot Sony PTP CLI (PC Remote mode)")
     parser.add_argument("--device-index", type=int, default=0)
     parser.add_argument("--device-id", type=str, default=None)
+    parser.add_argument("--backend", choices=("auto", "wpd", "libusb"), default="auto")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("status", help="Read battery and exposure controls as JSON")
@@ -76,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     client: SonyWpdPTPLiveView | None = None
     try:
-        client, settings = _open_ptp(args.device_index, args.device_id)
+        client, settings = _open_ptp(args.device_index, args.device_id, backend=args.backend)
         if args.command == "status":
             print(json.dumps(collect_status(settings), indent=2))
             return 0

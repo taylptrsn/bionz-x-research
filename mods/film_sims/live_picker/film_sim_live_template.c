@@ -21,6 +21,8 @@
  */
 #include <stdint.h>
 #include "film_sim_live_payload.h"
+#include "../liro_cc/bionz_cc_install.h"
+#include "../liro_cc/bionz_cc_blob.h"
 
 /* Freestanding helpers needed by GCC 13 (-Os / libgcc _dvmd_lnx.o). */
 void *memset(void *dst, int c, unsigned int n) {
@@ -71,6 +73,28 @@ int raise(int sig) {
 #define KEY_PLAYBACK_RETURN 0x150702A2u
 #define KEY_S1_PRESS        0x15010022u
 #define KEY_S2_PRESS        0x15010032u
+
+/* Stock PC Remote (054C:0D2B) EventManager::push ids (verified identical in a7c_203 and
+ * a7m3_404 viewUnified2.so, matching a6400 CtrlCode2InputKey 0xD2C9/0xD2CD-0xD2D0/0xD2D9):
+ * opt-in 3-knock lockstep protocol with zero effect unless armed. */
+#define KEY_REMOTE_FEL_PRESS   0x15080042u /* PTP 0x9207 0xD2C9 */
+#define KEY_REMOTE_FEL_REL     0x15080041u
+#define KEY_REMOTE_UP_PRESS    0x150801A2u /* PTP 0x9207 0xD2CD */
+#define KEY_REMOTE_UP_REL      0x150801A1u
+#define KEY_REMOTE_DOWN_PRESS  0x150801B2u /* PTP 0x9207 0xD2CE */
+#define KEY_REMOTE_DOWN_REL    0x150801B1u
+#define KEY_REMOTE_LEFT_PRESS  0x150801C2u /* PTP 0x9207 0xD2CF */
+#define KEY_REMOTE_LEFT_REL    0x150801C1u
+#define KEY_REMOTE_RIGHT_PRESS 0x150801D2u /* PTP 0x9207 0xD2D0 */
+#define KEY_REMOTE_RIGHT_REL   0x150801D1u
+#define KEY_REMOTE_AWBL_PRESS       0x15080202u /* PTP 0x9207 0xD2D9 */
+#define KEY_REMOTE_AWBL_REL         0x15080201u
+#define KEY_REMOTE_FOCUS_NEAR_PRESS 0x15080252u /* PTP 0x9207 0xD2D7 (popup-free knock/reset) */
+#define KEY_REMOTE_FOCUS_NEAR_REL   0x15080251u
+#define KEY_REMOTE_FOCUS_FAR_PRESS  0x15080262u /* PTP 0x9207 0xD2D8 (popup-free step +1) */
+#define KEY_REMOTE_FOCUS_FAR_REL    0x15080261u
+#define REMOTE_KNOCK_WIN_MS    2000u
+#define REMOTE_IDLE_MAX_MS     60000u
 
 #define LIVE_TOUCH_CB_PATH  "/tmp_bt/mods/.live_touch_cb"
 #define LIVE_TOUCH_MAGIC    0x4C565443u /* "LVTC" */
@@ -163,7 +187,7 @@ struct live_state {
     uint32_t idle_ticks;
     uint8_t osd_dirty;          /* bit 0 = osd_a, bit 1 = osd_b */
     uint8_t render_hook_seen;   /* 1 once live_render_hook has run */
-    uint16_t _pad3;
+    uint16_t log_count;
     uint8_t active_pipe;        /* LIVE_PIPE_STD / LIVE_PIPE_PP8 / LIVE_PIPE_OTHER_PP */
     uint8_t dirty_std;          /* 1 if Standard tables were modified */
     uint8_t dirty_pp8;          /* 1 if PP8 tables were modified */
@@ -175,8 +199,11 @@ struct live_state {
     uint32_t pipe_poll_div;     /* frame divider for ~1 Hz pipeline poll */
     uint32_t last_render_pa;    /* non-matching record PA observed in live_render_hook */
     uint8_t pipe_override;      /* 0 = Auto (live PP read), 1 = Force STD, 2 = Force PP8 */
-    uint8_t _pad4[3];
-    uint32_t _ext_pad[2];
+    uint8_t remote_ctrl;        /* PC Remote lockstep: 0 = off (stock pass-through), 1 = armed */
+    uint8_t remote_knock_cnt;   /* consecutive knock presses within REMOTE_KNOCK_WIN_MS */
+    uint8_t worker_running;     /* 1 while test_worker_fn thread is active */
+    uint32_t remote_knock_ms;   /* CLOCK_MONOTONIC ms of last knock / remote command */
+    uint32_t test_stack_va;     /* cached 4 KiB mmap stack for test_worker_fn */
 };
 _Static_assert(sizeof(struct live_state) == 96, "live_state header stays 96 bytes");
 
@@ -198,9 +225,14 @@ struct live_ext {
     uint8_t  intro_shrunk;
     uint8_t  tiled_drawn_mask; /* bit0=badge, bit1=wide_tail, bit2=ribbon, bit3=std_chips */
     uint8_t  dyn_osd_need_map;
-    uint8_t  ppf_logged_mask;  /* bit0=stills ppf_hit logged, bit1=dyn ppf_hit logged */
+    uint8_t  ppf_logged_mask;  /* bit0=stills ppf_hit, bit1=dyn ppf_hit, bit2=lcc_failed neg-cache */
     uint8_t  ppf_hook_seen;
     uint8_t  movie_lut_flip;   /* toggles 0x00 <-> 0x80 so Create3DLUT repacks RefAdr[0] on every switch */
+    uint32_t verify_due_ms;    /* F6: CLOCK_MONOTONIC ms deadline (0 = none) */
+    uint32_t test_due_ms;      /* F1: next poll_ms (idle) or step_ms (active) */
+    uint16_t test_period_ms;   /* F1: dwell ms per look step (default 3000) */
+    uint8_t  test_flags;       /* F1/F6: low nibble=test_active, high nibble=verify_retries */
+    uint8_t  test_step_idx;    /* F1: current slot index in test sweep */
 };
 _Static_assert(sizeof(struct live_state) + sizeof(struct live_ext) <= 320, "state + ext fits 320-byte bss");
 
@@ -239,6 +271,10 @@ static void live_lock(volatile struct live_state *s) {
         register long r7 __asm__("r7") = 158;
         __asm__ volatile("svc #0" : : "r"(r7) : "r0", "memory");
     }
+}
+
+static int live_trylock(volatile struct live_state *s) {
+    return __atomic_exchange_n(&s->lock, 1u, __ATOMIC_ACQ_REL) == 0u;
 }
 
 static void live_unlock(volatile struct live_state *s) {
@@ -316,8 +352,33 @@ static enum live_nav_key classify_nav_key(uint32_t oril_b8, uint32_t id) {
     }
 }
 
+static int is_remote_ctrl_event(uint32_t id) {
+    switch (id) {
+        case KEY_REMOTE_FEL_PRESS:
+        case KEY_REMOTE_FEL_REL:
+        case KEY_REMOTE_UP_PRESS:
+        case KEY_REMOTE_UP_REL:
+        case KEY_REMOTE_DOWN_PRESS:
+        case KEY_REMOTE_DOWN_REL:
+        case KEY_REMOTE_LEFT_PRESS:
+        case KEY_REMOTE_LEFT_REL:
+        case KEY_REMOTE_RIGHT_PRESS:
+        case KEY_REMOTE_RIGHT_REL:
+        case KEY_REMOTE_AWBL_PRESS:
+        case KEY_REMOTE_AWBL_REL:
+        case KEY_REMOTE_FOCUS_NEAR_PRESS:
+        case KEY_REMOTE_FOCUS_NEAR_REL:
+        case KEY_REMOTE_FOCUS_FAR_PRESS:
+        case KEY_REMOTE_FOCUS_FAR_REL:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static int is_picker_event(const volatile struct live_state *s, uint32_t id) {
     if (classify_nav_key(active_oril_b8(s), id) != LK_NONE) return 1;
+    if (is_remote_ctrl_event(id)) return 1;
     switch (id) {
         case KEY_POWER_OFF:
         case KEY_PLAYBACK:
@@ -364,6 +425,9 @@ static void log_line(const char *tag, uint32_t v) {
         buf[n++] = (char)(d < 10u ? '0' + d : 'a' + d - 10u);
     }
     buf[n++] = '\n';
+    volatile struct live_state *s = LIVE_STATE;
+    if (__atomic_load_n(&s->log_count, __ATOMIC_RELAXED) >= 4096u) return;
+    if (__atomic_fetch_add(&s->log_count, 1u, __ATOMIC_RELAXED) >= 4096u) return;
     int fd = (int)sc3(5, (long)LP->log_path, 0x441, 0644);
     if (fd >= 0) {
         sc3(4, fd, (long)buf, n);
@@ -499,6 +563,8 @@ static void init_view_ids(volatile struct live_state *s) {
     add_view_id(fn, ext->block_view_ids, &ext->n_block_views, LIVE_MAX_BLOCK_IDS, "view/MODE_DIAL_GUIDE");
     add_view_id(fn, ext->block_view_ids, &ext->n_block_views, LIVE_MAX_BLOCK_IDS, "view/DRIVE_MODE");
     add_view_id(fn, ext->block_view_ids, &ext->n_block_views, LIVE_MAX_BLOCK_IDS, "view/CAMERA_AF_MODE");
+    add_view_id(fn, ext->block_view_ids, &ext->n_block_views, LIVE_MAX_BLOCK_IDS, "view/COMMON_DEDICATED_SCREEN_BASE");
+    add_view_id(fn, ext->block_view_ids, &ext->n_block_views, LIVE_MAX_BLOCK_IDS, "view/EXECUTECONFIRMDLG");
     add_view_id(fn, ext->block_view_ids, &ext->n_block_views, LIVE_MAX_BLOCK_IDS, "view/FOCUSMODE");
     ext->view_ids_ready = 1u;
 }
@@ -513,23 +579,43 @@ static int query_live_view_state(volatile struct live_state *s) {
     int32_t count = *(const volatile int32_t *)(uintptr_t)vm;
     uint32_t slots = *(const volatile uint32_t *)(uintptr_t)(vm + 0x20u);
     if (count <= 0 || count > 64 || slots < 0x00100000u || (slots & 3u) != 0u) return -1;
-    int has_live = 0;
+    int32_t last_live_idx = -1;
+    int32_t last_nonnull_idx = -1;
     for (int32_t i = 0; i < count; i++) {
         uint32_t slot = slots + (uint32_t)i * 16u;
         uint32_t view_ptr = *(const volatile uint32_t *)(uintptr_t)(slot + 4u);
         if (!view_ptr) continue;
+        last_nonnull_idx = i;
         int32_t vid = *(const volatile int32_t *)(uintptr_t)(slot + 8u);
         for (uint32_t b = 0; b < ext->n_block_views; b++) {
             if (vid == ext->block_view_ids[b]) return 0;
         }
         for (uint32_t l = 0; l < ext->n_live_views; l++) {
             if (vid == ext->live_view_ids[l]) {
-                has_live = 1;
+                last_live_idx = i;
                 break;
             }
         }
     }
-    return has_live ? 1 : 0;
+    if (s->remote_ctrl != 0u && last_nonnull_idx >= 0) return 1;
+    return (last_live_idx >= 0 && last_live_idx == last_nonnull_idx) ? 1 : 0;
+}
+
+/* Canonical Live-View-only gate: the selection banner and corner pill may ONLY appear or accept
+ * touch/key interaction when ViewManager confirms Live View (lv == 1), or on legacy builds without
+ * ViewManager hooks (lv < 0) only while not in MENU/Playback (!menu_hidden). */
+static int is_live_view_active(volatile struct live_state *s, int check_menu_flag) {
+    if (s->armed == LIVE_DISARMED_BY_PLAYBACK) return 0;
+    int lv = query_live_view_state(s);
+    if (lv == 0) return 0;
+    if (check_menu_flag && lv < 0 && s->menu_hidden) return 0;
+    return 1;
+}
+
+/* msync(MS_ASYNC) probe: returns 0 only when the page is mapped (the Recipe Lab osd_ok pattern,
+ * 144 = SYS_msync on ARM EABI). Used by the find_osd_maps fast path below. */
+static int osd_map_alive(uint32_t addr) {
+    return addr != 0u && sc3(144, (long)(addr & ~0xfffu), 4096, 1 /* MS_ASYNC */) == 0;
 }
 
 /* The OSD framebuffers are found by their mapping base (for example 0x23a80000), which the
@@ -556,6 +642,35 @@ static void find_osd_maps(volatile struct live_state *s) {
         ext->dyn_osd_need_map = 0u;
         return;
     }
+    /* Fast path (thread-contention audit 2026-12-08): every caller holds live_lock, and the full
+     * scan below used to run on *every* draw (render_all_targets) during armed navigation —
+     * the dominant part of the lock hold that stalls MenuTouchFull's input thread behind a
+     * preset switch. If the cached VA presence exactly matches the expected plane set (static
+     * PAs from the target + dynamic PAs observed by the render hook) and every cached VA still
+     * probes mapped, the cache is current and the scan is skipped. Sony unmapping a plane fails
+     * the probe and falls through to the scan; the render hook sets dyn_osd_need_map on every
+     * PA change it observes, which also forces the scan. Residual window (unchanged from the
+     * always-scan behaviour): a plane remapped to a new PA at the *same* VA between this probe
+     * and the draw that follows — the scan commits locals the same way, so the window is the
+     * same shape, just entered via the probe instead of the scan. */
+    if (!ext->dyn_osd_need_map) {
+        int cached = ((osd_a_pa == 0u) == (s->osd_a == 0u)) && ((osd_b_pa == 0u) == (s->osd_b == 0u));
+        for (uint32_t k = 0u; cached && k < LIVE_MAX_DYN_OSD; k++) {
+            if ((dyn[k] == 0u) != (ext->dyn_osd_va[k] == 0u)) cached = 0;
+        }
+        if (cached) {
+            int ok = 1;
+            if (s->osd_a && !osd_map_alive(s->osd_a)) ok = 0;
+            if (s->osd_b && !osd_map_alive(s->osd_b)) ok = 0;
+            for (uint32_t k = 0u; ok && k < LIVE_MAX_DYN_OSD; k++) {
+                if (ext->dyn_osd_va[k] && !osd_map_alive(ext->dyn_osd_va[k])) ok = 0;
+            }
+            if (ok) return;
+        }
+    }
+    /* Never call dmp_allocator_convert_into_logical (live_pa_to_va_slot) on cached dyn_osd_pa:
+     * Sony's dmp_allocator.c:388 asserts (e == MA_ErrNone) and aborts im.elf if a cached Video
+     * OSD PA was freed during a mode/USB transition. Resolve via /proc/self/maps pgoff only. */
     int fd = (int)sc3(5, (long)"/proc/self/maps", 0, 0);
     if (fd < 0) return;
     char rbuf[512];
@@ -889,13 +1004,15 @@ static int cc_pair_valid(const volatile struct live_movie_target_desc *mt) {
            pa_in_range(mt->cc_out1_idx_pa) && pa_in_range(mt->cc_out1_copy2_pa);
 }
 
+#define A7C_COLOR_B8_PA 0x044DFC6Eu
+static const int16_t b6_stock_a7c[9] = {1229, -50, -155, -17, 1060, -19, 35, -209, 1198};
+
 static void write_b8_and_live_cc(int fd, const volatile struct live_movie_target_desc *mt,
                                  const volatile int16_t *mat) {
     write_table(fd, mt->color_b8_pa, 9, 2, mat);
-    if (mt->color_b8_pa == 0x044DFC6Eu) {
+    if (mt->color_b8_pa == A7C_COLOR_B8_PA) {
         /* ILCE-7C FW 2.03: the live S-Gamut3.Cine cc_out relaxes toward B-table slot 6
          * (color_b8_pa - 2*18), not slot 8. Drive that slot too; stock restores its original. */
-        static const int16_t b6_stock_a7c[9] = {1229, -50, -155, -17, 1060, -19, 35, -209, 1198};
         write_table(fd, mt->color_b8_pa - 36u, 9, 2, mat == LP->b8_stock ? b6_stock_a7c : mat);
     }
     if (!cc_pair_valid(mt)) return;
@@ -936,7 +1053,8 @@ static void write_std_live_cc(int fd, const volatile struct live_movie_target_de
     }
     write_cc_double_buf(fd, mt, read_cc_active_buf(fd, mt), m0, m1);
     /* Movie Standard (cc idx 4) is derived from A-table slot 4: update the source slot too. */
-    if (m0 && idx0 == CC_MODE_A4 && a0_src_pa) write_table(fd, a0_src_pa + 4u * 18u, 9, 2, m0);
+    const volatile int16_t *a4_m = (m0 && idx0 == CC_MODE_A4) ? m0 : ((m1 && idx1 == CC_MODE_A4) ? m1 : 0);
+    if (a4_m && a0_src_pa) write_table(fd, a0_src_pa + 4u * 18u, 9, 2, a4_m);
     log_line("cc_std_live", ((uint32_t)idx1 << 8) | (uint32_t)idx0);
 }
 
@@ -956,6 +1074,293 @@ static void verify_cc_write(const volatile struct live_state *s, uint16_t want) 
         log_line("cc_verify_ok", (uint32_t)want);
     } else {
         log_line("cc_recompute_stale", ((uint32_t)got << 16) | (uint32_t)want);
+    }
+}
+
+
+#define FILM_TEST_FLAG_PATH "/tmp_bt/mods/filmsim_test"
+#define TEST_ACTIVE(ext)   ((uint8_t)((ext)->test_flags & 0x0Fu))
+#define VERIFY_RETRIES(ext) ((uint8_t)(((ext)->test_flags >> 4) & 0x0Fu))
+#define SET_TEST_ACTIVE(ext, v) do { (ext)->test_flags = (uint8_t)(((ext)->test_flags & 0xF0u) | ((v) & 0x0Fu)); } while (0)
+#define SET_VERIFY_RETRIES(ext, v) do { (ext)->test_flags = (uint8_t)(((ext)->test_flags & 0x0Fu) | (((v) & 0x0Fu) << 4)); } while (0)
+
+struct k_timespec {
+    int32_t tv_sec;
+    int32_t tv_nsec;
+};
+
+static uint32_t mono_ms(void) {
+    struct k_timespec ts = {0, 0};
+    if (sc3(263, 1, (long)&ts, 0) != 0) return 1u; /* CLOCK_MONOTONIC = 1 */
+    uint32_t ms = (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000);
+    return ms ? ms : 1u;
+}
+
+static uint32_t pack_i16_pair(const volatile int16_t *m) {
+    return ((uint32_t)(uint16_t)m[0]) | (((uint32_t)(uint16_t)m[1]) << 16);
+}
+
+static void schedule_drift_check(volatile struct live_state *s, uint8_t reset_retry) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    uint32_t due = mono_ms() + 1000u;
+    ext->verify_due_ms = due ? due : 1u;
+    if (reset_retry) SET_VERIFY_RETRIES(ext, 0u);
+}
+
+static void apply_preset(uint32_t idx);
+static void draw_corner_badge(volatile struct live_state *s);
+
+static void check_register_drift(volatile struct live_state *s) {
+    if (s->active_pipe == LIVE_PIPE_OTHER_PP) return;
+    const volatile struct live_target_desc *tgt = active_target(s);
+    if (is_universal_payload() && !tgt) return;
+    const volatile struct live_sensor_bank *eb = active_ext_bank(s);
+    if (s->bank_idx != 0u && !eb) return;
+    const volatile struct live_movie_target_desc *mt = active_movie_target(s);
+    volatile struct live_ext *ext = live_ext_ptr(s);
+
+    int fd = (int)sc3(5, (long)"/dev/mem", 0x101000, 0);
+    if (fd < 0) return;
+
+    int drift = 0;
+    uint32_t idx = s->idx;
+    if (s->active_pipe == LIVE_PIPE_PP8) {
+        if (mt && pa_in_range(mt->color_b8_pa)) {
+            const volatile int16_t *want = (idx == 0u) ? LP->b8_stock : LP->b8[idx - 1u];
+            uint32_t check_pa = mt->color_b8_pa;
+            if (check_pa == A7C_COLOR_B8_PA) check_pa -= 36u;
+            uint32_t got = 0u;
+            const volatile int16_t *want_src = (mt->color_b8_pa == A7C_COLOR_B8_PA && idx == 0u) ? b6_stock_a7c : want;
+            if (read_u32_fd(fd, check_pa, &got) && got != pack_i16_pair(want_src)) drift = 1;
+            if (!drift && cc_pair_valid(mt)) {
+                uint8_t idx0 = 0xffu;
+                if (read_u8_fd(fd, mt->cc_out0_idx_pa, &idx0) && idx0 == CC_MODE_SGAMUT3CINE) {
+                    if (read_u32_fd(fd, mt->cc_out0_copy2_pa, &got) && got != pack_i16_pair(want)) drift = 1;
+                }
+            }
+        }
+    } else {
+        uint32_t a0_pa = tgt ? tgt->color_a0_pa : LP->color_a0_pa;
+        const volatile int16_t *a0_st = eb ? eb->a0_stock : LP->a0_stock;
+        const volatile int16_t *a1_st = eb ? eb->a1_stock : LP->a1_stock;
+        const volatile int16_t *b2_st = eb ? eb->b2_stock : LP->b2_stock;
+        const volatile int16_t *a0_w = (idx == 0u) ? a0_st : (eb ? eb->a0[idx - 1u] : LP->a0[idx - 1u]);
+        const volatile int16_t *a1_w = (idx == 0u) ? a1_st : (eb ? eb->a1[idx - 1u] : LP->a1[idx - 1u]);
+        const volatile int16_t *b2_w = (idx == 0u) ? b2_st : (eb ? eb->b2[idx - 1u] : LP->b2[idx - 1u]);
+        uint32_t got = 0u;
+        if (pa_in_range(a0_pa) && read_u32_fd(fd, a0_pa, &got) && got != pack_i16_pair(a0_w)) drift = 1;
+        if (!drift && cc_pair_valid(mt)) {
+            uint8_t idx0 = 0xffu;
+            if (read_u8_fd(fd, mt->cc_out0_idx_pa, &idx0)) {
+                const volatile int16_t *cw = std_mat_for_cc_idx(idx0, a0_w, a1_w, b2_w);
+                if (cw && read_u32_fd(fd, mt->cc_out0_copy2_pa, &got) && got != pack_i16_pair(cw)) drift = 1;
+            }
+        }
+    }
+    sc3(6, fd, 0, 0);
+
+    uint32_t tag = ((uint32_t)s->active_pipe << 8) | (idx & 0xffu);
+    if (!drift) {
+        if (VERIFY_RETRIES(ext) == 0u) {
+            log_line("drift_ok", tag);
+        }
+        if (idx != 0u) {
+            uint32_t due = mono_ms() + 2000u;
+            ext->verify_due_ms = due ? due : 1u;
+        }
+    } else if (VERIFY_RETRIES(ext) == 0u) {
+        uint8_t next_retry = (uint8_t)(VERIFY_RETRIES(ext) + 1u);
+        log_line("drift_fix", tag);
+        apply_preset(idx);
+        SET_VERIFY_RETRIES(ext, next_retry);
+    } else {
+        log_line("drift_fail", tag);
+    }
+}
+
+static void stop_test_mode(volatile struct live_state *s, const char *reason, uint32_t arg) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    if (!TEST_ACTIVE(ext)) return;
+    SET_TEST_ACTIVE(ext, 0u);
+    ext->test_due_ms = mono_ms() + 1000u;
+    sc3(10, (long)FILM_TEST_FLAG_PATH, 0, 0);
+    s->idx = 0u;
+    s->peek_stock = 0u;
+    apply_preset(0u);
+    draw_corner_badge(s);
+    log_line(reason, arg);
+}
+
+static uint16_t parse_u16_dec_at(const char *buf, int len, int *pos, uint16_t fallback,
+                                   uint16_t lo, uint16_t hi) {
+    uint32_t val = 0u;
+    int seen = 0;
+    int i = pos ? *pos : 0;
+    for (; i < len; i++) {
+        char c = buf[i];
+        if (c >= '0' && c <= '9') {
+            val = val * 10u + (uint32_t)(c - '0');
+            seen = 1;
+        } else if (seen) {
+            break;
+        }
+    }
+    if (pos) *pos = i;
+    if (!seen) return fallback;
+    if (val < lo) val = lo;
+    if (val > hi) val = hi;
+    return (uint16_t)val;
+}
+
+
+static int ml_clone_test(void (*fn)(void), uint32_t stack_top, volatile uint8_t *running_flag) {
+    register int r0 __asm__("r0") = 0x00050F00; /* CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM */
+    register int r1 __asm__("r1") = (int)stack_top;
+    register int r2 __asm__("r2") = 0;
+    register int r3 __asm__("r3") = 0;
+    register int r4 __asm__("r4") = (int)fn;
+    register int r5 __asm__("r5") = (int)running_flag;
+    register int r7 __asm__("r7") = 120; /* SYS_clone */
+    __asm__ volatile(
+        "svc #0\n\t"
+        "cmp r0, #0\n\t"
+        "bne 1f\n\t"
+        "mov r0, r4\n\t"
+        "blx r0\n\t"
+        "dmb\n\t"
+        "movs r0, #0\n\t"
+        "strb r0, [r5]\n\t"
+        "movs r7, #1\n\t"
+        "svc #0\n\t"
+        "1:\n\t"
+        : "+r"(r0)
+        : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r7)
+        : "memory", "lr", "cc");
+    return r0;
+}
+
+static void tick_test_mode(volatile struct live_state *s);
+
+static void test_worker_fn(void) {
+    int sched_prm = 0;
+    uint32_t cpu_mask = 0x3u; /* CPUs 0..1 only (stay off av-cam CPUs 2..3) */
+    sc3(156, 0, 0, (long)&sched_prm); /* SYS_sched_setscheduler(0, SCHED_OTHER, {0}) */
+    sc3(241, 0, 4, (long)&cpu_mask);  /* SYS_sched_setaffinity */
+    struct k_timespec req = {0, 50000000}; /* 50 ms (0x02FAF080, outside lib ranges) */
+    volatile struct live_state *s = LIVE_STATE;
+    for (;;) {
+        sc3(162, (long)&req, 0, 0); /* SYS_nanosleep */
+        if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != LIVE_MAGIC) break;
+        volatile struct live_ext *ext = live_ext_ptr(s);
+        if (!TEST_ACTIVE(ext)) break;
+        live_lock(s);
+        if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC && TEST_ACTIVE(ext)) {
+            if (!s->menu_hidden && s->armed == 0u) {
+                tick_test_mode(s);
+            }
+        }
+        int keep = (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC) && (TEST_ACTIVE(ext) != 0u);
+        live_unlock(s);
+        if (!keep) break;
+    }
+}
+
+static void spawn_test_worker(volatile struct live_state *s) {
+    if (__atomic_load_n(&s->worker_running, __ATOMIC_ACQUIRE) != 0u) return;
+    uint32_t stk = s->test_stack_va;
+    if (stk == 0u) {
+        /* 4 KiB anonymous RW stack; MAP_PRIVATE|MAP_ANONYMOUS = 0x22 (kept once for safe reuse) */
+        long m = sc6(192, 0, 4096, 3, 0x22, -1, 0);
+        if (m < 0 && m > -4096) return;
+        stk = (uint32_t)m;
+        s->test_stack_va = stk;
+    }
+    __atomic_store_n(&s->worker_running, 1u, __ATOMIC_RELEASE);
+    if (ml_clone_test(test_worker_fn, stk + 4088u, &s->worker_running) < 0) {
+        __atomic_store_n(&s->worker_running, 0u, __ATOMIC_RELEASE);
+    }
+}
+
+static void poll_test_flag(volatile struct live_state *s, uint32_t now_ms) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    int fd = (int)sc3(5, (long)FILM_TEST_FLAG_PATH, 0, 0);
+    if (fd < 0) return;
+    char buf[32];
+    int n = (int)sc3(3, fd, (long)buf, 31);
+    sc3(6, fd, 0, 0);
+    if (n < 0) n = 0;
+    buf[n] = '\0';
+    if (buf[0] == 's' || buf[0] == '0') {
+        stop_test_mode(s, "test_stop", 0u);
+        return;
+    }
+    if (!TEST_ACTIVE(ext) && LP->n_presets >= 2u) {
+        int pos = 0;
+        /* Accepts ms directly (>= 1000) or legacy ticks (< 1000, scaled as ~33 ms/tick). */
+        uint16_t raw_p = parse_u16_dec_at(buf, n, &pos, 3000u, 30u, 30000u);
+        uint16_t period_ms = (raw_p < 1000u) ? (uint16_t)(raw_p * 33u) : raw_p;
+        if (period_ms < 1000u) period_ms = 1000u;
+        uint16_t raw_d = parse_u16_dec_at(buf, n, &pos, 0u, 0u, 60000u);
+        uint32_t delay_ms = (raw_d > 0u && raw_d < 1000u) ? (uint32_t)raw_d * 33u : (uint32_t)raw_d;
+        ext->test_period_ms = period_ms;
+        ext->test_step_idx = 0u;
+        if (delay_ms > 0u) {
+            SET_TEST_ACTIVE(ext, 2u);
+            ext->test_due_ms = now_ms + delay_ms;
+            log_line("test_delay", delay_ms);
+        } else {
+            SET_TEST_ACTIVE(ext, 1u);
+            ext->test_due_ms = now_ms + period_ms;
+            s->idx = 0u;
+            s->peek_stock = 0u;
+            apply_preset(0u);
+            draw_corner_badge(s);
+            log_line("test_start", period_ms);
+            log_line("test_step", 0u);
+        }
+        spawn_test_worker(s);
+    }
+}
+
+static void tick_test_mode(volatile struct live_state *s) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    uint32_t now_ms = mono_ms();
+    if (ext->verify_due_ms != 0u && (int32_t)(now_ms - ext->verify_due_ms) >= 0) {
+        ext->verify_due_ms = 0u;
+        check_register_drift(s);
+    }
+    uint8_t ta = TEST_ACTIVE(ext);
+    if (ta == 0u) {
+        if (ext->test_due_ms == 0u || (int32_t)(now_ms - ext->test_due_ms) >= 0) {
+            ext->test_due_ms = now_ms + 1000u;
+            poll_test_flag(s, now_ms);
+        }
+        return;
+    }
+    if ((int32_t)(now_ms - ext->test_due_ms) < 0) return;
+    if (ta == 2u) {
+        SET_TEST_ACTIVE(ext, 1u);
+        ext->test_due_ms = now_ms + ext->test_period_ms;
+        ext->test_step_idx = 0u;
+        s->idx = 0u;
+        s->peek_stock = 0u;
+        apply_preset(0u);
+        draw_corner_badge(s);
+        log_line("test_start", ext->test_period_ms);
+        log_line("test_step", 0u);
+        return;
+    }
+    ext->test_due_ms = now_ms + ext->test_period_ms;
+    uint32_t next_idx = (uint32_t)ext->test_step_idx + 1u;
+    if (next_idx < LP->n_presets) {
+        ext->test_step_idx = (uint8_t)next_idx;
+        s->idx = next_idx;
+        s->peek_stock = 0u;
+        apply_preset(next_idx);
+        draw_corner_badge(s);
+        log_line("test_step", next_idx);
+    } else {
+        stop_test_mode(s, "test_done", 0u);
     }
 }
 
@@ -1038,8 +1443,7 @@ static void write_ec_table(int fd, uint32_t pa, int is_u16, const volatile uint3
     write_table(fd, pa, 96, 2, tmp);
 }
 
-static void restore_std_tables(int fd, volatile struct live_state *s) {
-    if (!s->dirty_std) return;
+static void write_std_stock_tables(int fd, volatile struct live_state *s) {
     const volatile struct live_target_desc *tgt = active_target(s);
     const volatile struct live_sensor_bank *eb = active_ext_bank(s);
     uint32_t ec_pa = tgt ? tgt->ec_gamma_pa : LP->ec_gamma_pa;
@@ -1067,6 +1471,11 @@ static void restore_std_tables(int fd, volatile struct live_state *s) {
     s->dirty_std = 0u;
 }
 
+static void restore_std_tables(int fd, volatile struct live_state *s) {
+    if (!s->dirty_std) return;
+    write_std_stock_tables(fd, s);
+}
+
 static void restore_pp8_tables(int fd, volatile struct live_state *s) {
     if (!s->dirty_pp8) return;
     const volatile struct live_target_desc *tgt = active_target(s);
@@ -1084,6 +1493,186 @@ static void restore_pp8_tables(int fd, volatile struct live_state *s) {
     s->dirty_pp8 = 0u;
 }
 
+
+/* ---------------- Optional LCC1 4-Stage LIRO CC Backend ---------------- */
+static const volatile struct live_liro_cc_target_desc *active_liro_cc_target(
+    const volatile struct live_state *s) {
+    if (LP->liro_cc_magic != LIVE_LIRO_CC_MAGIC) return 0;
+    uint32_t ti = s->target_idx;
+    if (ti >= LIVE_MAX_TARGETS) return 0;
+    const volatile struct live_liro_cc_target_desc *lc = &LP->liro_cc_targets[ti];
+    if (!lc->shm_pa || !lc->code_pa || !lc->vtable_a_pa || !lc->vtable_b_pa) return 0;
+    return lc;
+}
+
+static int lcc_phys_rw(int fd, uint32_t pa, void *buf, uint32_t len, int is_write) {
+    uint8_t *p = (uint8_t *)buf;
+    uint32_t done = 0u;
+    while (done < len) {
+        uint32_t cur = pa + done;
+        uint32_t page = cur & ~0xfffu;
+        uint32_t off = cur - page;
+        uint32_t chunk = 4096u - off;
+        if (chunk > len - done) chunk = len - done;
+        long m = sc6(192, 0, 4096, is_write ? 3 : 1, 1, fd, (long)(page >> 12));
+        if (m < 0 && m > -4096) return -1;
+        volatile uint8_t *v = (volatile uint8_t *)(uintptr_t)(m + (long)off);
+        for (uint32_t i = 0u; i < chunk; i++) {
+            if (is_write) v[i] = p[done + i];
+            else p[done + i] = v[i];
+        }
+        sc3(91, m, 4096, 0);
+        done += chunk;
+    }
+    return 0;
+}
+
+static int lcc_ensure_installed(int fd, const volatile struct live_liro_cc_target_desc *lc) {
+    if (lc->shm_pa < BIONZ_CC_GUARD_BYTES || lc->code_pa < lc->shm_pa + 0x4000u ||
+        lc->ec_dir_va < 0x60000000u) return -15;
+    uint32_t magic = 0u;
+    if (lcc_phys_rw(fd, lc->shm_pa, &magic, 4u, 0) != 0) return -1;
+    uint32_t vt_a[8], vt_b[24], ec_dir[72];
+    if (lcc_phys_rw(fd, lc->vtable_a_pa, vt_a, sizeof(vt_a), 0) != 0) return -2;
+    if (lcc_phys_rw(fd, lc->vtable_b_pa, vt_b, sizeof(vt_b), 0) != 0) return -3;
+    uint32_t code_vma = 0x60000000u + lc->code_pa;
+    uint32_t cap0 = code_vma + BIONZ_CC_CAP_THUNK0_OFF + 1u;
+    uint32_t live0 = code_vma + BIONZ_CC_LIVE_THUNK0_OFF + 1u;
+    if (magic == BIONZ_CC_SHM_MAGIC && vt_a[0] == cap0 && vt_b[2] == live0) return 0;
+    if (vt_a[0] != lc->orig_cap0 || vt_b[2] != lc->orig_live0) return -4;
+    if (lcc_phys_rw(fd, lc->ec_dir_va - 0x60000000u, ec_dir, sizeof(ec_dir), 0) != 0) return -5;
+    if (ec_dir[0] != lc->orig_ec0) return -6;
+    /* Verify free 32 KiB window + 64 KiB guards hold boot fill */
+    uint32_t buf[64];
+    for (uint32_t pa = lc->shm_pa - BIONZ_CC_GUARD_BYTES;
+         pa < lc->code_pa + 0x4000u + BIONZ_CC_GUARD_BYTES; pa += sizeof(buf)) {
+        if (lcc_phys_rw(fd, pa, buf, sizeof(buf), 0) != 0) return -7;
+        for (uint32_t i = 0u; i < 64u; i++) {
+            if (!bionz_cc_word_is_fill(buf[i])) return -8;
+        }
+    }
+    memset(buf, 0, sizeof(buf));
+    for (uint32_t off = 0u; off < 0x4000u; off += sizeof(buf)) {
+        if (lcc_phys_rw(fd, lc->shm_pa + off, buf, sizeof(buf), 1) != 0) return -9;
+    }
+    uint8_t blob[BIONZ_CC_BLOB_SIZE];
+    for (uint32_t i = 0u; i < BIONZ_CC_BLOB_SIZE; i++) blob[i] = BIONZ_CC_BLOB[i];
+    uint32_t shm_vma = 0x60000000u + lc->shm_pa;
+    for (uint32_t i = 0u; i < 4u; i++) {
+        blob[8u + i] = (uint8_t)((code_vma >> (i * 8u)) & 0xffu);
+        blob[12u + i] = (uint8_t)((shm_vma >> (i * 8u)) & 0xffu);
+    }
+    if (lcc_phys_rw(fd, lc->code_pa, blob, sizeof(blob), 1) != 0) return -10;
+    bionz_cc_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.coord_out_ptr_off = 0x64u; desc.off_lut_en = 0x0Cu; desc.off_lut_blend_y = 0x0Du;
+    desc.off_lut_blend_c = 0x0Eu; desc.off_lut_mode_flag = 0x0Fu; desc.off_lut_bypass_hi = 0x10u;
+    desc.off_lut_ptr = 0x14u; desc.off_lut_write_flag = 0x18u; desc.off_coef8 = 0x36u;
+    desc.off_mat3x3 = 0x50u; desc.ec_dir_cnt = 72u; desc.ec_dir_va = lc->ec_dir_va;
+    uint32_t orig_cap[7] = { vt_a[0], vt_a[1], vt_a[2], vt_a[3], vt_a[5], vt_a[6], vt_a[7] };
+    uint32_t orig_live[11] = { vt_b[2], vt_b[3], vt_b[4], vt_b[6], vt_b[8], vt_b[10], vt_b[11], vt_b[16], vt_b[17], vt_b[22], vt_b[1] };
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, desc), &desc, sizeof(desc), 1) != 0) return -16;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, orig_cap_fn), orig_cap, sizeof(orig_cap), 1) != 0) return -17;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, orig_live_fn), orig_live, sizeof(orig_live), 1) != 0) return -18;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, orig_ec_dir), ec_dir, sizeof(ec_dir), 1) != 0) return -19;
+    uint32_t hdr[5] = { BIONZ_CC_SHM_MAGIC, BIONZ_CC_PROTO_VER, BIONZ_CC_MODE_BYPASS, 0u, 0u };
+    if (lcc_phys_rw(fd, lc->shm_pa, hdr, sizeof(hdr), 1) != 0) return -20;
+    /* Readback verify code blob AND SHM header + desc before patching VTables */
+    uint8_t back[BIONZ_CC_BLOB_SIZE];
+    if (lcc_phys_rw(fd, lc->code_pa, back, sizeof(back), 0) != 0) return -11;
+    for (uint32_t i = 0u; i < BIONZ_CC_BLOB_SIZE; i++) if (back[i] != blob[i]) return -12;
+    uint32_t hdr_rb[5];
+    bionz_cc_desc_t desc_rb;
+    if (lcc_phys_rw(fd, lc->shm_pa, hdr_rb, sizeof(hdr_rb), 0) != 0) return -21;
+    for (uint32_t i = 0u; i < 5u; i++) if (hdr_rb[i] != hdr[i]) return -22;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, desc), &desc_rb, sizeof(desc_rb), 0) != 0) return -23;
+    const uint8_t *da = (const uint8_t *)&desc, *db = (const uint8_t *)&desc_rb;
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(desc); i++) if (da[i] != db[i]) return -24;
+    vt_a[0] = cap0; vt_a[1] = cap0 + 8u; vt_a[2] = cap0 + 16u; vt_a[3] = cap0 + 24u;
+    vt_a[5] = cap0 + 32u; vt_a[6] = cap0 + 40u; vt_a[7] = cap0 + 48u;
+    vt_b[1] = live0 + 80u; vt_b[2] = live0; vt_b[3] = live0 + 8u; vt_b[4] = live0 + 16u;
+    vt_b[5] = live0 + 16u; vt_b[6] = live0 + 24u; vt_b[7] = live0 + 16u; vt_b[8] = live0 + 32u;
+    vt_b[9] = live0 + 32u; vt_b[10] = live0 + 40u; vt_b[11] = live0 + 48u; vt_b[16] = live0 + 56u;
+    vt_b[17] = live0 + 64u; vt_b[18] = live0 + 40u; vt_b[19] = live0 + 8u; vt_b[21] = live0 + 16u;
+    vt_b[22] = live0 + 72u;
+    if (lcc_phys_rw(fd, lc->vtable_a_pa, vt_a, sizeof(vt_a), 1) != 0) return -13;
+    if (lcc_phys_rw(fd, lc->vtable_b_pa, vt_b, sizeof(vt_b), 1) != 0) return -14;
+    log_line("lcc_installed", lc->shm_pa);
+    return 0;
+}
+
+static void lcc_set_bypass(int fd, const volatile struct live_liro_cc_target_desc *lc) {
+    uint32_t magic = 0u;
+    if (lcc_phys_rw(fd, lc->shm_pa, &magic, 4u, 0) != 0 || magic != BIONZ_CC_SHM_MAGIC) return;
+    uint32_t mode = BIONZ_CC_MODE_BYPASS;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, mode), &mode, 4u, 1) != 0) {
+        log_line("lcc_err", 25u);
+    }
+}
+
+/* Negative-cache bit in ext->ppf_logged_mask: once lcc_ensure_installed fails (e.g. non-fill
+ * tail RAM or transient /dev/mem mmap error), skip re-scanning ~160 KiB under live_lock for
+ * the rest of this ON session; cleared by reset_live_runtime() on the next live_life(1). */
+#define LIVE_EXT_LCC_FAILED 0x04u
+
+static void lcc_publish_slot(int fd, volatile struct live_state *s,
+                             const volatile struct live_liro_cc_target_desc *lc,
+                             const volatile int16_t *mat, const volatile int16_t *coef8,
+                             const volatile uint32_t *ec_y, int ec_u16,
+                             const volatile uint8_t *refadr_lut) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    if (ext->ppf_logged_mask & LIVE_EXT_LCC_FAILED) return;
+    int lcc_rc = lcc_ensure_installed(fd, lc);
+    if (lcc_rc != 0) {
+        ext->ppf_logged_mask |= LIVE_EXT_LCC_FAILED;
+        log_line("lcc_err", (uint32_t)(-lcc_rc));
+        return;
+    }
+    uint32_t cur_bank = 0u, cur_gen = 0u;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, active_bank), &cur_bank, 4u, 0) != 0) return;
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, generation), &cur_gen, 4u, 0) != 0) return;
+    uint32_t next_bank = (cur_bank ^ 1u) & 1u;
+    uint32_t next_gen = cur_gen + 1u;
+    if (!next_gen) next_gen = 1u;
+    bionz_cc_bank_t bank;
+    memset(&bank, 0, sizeof(bank));
+    bank.generation = next_gen;
+    bank.ch_mask = BIONZ_CC_CH_MATRIX;
+    for (uint32_t i = 0u; i < 9u; i++) {
+        bank.photo_mat3x3[i] = mat[i];
+        bank.live_mat3x3[i] = mat[i];
+    }
+    /* Leave coord_out+0x36 coef8 untouched until live stock coef8 encoding/scale
+     * is calibrated; small RefAdr-derived values near 0 desaturated ETERNA/ProNeg on a7c. */
+    (void)coef8;
+    if (ec_y && ec_u16) {
+        static const uint16_t k_exps[9] = { 3u, 2u, 3u, 3u, 3u, 3u, 4u, 4u, 4u };
+        for (uint32_t i = 0u; i < 96u; i++) {
+            uint32_t v = ec_y[i];
+            uint16_t u = (uint16_t)(v > 65535u ? 65535u : v);
+            bank.ec_sub0.y[i] = u;
+            bank.ec_sub1.y[i] = u;
+        }
+        for (uint32_t i = 0u; i < 9u; i++) {
+            bank.ec_sub0.exps[i] = k_exps[i];
+            bank.ec_sub1.exps[i] = k_exps[i];
+        }
+        bank.ec_sub0.bit_depth = 7u; bank.ec_sub0.flag1 = 1u; bank.ec_sub0.flag2 = 1u;
+        bank.ec_sub1.bit_depth = 7u; bank.ec_sub1.flag1 = 0u; bank.ec_sub1.flag2 = 1u;
+        bank.ch_mask |= BIONZ_CC_CH_GAMMA96;
+    }
+    /* Leave coord_out->lut_ptr to Sony's Create3DLUT (driven by write_refadr) until
+     * hardware 405x32 Create3DLUT word packing is verified; raw RefAdr int8 deltas
+     * packed as 7-bit unsigned scrambled LUT chroma on live a7c_203. */
+    (void)refadr_lut;
+    uint32_t bpa = lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, banks) + next_bank * (uint32_t)sizeof(bank);
+    if (lcc_phys_rw(fd, bpa, &bank, sizeof(bank), 1) != 0) return;
+    uint32_t ctrl[3] = { BIONZ_CC_MODE_ACTIVE, next_bank, next_gen };
+    if (lcc_phys_rw(fd, lc->shm_pa + __builtin_offsetof(bionz_cc_shm_t, mode), ctrl, sizeof(ctrl), 1) != 0) {
+        log_line("lcc_err", 26u);
+    }
+}
+
 static void restore_all_stock(volatile struct live_state *s) {
     if (LP->n_presets < 2u || LP->n_presets > (uint32_t)LIVE_MAX_SLOTS) return;
     const volatile struct live_target_desc *tgt = active_target(s);
@@ -1095,6 +1684,8 @@ static void restore_all_stock(volatile struct live_state *s) {
     update_status(s, 0u);
     publish_state(s, 0u);
     s->dirty_std = 1u; /* force clean Standard table + RefAdr[0] restore on Stock / Power Off */
+    const volatile struct live_liro_cc_target_desc *lc = active_liro_cc_target(s);
+    if (lc) lcc_set_bypass(fd, lc);
     restore_std_tables(fd, s);
     restore_pp8_tables(fd, s);
     sc3(6, fd, 0, 0);
@@ -1112,15 +1703,18 @@ static void apply_preset(uint32_t idx) {
     if (s->bank_idx != 0u && !eb) return;
 
     if (s->active_pipe == LIVE_PIPE_OTHER_PP) {
-        if (s->dirty_std || s->dirty_pp8) {
+        const volatile struct live_liro_cc_target_desc *lc = active_liro_cc_target(s);
+        if (s->dirty_std || s->dirty_pp8 || lc) {
             int rfd = (int)sc3(5, (long)"/dev/mem", 0x101002, 0);
             if (rfd >= 0) {
+                if (lc) lcc_set_bypass(rfd, lc);
                 restore_std_tables(rfd, s);
                 restore_pp8_tables(rfd, s);
                 sc3(6, rfd, 0, 0);
             }
         }
         update_status(s, 0u);
+        publish_state(s, 0u);
         return;
     }
 
@@ -1133,6 +1727,7 @@ static void apply_preset(uint32_t idx) {
         }
         if (!s->peek_stock) s->pp8_idx = (uint8_t)idx;
         update_status(s, idx);
+        publish_state(s, idx);
         if (idx == 0u && !s->dirty_pp8 && !s->dirty_std) {
             return;
         }
@@ -1140,7 +1735,9 @@ static void apply_preset(uint32_t idx) {
         if (fd < 0) return;
         restore_std_tables(fd, s);
         write_owner_marker('M');
+        const volatile struct live_liro_cc_target_desc *lc = active_liro_cc_target(s);
         if (idx == 0u) {
+            if (lc) lcc_set_bypass(fd, lc);
             if (s->movie_cc_stock_valid) {
                 write_movie_lutmode(fd, mt->movie_cc_pa, s->movie_cc_stock_b0, s->movie_cc_stock_b2);
             }
@@ -1150,8 +1747,11 @@ static void apply_preset(uint32_t idx) {
             s->dirty_pp8 = 0u;
         } else {
             uint32_t p = idx - 1u;
+            static const int16_t zero_coef8[8] = {0, 0, 0, 0, 0, 0, 0, 0};
             write_ec_table(fd, mt->record31_ec_pa, active_ec_is_u16(s), LP->slog3_ec[p]);
             write_b8_and_live_cc(fd, mt, LP->b8[p]);
+            const volatile uint8_t *slog3_lut = LP->slog3_lut_enabled[p] ? LP->slog3_refadr[p] : 0;
+            if (lc) lcc_publish_slot(fd, s, lc, LP->b8[p], zero_coef8, LP->slog3_ec[p], active_ec_is_u16(s), slog3_lut);
             if (LP->slog3_lut_enabled[p]) {
                 write_table(fd, ref_pa, 1215, 1, LP->slog3_refadr[p]);
                 write_movie_lutmode_active(fd, s, mt->movie_cc_pa);
@@ -1164,6 +1764,7 @@ static void apply_preset(uint32_t idx) {
             s->dirty_pp8 = 1u;
         }
         sc3(6, fd, 0, 0);
+        schedule_drift_check(s, 1u);
         return;
     }
 
@@ -1189,21 +1790,10 @@ static void apply_preset(uint32_t idx) {
     uint32_t b2_pa = tgt ? tgt->color_b2_pa : LP->color_b2_pa;
     uint32_t cc_pa = tgt ? tgt->cc_tuning_pa : LP->cc_tuning_pa;
     const volatile struct live_movie_target_desc *mt = active_movie_target(s);
+    const volatile struct live_liro_cc_target_desc *lc = active_liro_cc_target(s);
     if (idx == 0u) {
-        const volatile int16_t *a0_st = eb ? eb->a0_stock : LP->a0_stock;
-        const volatile int16_t *a1_st = eb ? eb->a1_stock : LP->a1_stock;
-        const volatile int16_t *b2_st = eb ? eb->b2_stock : LP->b2_stock;
-        write_ec_table(fd, ec_pa, active_ec_is_u16(s), eb ? eb->ec_stock : LP->ec_stock);
-        write_table(fd, fc_pa, 96, 2, eb ? eb->fc_stock : LP->fc_stock);
-        write_table(fd, a0_pa, 9, 2, a0_st);
-        write_table(fd, a1_pa, 9, 2, a1_st);
-        write_table(fd, b2_pa, 9, 2, b2_st);
-        write_refadr(fd, ref_pa, cc_pa, 0, 0, cc_off);
-        write_std_live_cc(fd, mt, a0_pa, a0_st, a1_st, b2_st);
-        if (mt && pa_in_range(mt->movie_cc_pa) && s->movie_cc_stock_valid) {
-            write_movie_lutmode(fd, mt->movie_cc_pa, s->movie_cc_stock_b0, s->movie_cc_stock_b2);
-        }
-        s->dirty_std = 0u;
+        if (lc) lcc_set_bypass(fd, lc);
+        write_std_stock_tables(fd, s);
     } else {
         uint32_t p = idx - 1u;
         const volatile int16_t *a0_sim = eb ? eb->a0[p] : LP->a0[p];
@@ -1218,6 +1808,7 @@ static void apply_preset(uint32_t idx) {
         int8_t li = LP->lut_idx[idx];
         int refadr_on = (li >= 0 && (uint32_t)li < (uint32_t)LIVE_MAX_LOOKS) ? 1 : 0;
         const volatile uint8_t *lut_ptr = refadr_on ? (eb ? eb->refadr[li] : LP->refadr[li]) : 0;
+        if (lc) lcc_publish_slot(fd, s, lc, a0_sim, LP->liro_coef8[p], eb ? eb->ec[p] : LP->ec[p], active_ec_is_u16(s), lut_ptr);
         write_refadr(fd, ref_pa, cc_pa, refadr_on, lut_ptr, cc_off);
         if (mt && pa_in_range(mt->movie_cc_pa)) {
             if (refadr_on) {
@@ -1231,6 +1822,7 @@ static void apply_preset(uint32_t idx) {
     }
     sc3(6, fd, 0, 0);
     verify_cc_write(s, cc_want);
+    schedule_drift_check(s, 1u);
 }
 
 static int sync_pipeline(volatile struct live_state *s, int apply_on_change) {
@@ -1241,12 +1833,16 @@ static int sync_pipeline(volatile struct live_state *s, int apply_on_change) {
     } else if (s->active_pipe == LIVE_PIPE_PP8 && s->idx < LP->n_presets) {
         s->pp8_idx = (uint8_t)s->idx;
     }
-    if (s->dirty_std || s->dirty_pp8) {
-        int fd = (int)sc3(5, (long)"/dev/mem", 0x101002, 0);
-        if (fd >= 0) {
-            restore_std_tables(fd, s);
-            restore_pp8_tables(fd, s);
-            sc3(6, fd, 0, 0);
+    {
+        const volatile struct live_liro_cc_target_desc *lc = active_liro_cc_target(s);
+        if (s->dirty_std || s->dirty_pp8 || lc) {
+            int fd = (int)sc3(5, (long)"/dev/mem", 0x101002, 0);
+            if (fd >= 0) {
+                if (lc) lcc_set_bypass(fd, lc);
+                restore_std_tables(fd, s);
+                restore_pp8_tables(fd, s);
+                sc3(6, fd, 0, 0);
+            }
         }
     }
     s->active_pipe = np;
@@ -1336,6 +1932,7 @@ struct osd_canvas {
 };
 
 static inline void osd_put_px(const struct osd_canvas *cv, uint32_t x, uint32_t y, uint16_t col) {
+    if (x >= OSD_W || y >= OSD_H) return;
     if (!cv->tiled) {
         cv->fb16[y * OSD_W + x] = col;
         return;
@@ -1360,6 +1957,9 @@ static inline void osd_put_px(const struct osd_canvas *cv, uint32_t x, uint32_t 
 
 static void osd_clear_rect(const struct osd_canvas *cv, uint32_t x0, uint32_t y0,
                            uint32_t w, uint32_t h) {
+    if (x0 >= OSD_W || y0 >= OSD_H) return;
+    if (w > OSD_W - x0) w = OSD_W - x0;
+    if (h > OSD_H - y0) h = OSD_H - y0;
     if (w == 0u || h == 0u) return;
     if (!cv->tiled && (x0 & 1u) == 0u && (w & 1u) == 0u) {
         for (uint32_t y = y0; y < y0 + h; y++) {
@@ -1701,6 +2301,29 @@ static void draw_pipe_chip(const struct osd_canvas *cv, const volatile struct li
     draw_text_tall_center(cv, 76u, 68u, 198u, lbl, 0xFFFFu);
 }
 
+static void draw_calibration_banner(const struct osd_canvas *cv, uint32_t idx, uint32_t n) {
+    const uint32_t bx = 190u, by = 216u, bw = 260u, bh = 48u;
+    draw_chamfer_box(cv, bx, by, bw, bh, 0x123Eu, 0x3CDFu, 0x6EFFu, 1);
+    draw_text_tall_center(cv, bx, bw, by + 8u, "CALIBRATION TEST RUNNING", 0x6EFFu);
+    char line[36];
+    const char *pfx = "LOOK ";
+    uint32_t pos = 0u;
+    for (uint32_t i = 0u; pfx[i]; i++) line[pos++] = pfx[i];
+    if (idx >= 10u) line[pos++] = (char)('0' + (idx / 10u));
+    line[pos++] = (char)('0' + (idx % 10u));
+    line[pos++] = '/';
+    uint32_t tot = (n > 0u) ? (n - 1u) : 0u;
+    if (tot >= 10u) line[pos++] = (char)('0' + (tot / 10u));
+    line[pos++] = (char)('0' + (tot % 10u));
+    line[pos++] = ':';
+    line[pos++] = ' ';
+    char nm[16];
+    copy_slot_name(idx, nm, sizeof(nm));
+    for (uint32_t i = 0u; nm[i] && pos + 1u < (uint32_t)sizeof(line); i++) line[pos++] = nm[i];
+    line[pos] = '\0';
+    draw_text_tall_center(cv, bx, bw, by + 26u, line, 0xFFFFu);
+}
+
 static void render_ribbon_to_canvas(const struct osd_canvas *cv, volatile struct live_state *s, int mode) {
     /* mode: 0 = full ribbon, 1 = clear all, 2 = clear ribbon + draw corner pill, 3 = corner pill only */
     if (!cv->fb16) return;
@@ -1714,8 +2337,10 @@ static void render_ribbon_to_canvas(const struct osd_canvas *cv, volatile struct
     uint8_t go = s->grain_override < 6u ? s->grain_override : 0u;
     uint8_t ho = s->hal_override < 5u ? s->hal_override : 0u;
     uint16_t intro_frames = live_ext_ptr(s)->intro_frames;
+    int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(live_ext_ptr(s)) == 1u);
     if (mode == 3) {
         draw_corner_pill(cv, idx, pipe, intro_frames);
+        if (cal_active) draw_calibration_banner(cv, idx, n);
         return;
     }
     if (mode == 1 || mode == 2 || pipe == LIVE_PIPE_OTHER_PP) {
@@ -1725,6 +2350,7 @@ static void render_ribbon_to_canvas(const struct osd_canvas *cv, volatile struct
 
     if (mode == 2) {
         draw_corner_pill(cv, idx, pipe, intro_frames);
+        if (cal_active) draw_calibration_banner(cv, idx, n);
         return;
     }
 
@@ -1821,14 +2447,18 @@ static void render_all_targets(volatile struct live_state *s, int mode) {
         }
         if (!dup) render_ribbon_to(va, s, mode);
     }
+    /* Do not call live_pa_to_va_slot on cached ext->ppf_painted_pa (asserts MA_ErrNone if freed). */
+    __asm__ volatile("dsb" ::: "memory");
     s->osd_dirty = 0u;
 }
 
 static void draw_banner(volatile struct live_state *s) {
+    if (!is_live_view_active(s, 1)) return;
     render_all_targets(s, 0);
 }
 
 static void draw_corner_badge(volatile struct live_state *s) {
+    if (!is_live_view_active(s, 1)) return;
     render_all_targets(s, 2);
 }
 
@@ -1867,6 +2497,9 @@ uint32_t live_ppf_hook(void *job) {
         ofmt != 4u || (ifmt != 4u && ifmt != 0u)) {
         return live_original_ppf_submit(job);
     }
+    if (!live_trylock(s)) {
+        return live_original_ppf_submit(job);
+    }
     volatile struct live_ext *ext = live_ext_ptr(s);
     uint32_t pa_a = active_osd_a_pa(s);
     uint32_t pa_b = active_osd_b_pa(s);
@@ -1881,6 +2514,7 @@ uint32_t live_ppf_hook(void *job) {
         }
     }
     if (!is_stills && !is_dyn) {
+        live_unlock(s);
         return live_original_ppf_submit(job);
     }
     int lv = query_live_view_state(s);
@@ -1890,10 +2524,15 @@ uint32_t live_ppf_hook(void *job) {
     uint32_t n_presets = LP->n_presets;
     if (!allow || n_presets < 2u || n_presets > (uint32_t)LIVE_MAX_SLOTS || s->idx >= n_presets) {
         ext->tiled_drawn_mask = 0u;
+        live_unlock(s);
         return live_original_ppf_submit(job);
+    }
+    if (armed == 0u && !s->menu_hidden && lv == 1) {
+        tick_test_mode(s);
     }
     uint32_t src_va = ((uint32_t (*)(uint32_t))(uintptr_t)pa_to_va_fn)(src_pa);
     if (src_va < 0x00100000u || (src_va & 3u) != 0u) {
+        live_unlock(s);
         return live_original_ppf_submit(job);
     }
     struct osd_canvas cv = {
@@ -1910,10 +2549,11 @@ uint32_t live_ppf_hook(void *job) {
     if (armed == 0u && !s->menu_hidden && s->idx == 0u && ext->intro_frames < LIVE_INTRO_FRAMES) {
         ext->intro_frames++;
     }
+    int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
     int mode = (armed == LIVE_ARMED) ? 0 : 3;
     int wide_badge = (mode == 3 && s->idx == 0u && ext->intro_frames < LIVE_INTRO_FRAMES &&
                       s->active_pipe != LIVE_PIPE_OTHER_PP);
-    if ((ext->tiled_drawn_mask & 4u) && mode != 0) {
+    if ((ext->tiled_drawn_mask & 4u) && mode != 0 && !cal_active) {
         osd_clear_rect(&cv, RIBBON_X, RIBBON_Y, RIBBON_W, RIBBON_H);
         ext->tiled_drawn_mask &= (uint8_t)~0x0Cu;
     }
@@ -1934,7 +2574,7 @@ uint32_t live_ppf_hook(void *job) {
     if (mode == 0) {
         ext->tiled_drawn_mask = (uint8_t)(4u | (s->active_pipe == LIVE_PIPE_STD ? 8u : 0u));
     } else {
-        ext->tiled_drawn_mask = (uint8_t)(1u | (wide_badge ? 2u : 0u));
+        ext->tiled_drawn_mask = (uint8_t)(1u | (wide_badge ? 2u : 0u) | (cal_active ? 4u : 0u));
     }
     __asm__ volatile("dsb" ::: "memory");
     ext->ppf_painted_pa = dst_pa;
@@ -1944,6 +2584,7 @@ uint32_t live_ppf_hook(void *job) {
         ext->ppf_logged_mask |= lbit;
         log_line("ppf_hit", dst_pa);
     }
+    live_unlock(s);
     return live_original_ppf_submit(job);
 }
 
@@ -1972,7 +2613,7 @@ void live_render_hook(void *cmd, const void *records, int count) {
         }
         /* Paint BEFORE live_original_render_end so our overlay + dsb are committed in RAM
          * before Sony submits the buffer to osd_pin / VPH display scanout. */
-        if (n_pas > 0) {
+        if (n_pas > 0 && live_trylock(s)) {
             int lv = query_live_view_state(s);
             uint32_t armed = s->armed;
             int allow = (armed != LIVE_DISARMED_BY_PLAYBACK) &&
@@ -2056,6 +2697,7 @@ void live_render_hook(void *cmd, const void *records, int count) {
                     __asm__ volatile("dsb" ::: "memory");
                 }
             }
+            live_unlock(s);
         }
     }
     live_original_render_end(cmd, records, count);
@@ -2095,6 +2737,110 @@ static void jump_category_dir(volatile struct live_state *s, int dir) {
 static void publish_touch_cb(int enable);
 uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, int32_t ry);
 
+/* Opt-in PC Remote lockstep controller:
+ *   - Disarmed (`remote_ctrl == 0`): every event passes through to Sony untouched unless 3 rapid
+ *     knocks of KEY_REMOTE_UP (0xD2CD) or KEY_REMOTE_FEL (0xD2C9) arrive within 2 s, which arms
+ *     lockstep and applies clean Stock (idx 0).
+ *   - Armed (`remote_ctrl == 1`): swallows handled remote events (returns 1) so Sony shows no UI
+ *     toasts; UP/FEL resets to Stock + resyncs pipeline, RIGHT/AWBL steps +1, LEFT steps -1, DOWN
+ *     disarms + restores Stock. Auto-disarms after 60 s idle or on MENU/Playback/Power. */
+static int handle_remote_ctrl_event(volatile struct live_state *s, uint32_t id) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    uint32_t now_ms = mono_ms();
+    if (s->remote_ctrl != 0u && (uint32_t)(now_ms - s->remote_knock_ms) >= REMOTE_IDLE_MAX_MS) {
+        s->remote_ctrl = 0u;
+        s->remote_knock_cnt = 0u;
+    }
+    if (s->remote_ctrl == 0u) {
+        if (id == KEY_REMOTE_UP_PRESS || id == KEY_REMOTE_FOCUS_NEAR_PRESS || id == KEY_REMOTE_FEL_PRESS) {
+            if (s->remote_knock_cnt == 0u ||
+                (uint32_t)(now_ms - s->remote_knock_ms) > REMOTE_KNOCK_WIN_MS) {
+                s->remote_knock_cnt = 1u;
+            } else {
+                s->remote_knock_cnt++;
+            }
+            s->remote_knock_ms = now_ms;
+            if (s->remote_knock_cnt >= 3u) {
+                s->remote_ctrl = 1u;
+                s->remote_knock_cnt = 0u;
+                s->menu_hidden = 0u;
+                if (TEST_ACTIVE(ext) != 0u) stop_test_mode(s, "rc_stop_f1", 0u);
+                s->armed = 0u;
+                s->peek_stock = 0u;
+                find_osd_maps(s);
+                sync_pipeline(s, 0);
+                s->idx = 0u;
+                apply_preset(0u);
+                draw_corner_badge(s);
+                log_line("rc_arm", s->active_pipe);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    s->remote_knock_ms = now_ms;
+    if (id == KEY_REMOTE_FEL_REL || id == KEY_REMOTE_UP_REL || id == KEY_REMOTE_DOWN_REL ||
+        id == KEY_REMOTE_LEFT_REL || id == KEY_REMOTE_RIGHT_REL || id == KEY_REMOTE_AWBL_REL ||
+        id == KEY_REMOTE_FOCUS_NEAR_REL || id == KEY_REMOTE_FOCUS_FAR_REL) {
+        return 1;
+    }
+    if (ext->verify_due_ms != 0u && (int32_t)(now_ms - ext->verify_due_ms) >= 0) {
+        ext->verify_due_ms = 0u;
+        check_register_drift(s);
+    }
+    if (id == KEY_REMOTE_UP_PRESS || id == KEY_REMOTE_FOCUS_NEAR_PRESS || id == KEY_REMOTE_FEL_PRESS) {
+        s->armed = 0u;
+        s->peek_stock = 0u;
+        find_osd_maps(s);
+        sync_pipeline(s, 0);
+        s->idx = 0u;
+        apply_preset(0u);
+        draw_corner_badge(s);
+        log_line("rc_stock", s->active_pipe);
+        return 1;
+    }
+    if (id == KEY_REMOTE_RIGHT_PRESS || id == KEY_REMOTE_AWBL_PRESS || id == KEY_REMOTE_FOCUS_FAR_PRESS) {
+        sync_pipeline(s, 0);
+        if (s->active_pipe != LIVE_PIPE_OTHER_PP &&
+            LP->n_presets >= 2u && LP->n_presets <= (uint32_t)LIVE_MAX_SLOTS) {
+            s->armed = 0u;
+            s->peek_stock = 0u;
+            s->idx = (s->idx + 1u >= LP->n_presets) ? 0u : (s->idx + 1u);
+            apply_preset(s->idx);
+            if (!s->osd_a && !s->osd_b) find_osd_maps(s);
+            draw_corner_badge(s);
+            log_line("rc_step", s->idx);
+        }
+        return 1;
+    }
+    if (id == KEY_REMOTE_LEFT_PRESS) {
+        sync_pipeline(s, 0);
+        if (s->active_pipe != LIVE_PIPE_OTHER_PP &&
+            LP->n_presets >= 2u && LP->n_presets <= (uint32_t)LIVE_MAX_SLOTS) {
+            s->armed = 0u;
+            s->peek_stock = 0u;
+            s->idx = (s->idx == 0u) ? (LP->n_presets - 1u) : (s->idx - 1u);
+            apply_preset(s->idx);
+            if (!s->osd_a && !s->osd_b) find_osd_maps(s);
+            draw_corner_badge(s);
+            log_line("rc_prev", s->idx);
+        }
+        return 1;
+    }
+    if (id == KEY_REMOTE_DOWN_PRESS) {
+        s->remote_ctrl = 0u;
+        s->remote_knock_cnt = 0u;
+        s->armed = 0u;
+        s->peek_stock = 0u;
+        s->idx = 0u;
+        apply_preset(0u);
+        draw_corner_badge(s);
+        log_line("rc_disarm", 0u);
+        return 1;
+    }
+    return 0;
+}
+
 __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void *mgr, void *ev, uint32_t notify) {
     volatile struct live_state *s = LIVE_STATE;
     if (ev && __atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC) {
@@ -2111,6 +2857,9 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
         /* BM-7.4 power-off half (E9256, H01): restore stock even when locked/MENU-exited/playback
          * if a non-stock look is still applied in ISP RAM. */
         if (id == KEY_POWER_OFF) {
+            s->remote_ctrl = 0u;
+            s->remote_knock_cnt = 0u;
+            stop_test_mode(s, "test_abort", id);
             if (s->armed != 0u || s->idx != 0u || s->dirty_std || s->dirty_pp8) {
                 uint32_t prev_idx = s->idx;
                 s->armed = 0u;
@@ -2130,6 +2879,8 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
         volatile struct live_ext *ext = live_ext_ptr(s);
         int lv = query_live_view_state(s);
         if (lv == 0) {
+            s->remote_ctrl = 0u;
+            s->remote_knock_cnt = 0u;
             if (s->armed == LIVE_ARMED) {
                 s->armed = 0u;
                 if (s->peek_stock) {
@@ -2139,6 +2890,7 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
             }
             if (!s->menu_hidden) {
                 s->menu_hidden = 1u;
+                ext->ppf_painted_pa = 0u;
                 clear_banner(s);
                 log_line("vm_hide", s->idx);
             }
@@ -2149,6 +2901,11 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
             if (s->menu_hidden) {
                 s->menu_hidden = 0u;
                 find_osd_maps(s);
+                if (sync_pipeline(s, s->idx != 0u ? 1 : 0)) {
+                    log_line("vm_pipe", s->active_pipe);
+                } else if (s->idx != 0u && s->active_pipe != LIVE_PIPE_OTHER_PP) {
+                    schedule_drift_check(s, 0u);
+                }
                 if (s->armed == LIVE_ARMED) {
                     draw_banner(s);
                 } else if (s->armed == 0u) {
@@ -2158,6 +2915,12 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
             } else if (ext->dyn_osd_need_map) {
                 find_osd_maps(s);
             }
+        }
+        if (s->armed != LIVE_DISARMED_BY_PLAYBACK &&
+            is_remote_ctrl_event(id)) {
+            int swallow = handle_remote_ctrl_event(s, id);
+            live_unlock(s);
+            return swallow ? 0u : live_original_event_push(mgr, ev, notify);
         }
         if (s->armed != LIVE_DISARMED_BY_PLAYBACK && !s->menu_hidden &&
             (id == 0x15070300u || id == 0x15070190u)) {
@@ -2203,6 +2966,10 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
                 return live_original_event_push(mgr, ev, notify);
             }
             if (s->armed == 0u && !s->menu_hidden && nav == LK_MENU_EVENT) {
+                volatile struct live_ext *ext_m = live_ext_ptr(s);
+                s->remote_ctrl = 0u;
+                s->remote_knock_cnt = 0u;
+                if (TEST_ACTIVE(ext_m) == 1u) stop_test_mode(s, "test_abort", id);
                 s->menu_hidden = 1u;
                 clear_banner(s);
                 log_line("menu_disarm", s->idx);
@@ -2210,6 +2977,9 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
                 return live_original_event_push(mgr, ev, notify);
             }
             if (s->armed == 0u && !s->menu_hidden && id == KEY_PLAYBACK) {
+                s->remote_ctrl = 0u;
+                s->remote_knock_cnt = 0u;
+                stop_test_mode(s, "test_abort", id);
                 s->pre_playback_armed = 0u;
                 s->armed = LIVE_DISARMED_BY_PLAYBACK;
                 clear_banner(s);
@@ -2217,8 +2987,18 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
                 live_unlock(s);
                 return live_original_event_push(mgr, ev, notify);
             }
+            if (s->armed == 0u && !s->menu_hidden) {
+                tick_test_mode(s);
+            }
             if (s->armed == 0u && !s->menu_hidden &&
                 (id == 0x15070300u || id == 0x15070190u)) {
+                if (s->remote_ctrl != 0u &&
+                    (uint32_t)(mono_ms() - s->remote_knock_ms) >= REMOTE_IDLE_MAX_MS) {
+                    s->remote_ctrl = 0u;
+                    s->remote_knock_cnt = 0u;
+                    draw_corner_badge(s);
+                    log_line("rc_timeout", 0u);
+                }
                 s->pipe_poll_div++;
                 if (s->pipe_poll_div >= 4u) {
                     s->pipe_poll_div = 0u;
@@ -2364,6 +3144,35 @@ __attribute__((section(".text.arri_life"), used)) uint32_t live_event_push(void 
     return live_original_event_push(mgr, ev, notify);
 }
 
+static void reset_live_runtime(volatile struct live_state *s, volatile struct live_ext *ext) {
+    s->pipe_poll_div = 0u;
+    s->last_render_pa = 0u;
+    s->pre_playback_armed = 0u;
+    s->skip_first_menu = 0u;
+    s->swallow_enter_rel = 0u;
+    s->peek_stock = 0u;
+    s->grain_override = 0u;
+    s->hal_override = 0u;
+    s->remote_ctrl = 0u;
+    s->remote_knock_cnt = 0u;
+    s->remote_knock_ms = 0u;
+    ext->intro_frames = 0u;
+    ext->intro_shrunk = 0u;
+    ext->ppf_painted_pa = 0u;
+    ext->ppf_last_src_pa = 0u;
+    ext->tiled_drawn_mask = 0u;
+    ext->dyn_osd_need_map = 0u;
+    ext->ppf_logged_mask = 0u;
+    ext->ppf_hook_seen = 0u;
+    ext->verify_due_ms = 0u;
+    ext->test_due_ms = 0u;
+    ext->test_flags = 0u;
+    for (uint32_t k = 0u; k < LIVE_MAX_DYN_OSD; k++) {
+        ext->dyn_osd_pa[k] = 0u;
+        ext->dyn_osd_va[k] = 0u;
+    }
+}
+
 __attribute__((section(".text.arri_life"), used)) void live_life(int on) {
     volatile struct live_state *s = LIVE_STATE;
     volatile struct live_ext *ext = live_ext_ptr(s);
@@ -2375,20 +3184,19 @@ __attribute__((section(".text.arri_life"), used)) void live_life(int on) {
             s->idx = 0u;
             s->std_idx = 0u;
             s->pp8_idx = 0u;
-            s->peek_stock = 0u;
             s->pipe_override = LIVE_PIPE_OVR_AUTO;
-            ext->intro_frames = 0u;
-            ext->intro_shrunk = 0u;
-            ext->ppf_painted_pa = 0u;
-            ext->ppf_last_src_pa = 0u;
-            ext->tiled_drawn_mask = 0u;
-            ext->dyn_osd_need_map = 0u;
-            ext->ppf_logged_mask = 0u;
-            ext->ppf_hook_seen = 0u;
-            for (uint32_t k = 0u; k < LIVE_MAX_DYN_OSD; k++) {
-                ext->dyn_osd_pa[k] = 0u;
-                ext->dyn_osd_va[k] = 0u;
+            reset_live_runtime(s, ext);
+            sc3(10, (long)FILM_TEST_FLAG_PATH, 0, 0);
+            if (__atomic_load_n(&s->worker_running, __ATOMIC_ACQUIRE) != 0u) {
+                live_unlock(s);
+                struct k_timespec req = {0, 1000000}; /* 1 ms */
+                for (int i = 0; i < 120; i++) {
+                    if (__atomic_load_n(&s->worker_running, __ATOMIC_ACQUIRE) == 0u) break;
+                    sc3(162, (long)&req, 0, 0);
+                }
+                live_lock(s);
             }
+
             clear_banner(s);
             publish_touch_cb(0);
             restore_all_stock(s);
@@ -2449,31 +3257,15 @@ __attribute__((section(".text.arri_life"), used)) void live_life(int on) {
     uint8_t np = detect_pipeline(s);
     init_view_ids(s);
     if (on == 2) {
+        int lv = query_live_view_state(s);
         __atomic_store_n(&s->magic, 0u, __ATOMIC_RELEASE);
         s->armed = 0u;
         s->active_pipe = np;
-        s->pipe_poll_div = 0u;
-        s->last_render_pa = 0u;
-        s->menu_hidden = 1u;
-        s->pre_playback_armed = 0u;
+        s->menu_hidden = (lv == 1) ? 0u : 1u;
         s->osd_dirty = 0u;
         s->render_hook_seen = 0u;
-        s->skip_first_menu = 0u;
-        s->swallow_enter_rel = 0u;
-        s->peek_stock = 0u;
         s->idx = 0u;
-        ext->intro_frames = 0u;
-        ext->intro_shrunk = 0u;
-        ext->ppf_painted_pa = 0u;
-        ext->ppf_last_src_pa = 0u;
-        ext->tiled_drawn_mask = 0u;
-        ext->dyn_osd_need_map = 0u;
-        ext->ppf_logged_mask = 0u;
-        ext->ppf_hook_seen = 0u;
-        for (uint32_t k = 0u; k < LIVE_MAX_DYN_OSD; k++) {
-            ext->dyn_osd_pa[k] = 0u;
-            ext->dyn_osd_va[k] = 0u;
-        }
+        reset_live_runtime(s, ext);
         update_status(s, 0u);
         find_osd_maps(s);
         publish_touch_cb(1);
@@ -2487,28 +3279,12 @@ __attribute__((section(".text.arri_life"), used)) void live_life(int on) {
     __atomic_store_n(&s->magic, 0u, __ATOMIC_RELEASE);
     s->armed = LIVE_ARMED;
     s->active_pipe = np;
-    s->pipe_poll_div = 0u;
-    s->last_render_pa = 0u;
     s->menu_hidden = 0u;
-    s->pre_playback_armed = 0u;
     s->osd_dirty = 3u;
     s->render_hook_seen = 0u;
-    s->skip_first_menu = 1u;
-    s->swallow_enter_rel = 0u;
-    s->peek_stock = 0u;
     s->idx = init_idx;
-    ext->intro_frames = 0u;
-    ext->intro_shrunk = 0u;
-    ext->ppf_painted_pa = 0u;
-    ext->ppf_last_src_pa = 0u;
-    ext->tiled_drawn_mask = 0u;
-    ext->dyn_osd_need_map = 0u;
-    ext->ppf_logged_mask = 0u;
-    ext->ppf_hook_seen = 0u;
-    for (uint32_t k = 0u; k < LIVE_MAX_DYN_OSD; k++) {
-        ext->dyn_osd_pa[k] = 0u;
-        ext->dyn_osd_va[k] = 0u;
-    }
+    reset_live_runtime(s, ext);
+    s->skip_first_menu = 1u;
     find_osd_maps(s);
     apply_preset(s->idx);
     draw_banner(s);
@@ -2531,24 +3307,30 @@ __attribute__((section(".text.arri_life"), used))
 uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, int32_t ry) {
     volatile struct live_state *s = LIVE_STATE;
     if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != LIVE_MAGIC) return 0u;
-    if (s->armed == LIVE_DISARMED_BY_PLAYBACK) return 0u;
-    int lv = query_live_view_state(s);
-    if (lv == 0) return 0u;
+    if (!is_live_view_active(s, 0)) return 0u;
 
+    if (px < 0 || py < 0 || rx < 0 || ry < 0 ||
+        px > 2048 || py > 2048 || rx > 2048 || ry > 2048) {
+        return 0u;
+    }
     volatile struct live_ext *ext = live_ext_ptr(s);
     int32_t badge_hit_x = (s->idx == 0u && ext->intro_frames < LIVE_INTRO_FRAMES && s->active_pipe != LIVE_PIPE_OTHER_PP) ? 140 : 84;
     if (kind == 0u) {
         if (s->armed == LIVE_ARMED) {
             return (px >= 64 && px <= 572 && py >= 184 && py <= 290) ? 1u : 0u;
         }
-        if (px >= 0 && px <= badge_hit_x && py >= 426 && py <= 479) return 1u;
+        if (s->remote_ctrl != 0u || TEST_ACTIVE(ext) != 0u) return 0u;
         if (py >= 420 && py <= 479) return 1u;
         return 0u;
     }
 
     live_lock(s);
-    if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != LIVE_MAGIC ||
-        s->armed == LIVE_DISARMED_BY_PLAYBACK || query_live_view_state(s) == 0) {
+    if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != LIVE_MAGIC || !is_live_view_active(s, 0) ||
+        s->remote_ctrl != 0u || TEST_ACTIVE(ext) != 0u) {
+        if (s->armed == LIVE_ARMED) {
+            s->armed = 0u;
+            clear_banner(s);
+        }
         live_unlock(s);
         return 0u;
     }

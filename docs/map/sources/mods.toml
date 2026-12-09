@@ -8,7 +8,7 @@ title = "Mod Loader and firmware mods"
 scope = """
 Mod Loader v2 in QEMU and on cameras, command items, nested SMNU submenus, standalone SD auto-boot, the ILCE-6100 Picture Profile unlock and Mod Loader port, mod qualification, candidate 36-exposure film-roll tracking, the external ZV-E10 adapted menu, the external ILCE-6000 (CXD90014) Mods menu rows (Look, PhotonBin 6MP), and the external RAM-only app runtime that runs ARC1 packages from the SD card inside im.elf."""
 evidence_span = "see record index"
-reviewed = "2026-12-06"
+reviewed = "2026-12-07"
 records = [
   "E9245:bm74",
   "E9257:bm74",
@@ -31,7 +31,8 @@ records = [
   "E0843",
   "E0844",
   "E0845:menu-touch",
-    "E0846:ilce-7c-203",
+  "E0846:ilce-7c-203",
+  "E0888",
   "E0575-E0577",
   "E0592",
   "E9101-E9104",
@@ -799,3 +800,10 @@ entities = ["mod.loader-v2", "mod.menu-touch-full-a7c203"]
 status = "verified-physical"
 text = "On a physical ILCE-7C FW 2.03 in explicit Mass Storage mode (054C:0D29) over native Windows WinUSB, StartSenser + authenticate re-enumerates 054C:0336 cleanly and installs Mod Loader v2 RAM-only (im_pid=162, view_bias=0x00cba000, testcmd_bias=0xfe9ac000, FREEZE threads=193, INSTALLED shim=0400e800..0400ec4c, STATE hooks=v2, preload=absent). Fixing the +8 vptr offsets in TARGET_A7C_203 (MT_VT_MENU_TAB=0x16158540, MT_VT_VIEW_SETTING=0x160fb570) and enabling CmnViewSettingNode subclass popup checks (mods/ilce_7c_203/MenuTouchFull.mod, 3868 B, 28d61a19...) makes live menu touch work on physical ILCE-7C FW 2.03, and 8 companion mods (ModsTabLook, ActionTest, RearLcd60fps, MovieNR, SLog3Ext, BitrateBoost, SilentShutterUnlock, Cine422) toggle with zero ERR states. Single-packet SET_FILE2 caps at <93 KiB (0x1000001c on FilmSimulations.mod 93416 B; load via SD /mods/)."
 evidence = ["E0846:ilce-7c-203"]
+
+[[claim]]
+id = "C9139"
+entities = ["mod.loader-v2", "mod.film-sims-live-picker"]
+status = "verified-physical"
+text = "On a physical ILCE-7C FW 2.03 (a7c_203), universal FilmSimulations.mod (mods/ilce_7c_203/FilmSimulations.mod, 97856 B, SHA-256 eea8854b1c44..., TGT1 flags=64, rebuilt alongside a6400/a6400_8257 11f68650... and a7m3_404 62e347d2...) passes automated single-cable PC Remote (054C:0D2B, libusbK) verification across Stills (6/6 PASS), Movie PP Off, and Movie PP8 (6/6 PASS), plus a touchless back-to-back Movie PP Off -> PP8 suite (30/30 frames in 52-54 s, zero USB Pipe errors via Interrupt-IN drain_events(), touchless 0x9205 0xD23F PP switching). Upgrades include opt-in 3-knock PC Remote lockstep (popup-free 0xD2D7/0xD2D9 focus-awbl, zero BSS growth at 96 B live_state / 320 B BSS), compact 260x48 calibration OSD banner, fail-closed topmost-view whitelist hiding pill/banner outside Live View (including USB Mass Storage and Connect-Device screens), automatic in-RAM SMOD_V2_FLAG_AUTO_ON in flash_a7c_fast.py, and Stage 2 .ARW + bionz-cli parity tooling (Unicorn 49/49 PASS, test_filmsim_auto_eval 10/10 PASS)."
+evidence = ["E0888"]

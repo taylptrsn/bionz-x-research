@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--build", required=True, type=Path)
     ap.add_argument("--mod", action="append", type=Path, default=[])
     ap.add_argument("--check-only", action="store_true")
+    ap.add_argument("--auto-on", action="store_true", help="Set SMOD_V2_FLAG_AUTO_ON (0x08) on staged .mod files")
     a = ap.parse_args()
     info = json.loads((a.build / "build.json").read_text())
     core, req, guard = ((a.build / n).read_bytes() for n in ("core.bin", "mlv2.req", "mlv2_guard_arm"))
@@ -47,15 +48,31 @@ def main():
         R["steps"].append({"exec": c, "status": r["status"], "flags": r["flags"], "out": out})
         return out
 
-    def hooks(d):
-        return {k: d.memory(149, addr, n).hex() for k, (addr, n) in HOOKS.items()}
+    REF_VIEW_BASE = 0x155E6000
+
+    def find_im_pid(d):
+        out = ex(d, "for p in /proc/[0-9]*; do [ -r $p/comm ] && [ \"$(cat $p/comm)\" = im.elf ] && echo ${p#/proc/}; done")
+        pids = [int(x) for x in out.split() if x.isdigit()]
+        return pids[0] if len(pids) == 1 else None
+
+    def find_view_base(d, pid):
+        out = ex(d, f"grep viewUnified2.so /proc/{pid}/maps | head -n 1")
+        tok = out.split("-", 1)[0].strip()
+        return int(tok, 16) if tok else REF_VIEW_BASE
+
+    def hooks(d, pid, view_bias):
+        return {k: d.memory(pid, (addr + view_bias) & 0xFFFFFFFF, n).hex() for k, (addr, n) in HOOKS.items()}
 
     with connect("extcmd") as d:
         R["uptime_before"] = ex(d, "cat /proc/uptime").strip()
-        R["comm"] = ex(d, "cat /proc/149/comm").strip()
-        R["hooks_before"] = hooks(d)
-        if R["comm"] != "im.elf":
-            R["stopped"] = "PID 149 is not im.elf; nothing changed"
+        im_pid = find_im_pid(d)
+        R["im_pid"] = im_pid
+        R["comm"] = "im.elf" if im_pid is not None else ""
+        view_bias = (find_view_base(d, im_pid) - REF_VIEW_BASE) if im_pid is not None else 0
+        R["view_bias"] = f"{view_bias & 0xFFFFFFFF:#010x}"
+        R["hooks_before"] = hooks(d, im_pid, view_bias) if im_pid is not None else {}
+        if im_pid is None:
+            R["stopped"] = "Could not uniquely locate im.elf PID; nothing changed"
         else:
             ex(d, "mkdir -p /tmp_bt/mlv2 /tmp_bt/mods")
             R["steps"].append({"push": "guard", **d.push(GUARD, guard)})
@@ -74,7 +91,11 @@ def main():
                 R["steps"].append({"push": "core", **d.push("/tmp_bt/mlv2/core.bin.tmp", core)})
                 ex(d, "mv -f /tmp_bt/mlv2/core.bin.tmp /tmp_bt/mlv2/core.bin")
                 for m in a.mod:
-                    data = m.read_bytes()
+                    raw_m = bytearray(m.read_bytes())
+                    if a.auto_on and len(raw_m) >= 12 and raw_m[:4] == b"SMOD":
+                        fl = struct.unpack_from("<I", raw_m, 8)[0]
+                        struct.pack_into("<I", raw_m, 8, fl | 0x08)
+                    data = bytes(raw_m)
                     dst = f"/tmp_bt/mods/{m.name}"
                     R["steps"].append({"push": m.name, **d.push(dst + ".tmp", data)})
                     ex(d, f"mv -f {dst}.tmp {dst}")
@@ -86,9 +107,9 @@ def main():
                 else:
                     R["installed"] = True
             ex(d, f"rm -f {GUARD} {REQ}")
-        R["hooks_after"] = hooks(d)
+        R["hooks_after"] = hooks(d, im_pid, view_bias) if im_pid is not None else {}
         expect = [b"\xdf\xf8\x00\xf0" + struct.pack("<I", e) for e in entries]
-        R["hooks_point_to_v2"] = all(bytes.fromhex(R["hooks_after"][k])[:8] == e for k, e in zip(HOOKS, expect))
+        R["hooks_point_to_v2"] = bool(R["hooks_after"]) and all(bytes.fromhex(R["hooks_after"][k])[:8] == e for k, e in zip(HOOKS, expect))
         R["final"] = ex(d, "cat /proc/uptime; ls -A /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods; tail -5 /tmp_bt/mods/mod_loader.log 2>/dev/null")
         R["ping"] = d.ping()
     out = a.build / ("install-receipt-" + time.strftime("%Y%m%d-%H%M%S") + ".json")

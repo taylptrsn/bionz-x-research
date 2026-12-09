@@ -100,7 +100,7 @@
     "mods": {
       "title": "Mod Loader and firmware mods",
       "doc": "docs/map/mods.md",
-      "reviewed": "2026-12-06",
+      "reviewed": "2026-12-07",
       "evidence_span": "see record index"
     },
     "native-debugger": {
@@ -5238,7 +5238,8 @@
         "C9134",
         "C9135",
         "C9137",
-        "C9138"
+        "C9138",
+        "C9139"
       ],
       "inactive_claims": [
         "C18",
@@ -5379,7 +5380,8 @@
         "C998",
         "C37",
         "C40",
-        "C46"
+        "C46",
+        "C9139"
       ],
       "inactive_claims": []
     },
@@ -23386,6 +23388,15 @@
         "id": "VCD41",
         "file": "0887-vcdcodec-mips32-unicorn-replay-ledger-and-sabin-subimage-decode.md",
         "status": "verified-offline"
+      }
+    ],
+    "E0888": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C9139",
+        "file": "0888-ilce-7c-203-automated-filmsims-verification.md",
+        "status": "verified-physical"
       }
     ],
     "E1777": [
@@ -56278,6 +56289,9 @@
     "0887-vcdcodec-mips32-unicorn-replay-ledger-and-sabin-subimage-decode.md": [
       "vcdcodec"
     ],
+    "0888-ilce-7c-203-automated-filmsims-verification.md": [
+      "mods"
+    ],
     "1777-avcam-compound-imaging-and-lens-correction.md": [
       "qemu-a6400"
     ],
@@ -61939,6 +61953,9 @@
     ],
     "notes/2026-11-21-l3-osd-progress.md": [
       "l3-userspace"
+    ],
+    "notes/2026-12-08-multibody-liro-cc-and-zerotouch-learnings.md": [
+      "platform-multidevice"
     ],
     "notes/README.md": [
       "platform-multidevice"

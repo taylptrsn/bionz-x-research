@@ -154,6 +154,36 @@ python3 tools/native_camera/mlv2/package.py "$OUT" --target "$TARGET"
 "$CC" -static -O2 -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp \
     "${target_defs[@]}" "$D/mlv2_guard.c" -o "$OUT/mlv2_guard_arm"
 
+# Optional compact dynamic guard (~14 KiB vs 525 KiB static) across CXD90045 targets when a
+# compatible BIONZ X libc-2.11.2.so is available locally (fail-closed if absent).
+if [[ "${CI_SKIP_SYSROOT:-0}" != "1" ]]; then
+    COMPACT_LIBC="${MLV2_COMPACT_LIBC:-}"
+    if [[ -z "$COMPACT_LIBC" ]]; then
+        for cand in \
+            "firmware/extracted_a7c_203/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib/libc-2.11.2.so" \
+            "firmware/extracted_a6400a_v101/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib/libc-2.11.2.so" \
+            "artifacts/native/usb-debugger-e0401/libc.so.6"; do
+            if [[ -f "$cand" ]]; then
+                COMPACT_LIBC="$cand"
+                break
+            fi
+        done
+    fi
+    if [[ -n "$COMPACT_LIBC" && -f "$COMPACT_LIBC" ]]; then
+        mkdir -p "$OUT/companion"
+        "$CC" -O2 -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp \
+            -nostdlib -fno-stack-protector \
+            -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -D_TIME_BITS=32 \
+            -U_FILE_OFFSET_BITS -D_FILE_OFFSET_BITS=32 \
+            "${target_defs[@]}" \
+            -Wl,-e,_start,-z,defs,-z,max-page-size=4096,--dynamic-linker=/lib/ld-linux.so.3,--build-id=none,--hash-style=both \
+            tools/native_camera/probe_start.S "$D/mlv2_guard.c" \
+            "$COMPACT_LIBC" -lgcc \
+            -o "$OUT/companion/mlv2_guard_compact.elf"
+        arm-linux-gnueabi-strip -s "$OUT/companion/mlv2_guard_compact.elf"
+    fi
+fi
+
 # The joint debugger package invokes this separate worker in the background.
 # Only the matching archive can supply executable code to it.
 if [[ "${CI_SKIP_SYSROOT:-0}" != "1" && "$TARGET" != "a7c" && "$TARGET" != "a7c_203" && "$TARGET" != "ilce_7m3" && "$TARGET" != "ilce_7rm3a" && "$TARGET" != "zv_e10" && ( "$TARGET" != "a6100" || -f "mods/ilce_6100/PhotonBin6MP.mod" ) ]]; then

@@ -109,8 +109,13 @@ def main():
     ap.add_argument("--core", type=Path, help="reload-capable core.bin to stage first (optional)")
     ap.add_argument("--pid", type=int, default=None, help="explicit im.elf PID (default: auto-detect via /proc/*/comm)")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--auto-on", action="store_true", help="Set SMOD_V2_FLAG_AUTO_ON (0x08) in RAM upload")
     a = ap.parse_args()
-    data = a.mod.read_bytes()
+    raw_data = bytearray(a.mod.read_bytes())
+    if a.auto_on and len(raw_data) >= 12 and raw_data[:4] == b"SMOD":
+        fl = struct.unpack_from("<I", raw_data, 8)[0]
+        struct.pack_into("<I", raw_data, 8, fl | 0x08)
+    data = bytes(raw_data)
     smod = parse_smod_v2(data)
     name = a.mod.name
     if not name.endswith(".mod") or "/" in name or len(name) > 47:

@@ -35,7 +35,9 @@ from pathlib import Path
 from tools.research.sony_ptp_controls import SonySettings
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'Sony-PMCA-RE'))
+for _pmca_dir in (ROOT / 'Sony-PMCA-RE', ROOT / '.cache' / 'Sony-PMCA-RE'):
+    if _pmca_dir.is_dir() and str(_pmca_dir) not in sys.path:
+        sys.path.insert(0, str(_pmca_dir))
 
 # Sony PTP Vendor Opcodes
 PTP_OC_OpenSession = 0x1002
@@ -415,6 +417,312 @@ class SonyWpdPTPLiveView:
         except Exception:
             pass
         self.drv = None
+
+
+def _usb_clear_endpoints(udev, drv, ep_intr=None):
+    """Best-effort clear_halt across Bulk IN/OUT and optional Interrupt-IN endpoints."""
+    if udev is None:
+        return
+    eps = []
+    if drv is not None:
+        for attr in ('epIn', 'epOut'):
+            vals = getattr(drv, attr, ())
+            if isinstance(vals, dict):
+                eps.extend(vals.values())
+            elif vals is not None:
+                eps.extend(vals)
+    if ep_intr is not None:
+        eps.append(ep_intr)
+    for ep in eps:
+        addr = getattr(ep, 'bEndpointAddress', ep)
+        try:
+            udev.clear_halt(addr)
+        except Exception:
+            pass
+
+
+KNOWN_PC_REMOTE_PIDS = (0x0D2B, 0x0CAA, 0x0C34, 0x0D9F)
+
+_TARGET_ALIASES = {
+    "a6400": "ilce_6400",
+    "a6400_8257": "ilce_6400",
+    "a6400a": "ilce_6400a",
+    "a6100": "ilce_6100",
+    "a7c": "ilce_7c",
+    "a7c_203": "ilce_7c",
+    "ilce_7c_203": "ilce_7c",
+    "a7m3": "ilce_7m3",
+    "a7m3_404": "ilce_7m3",
+    "a7iii": "ilce_7m3",
+    "a7rm4a": "ilce_7rm4a",
+    "zve10": "zv_e10",
+    "zv-e10": "zv_e10",
+}
+
+
+def resolve_pc_remote_pid(target: Optional[str] = None) -> Optional[int]:
+    """Resolve a body's observed PC Remote USB PID from src/a6400/targets/."""
+    if not target:
+        return None
+    norm = _TARGET_ALIASES.get(target.lower(), target.lower())
+    try:
+        from src.a6400.targets import get_profile
+        prof = get_profile(norm)
+        entry = prof.usb.pids.get("pc_remote")
+        return entry.value if entry is not None else None
+    except Exception:
+        return None
+
+
+def _find_libusb_pc_remote_devices(usb_core, vid: int, pid: Optional[int]):
+    if pid is not None:
+        return list(usb_core.find(find_all=True, idVendor=vid, idProduct=pid) or [])
+    all_sony = list(usb_core.find(find_all=True, idVendor=vid) or [])
+    matched = [d for d in all_sony if getattr(d, "idProduct", None) in KNOWN_PC_REMOTE_PIDS]
+    if matched:
+        return matched
+    # Fallback: any Sony Still-Image / PTP class (bInterfaceClass == 6)
+    ptp_devs = []
+    for d in all_sony:
+        try:
+            for cfg in d:
+                for intf in cfg:
+                    if getattr(intf, "bInterfaceClass", None) == 6:
+                        ptp_devs.append(d)
+                        raise StopIteration
+        except StopIteration:
+            pass
+        except Exception:
+            pass
+    return ptp_devs
+
+
+def _detach_linux_kernel_driver(dev) -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        if dev.is_kernel_driver_active(0):
+            dev.detach_kernel_driver(0)
+    except Exception:
+        pass
+
+
+class SonyLibusbPTPLiveView:
+    """Sony PC Remote PTP client over libusb/libusbK (`MtpDriver`).
+
+    Provides the same connect/get_frame/close surface as `SonyWpdPTPLiveView`
+    for bodies whose `054C:0D2B` interface is bound to libusbK/WinUSB rather
+    than Windows WPD.
+    """
+
+    def __init__(self, vid: int = 0x054C, pid: Optional[int] = None, target: Optional[str] = None):
+        self.vid = vid
+        self.pid = pid if pid is not None else resolve_pc_remote_pid(target)
+        self.udev = None
+        self.drv = None
+        self.last_response = None
+        self.reconnects = 0
+
+    def connect(self, device_index: int = 0, device_id: str | None = None, preserve_objects: bool = False):
+        import types
+        if 'pmca.apk' not in sys.modules:
+            sys.modules['pmca.apk'] = types.ModuleType('pmca.apk')
+        from src.a6400.mod_manager.tools_bundle import configure_libusb_backend
+        configure_libusb_backend()
+        import usb.core
+        from pmca.usb.driver.generic import MtpDriver
+        from pmca.usb.driver.generic.libusb import UsbBackend
+
+        devices = _find_libusb_pc_remote_devices(usb.core, self.vid, self.pid)
+        if not devices:
+            pid_desc = f"{self.pid:04x}" if self.pid is not None else "auto"
+            raise RuntimeError(
+                f"No Sony PC Remote camera found on libusb for {self.vid:04x}:{pid_desc}"
+            )
+        if not 0 <= device_index < len(devices):
+            raise IndexError(f"device index {device_index} outside 0..{len(devices) - 1}")
+        self.udev = devices[device_index]
+        self.pid = getattr(self.udev, "idProduct", self.pid)
+        _detach_linux_kernel_driver(self.udev)
+        self.ep_intr = None
+        try:
+            cfg = self.udev.get_active_configuration()
+            for ep in cfg[(0, 0)]:
+                # Interrupt IN endpoint (bmAttributes & 3 == 3, direction IN 0x80)
+                if (ep.bmAttributes & 0x03) == 0x03 and (ep.bEndpointAddress & 0x80):
+                    self.ep_intr = ep.bEndpointAddress
+                    break
+        except Exception:
+            self.ep_intr = None
+        self.drv = MtpDriver(UsbBackend(self.udev))
+
+        def _do_handshake():
+            rc = self.drv.sendCommand(PTP_OC_OpenSession, [1])
+            if rc not in (PTP_RC_OK, PTP_RC_SessionAlreadyOpened):
+                raise RuntimeError(f"OpenSession failed: 0x{rc:04x}")
+
+            for phase in (1, 2):
+                time.sleep(0.12)
+                rc, _ = self.drv.sendReadCommand(PTP_OC_SonySDIOConnect, [phase, 0, 0])
+                if rc not in (PTP_RC_OK, 0xA101):
+                    raise RuntimeError(f"SDIOConnect({phase}) failed: 0x{rc:04x}")
+
+            time.sleep(0.15)
+            rc, _ = self.drv.sendReadCommand(PTP_OC_SonyGetSDIOExtDeviceInfo, [0xC8])
+            if rc not in (PTP_RC_OK, 0xA101):
+                raise RuntimeError(f"GetSDIOExtDeviceInfo failed: 0x{rc:04x}")
+
+            time.sleep(0.12)
+            rc, _ = self.drv.sendReadCommand(PTP_OC_SonySDIOConnect, [3, 0, 0])
+            if rc not in (PTP_RC_OK, 0xA101):
+                raise RuntimeError(f"SDIOConnect(3) failed: 0x{rc:04x}")
+
+        try:
+            try:
+                _do_handshake()
+            except Exception:
+                # Tier 1: Software USB Still Image Class Device Reset (0x66) + clear_halt + fresh MtpDriver.
+                import usb.util
+                try:
+                    self.udev.ctrl_transfer(0x21, 0x66, 0, 0, None, timeout=1000)
+                except Exception:
+                    pass
+                _usb_clear_endpoints(self.udev, self.drv, self.ep_intr)
+                time.sleep(0.15)
+                try:
+                    usb.util.dispose_resources(self.udev)
+                except Exception:
+                    pass
+                time.sleep(0.3)
+                found_t1 = _find_libusb_pc_remote_devices(usb.core, self.vid, self.pid)
+                if device_index < len(found_t1):
+                    self.udev = found_t1[device_index]
+                    _detach_linux_kernel_driver(self.udev)
+                    self.drv = MtpDriver(UsbBackend(self.udev))
+                if not preserve_objects:
+                    try:
+                        self.drv.sendCommand(PTP_OC_CloseSession, [])
+                    except Exception:
+                        pass
+                    time.sleep(0.25)
+                try:
+                    _do_handshake()
+                except Exception:
+                    if preserve_objects:
+                        raise
+                    # Tier 2: USB port reset + wait up to 8s for re-enumeration (no physical cable replug).
+                    import usb.util
+                    try:
+                        self.udev.reset()
+                    except Exception:
+                        pass
+                    try:
+                        usb.util.dispose_resources(self.udev)
+                    except Exception:
+                        pass
+                    self.drv = None
+                    self.udev = None
+                    new_dev = None
+                    deadline = time.monotonic() + 8.0
+                    while time.monotonic() < deadline:
+                        time.sleep(0.35)
+                        found = list(usb.core.find(find_all=True, idVendor=self.vid, idProduct=self.pid) or [])
+                        if device_index < len(found):
+                            new_dev = found[device_index]
+                            break
+                    if new_dev is None:
+                        raise RuntimeError(
+                            f"USB port reset did not re-enumerate {self.vid:04x}:{self.pid:04x} within 8s"
+                        )
+                    self.udev = new_dev
+                    try:
+                        import usb.util as _uu
+                        _uu.claim_interface(self.udev, 0)
+                        self.udev.ctrl_transfer(0x21, 0x66, 0, 0, None, timeout=1000)
+                    except Exception:
+                        pass
+                    self.drv = MtpDriver(UsbBackend(self.udev))
+                    _usb_clear_endpoints(self.udev, self.drv, self.ep_intr)
+                    time.sleep(0.5)
+                    _do_handshake()
+        except Exception:
+            for attr in ('epIn', 'epOut'):
+                vals = getattr(self.drv, attr, ())
+                for ep in (vals.values() if isinstance(vals, dict) else vals):
+                    try:
+                        self.udev.clear_halt(getattr(ep, 'bEndpointAddress', ep))
+                    except Exception:
+                        pass
+            self.drv = None
+            if self.udev is not None:
+                try:
+                    import usb.util
+                    usb.util.dispose_resources(self.udev)
+                except Exception:
+                    pass
+                self.udev = None
+            raise
+
+    def drain_events(self, max_packets: int = 16) -> int:
+        """Drain queued Sony PTP Interrupt-IN events so the camera FIFO never stalls Bulk pipes."""
+        if self.udev is None or self.ep_intr is None:
+            return 0
+        drained = 0
+        for _ in range(max_packets):
+            try:
+                self.udev.read(self.ep_intr, 64, timeout=5)
+                drained += 1
+            except Exception:
+                break
+        return drained
+
+    def get_frame(self, retries: int = 20, retry_delay: float = 0.05):
+        self.drain_events()
+        self.last_response = None
+        for _ in range(retries):
+            if self.drv is None:
+                try:
+                    self.connect()
+                    self.reconnects += 1
+                except Exception as exc:
+                    self.last_response = {'reconnect_error': repr(exc)}
+                    time.sleep(retry_delay)
+                    continue
+            try:
+                rc, data = self.drv.sendReadCommand(PTP_OC_GetObject, [SONY_HANDLE_LIVEVIEW])
+                self.last_response = {'rc': rc, 'len': len(data) if data else 0}
+                if rc == PTP_RC_OK and data and len(data) > 100:
+                    res = parse_jpeg(data)
+                    if res and res[0] > 0:
+                        return res
+            except Exception as exc:
+                self.last_response = {'error': repr(exc)}
+                if self.udev is not None and self.drv is not None:
+                    for attr in ('epIn', 'epOut'):
+                        vals = getattr(self.drv, attr, ())
+                        for ep in (vals.values() if isinstance(vals, dict) else vals):
+                            try:
+                                self.udev.clear_halt(getattr(ep, 'bEndpointAddress', ep))
+                            except Exception:
+                                pass
+                self.close()
+            time.sleep(retry_delay)
+        return None
+
+    def close(self):
+        if self.drv is not None:
+            try:
+                self.drv.sendCommand(PTP_OC_CloseSession, [])
+            except Exception:
+                pass
+            self.drv = None
+        if self.udev is not None:
+            try:
+                import usb.util
+                usb.util.dispose_resources(self.udev)
+            except Exception:
+                pass
+            self.udev = None
 
 
 class UvcLiveView:

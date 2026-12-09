@@ -301,6 +301,8 @@ def read_text(dbg: Any, path: str, limit: int = MAX_LOG_BYTES) -> str | None:
 
 
 def tail(text: str | None, lines: int) -> list[str]:
+    if lines <= 0:
+        return []
     return (text or "").strip().splitlines()[-lines:]
 
 
@@ -594,7 +596,10 @@ def inspect(dbg: Any, spec: ModSpec, identity: dict[str, Any], report: Report,
 def capture_failure_context(dbg: Any, report: Report) -> None:
     """On any non-success verdict: kernel log tail next to the mod and loader logs, all read-only."""
     with contextlib.suppress(Exception):
-        report.facts["klog_tail"] = tail(_exec(dbg, "busybox tail -n 40 /proc/klog 2>/dev/null"), 40)
+        dm = dbg.dmesg() if hasattr(dbg, "dmesg") else b""
+        dm_raw = dm[0] if isinstance(dm, tuple) else dm
+        dm_txt = dm_raw.decode("utf-8", "replace") if isinstance(dm_raw, (bytes, bytearray)) else str(dm_raw)
+        report.facts["klog_tail"] = tail(dm_txt, 40)
 
 
 def _hook_reason(name: str, info: dict[str, Any]) -> str:
@@ -728,7 +733,9 @@ def apply(dbg: Any, spec: ModSpec, identity: dict[str, Any], mod_bytes: bytes,
         raise KitError("not confirmed; nothing was written")
     report = Report("apply", _now(), verdict="STAGED")
     with report.timed("push"):
-        result = dbg.push(REMOTE_MOD, mod_bytes)
+        part = REMOTE_MOD + ".part"
+        result = dbg.push(part, mod_bytes)
+        _exec(dbg, f"mv -f {part} {REMOTE_MOD}")
     report.facts.update({"remote_path": REMOTE_MOD, "sha256": digest, "bytes": len(mod_bytes),
                          "readback_verified": bool(result.get("readback_verified")),
                          "uptime": _uptime(dbg)})
@@ -849,7 +856,10 @@ def export(dbg: Any | None, private_dir: Path = PRIVATE_DIR) -> Path:
         snapshot["opengate_a1.log"] = read_text(dbg, REMOTE_LOG) or ""
         snapshot["mod_loader.log"] = read_text(dbg, REMOTE_LOADER_LOG) or ""
         snapshot["reload.result"] = read_text(dbg, RELOAD_RESULT, 256) or ""
-        snapshot["klog-tail.txt"] = _exec(dbg, "busybox tail -n 200 /proc/klog 2>/dev/null")
+        dm = dbg.dmesg() if hasattr(dbg, "dmesg") else b""
+        dm_raw = dm[0] if isinstance(dm, tuple) else dm
+        dm_txt = dm_raw.decode("utf-8", "replace") if isinstance(dm_raw, (bytes, bytearray)) else str(dm_raw)
+        snapshot["klog-tail.txt"] = "\n".join(tail(dm_txt, 200))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = private_dir / f"opengate_a6400-logs-{stamp}.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:

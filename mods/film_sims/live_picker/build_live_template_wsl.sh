@@ -2,7 +2,7 @@
 # Build the Live Picker SMOD v2 skeleton ("FilmSimulations.mod") and its layout record.
 #
 # Compiles film_sim_live_template.c (+ the event_push trampoline) with the SMOD v2 linker script,
-# packs it exactly like mods/film_sims/live_picker/build_live_wsl.sh (ACTION flag, 48-byte bss, the
+# packs it exactly like mods/film_sims/live_picker/build_live_wsl.sh (ACTION flag, 320-byte bss, the
 # event_push hook and the RLC1 relocation table), and writes
 #   apps/isp-studio/crates/bionz-preset/assets/film_sim_live_template.mod
 #   apps/isp-studio/crates/bionz-preset/assets/film_sim_live_template.json
@@ -43,7 +43,7 @@ python3 -m tools.research.pack_mod_v2 --elf "$OUT/live.elf" --name "Film Simulat
   --on live_life --bss 320 --action \
   --hook "${HOOK_ADDR}:${HOOK_ORIG}:live_event_push" \
   --reloc-layout tools/native_camera/mlv2/reference_layout_ilce6400.txt \
-  --data-symbol live_payload --data-symbol live_font $(awk '/ [trRdD] p10\./{print "--data-symbol " $3}' "$OUT/live.sym") \
+  --data-symbol live_payload --data-symbol live_font --data-symbol glyph_punct --data-symbol b6_stock_a7c $(awk '/ [trRdD] p10\./{print "--data-symbol " $3}' "$OUT/live.sym") \
   --out "$OUT/FilmSimulations.mod" > "$OUT/pack.json"
 python3 -c "import json,sys; d=json.load(open('$OUT/pack.json')); sys.exit(0 if d.get('reloc_words') is not None else 1)" \
   || { echo "the live template must carry a relocation table" >&2; exit 1; }
@@ -101,6 +101,9 @@ const unsigned live_payload_offsets[] = {
     offsetof(struct live_payload, slog3_lut_enabled),
     offsetof(struct live_payload, ec_is_u16),
     offsetof(struct live_payload, tgt_ec_is_u16),
+    offsetof(struct live_payload, liro_cc_magic),
+    offsetof(struct live_payload, liro_cc_targets),
+    offsetof(struct live_payload, liro_coef8),
 };
 EOF
 arm-linux-gnueabi-gcc $FLAGS -c "$OUT/payload_offsets.c" -o "$OUT/payload_offsets.o"

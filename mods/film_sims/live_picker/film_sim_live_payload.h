@@ -107,10 +107,25 @@ struct live_payload {
      * RECORD31_EC_SLOG3 are u16[96] = 192 B). 0 = u32[96] (384 B, default). */
     uint8_t  ec_is_u16;
     uint8_t  tgt_ec_is_u16[16];
+    uint8_t  _lcc_pad[3];
+    /* Optional LCC1 4-stage LIRO CC hook extension (appended at tail; 0 = disabled). */
+    uint32_t liro_cc_magic;
+    struct live_liro_cc_target_desc {
+        uint32_t shm_pa;
+        uint32_t code_pa;
+        uint32_t vtable_a_pa;
+        uint32_t vtable_b_pa;
+        uint32_t ec_dir_va;
+        uint32_t orig_cap0;
+        uint32_t orig_live0;
+        uint32_t orig_ec0;
+    } liro_cc_targets[16];
+    int16_t  liro_coef8[LIVE_MAX_LOOKS][8];
 };
 
 #define LIVE_TARGETS_MAGIC 0x4C565431u /* "LVT1" */
 #define LIVE_MOVIE_MAGIC   0x4C564D32u /* "LVM2" */
+#define LIVE_LIRO_CC_MAGIC 0x4C434331u /* "LCC1" */
 #define LIVE_MAX_TARGETS   16u
 #define LIVE_MAX_BANKS     4u
 

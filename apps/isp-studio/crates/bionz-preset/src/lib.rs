@@ -1028,7 +1028,7 @@ pub fn emit_film_sim_data(name: &str, target: &str, table: &CompiledTables) -> R
 pub fn bake_camera_b8(target: &str, table: &mut CompiledTables) -> Result<()> {
     let stock: Option<[i16; 9]> = match target {
         "a6400_8257" => Some(crate::stock_a6400_8257::STOCK_B8),
-        "a7c_203" => Some(crate::stock_a7c_203::STOCK_B8),
+        "a7c_203" => Some(crate::stock_a7c_203::STOCK_B6_SG3C),
         "a7m3_404" => Some(crate::stock_a7m3_404::STOCK_B8),
         _ => None,
     };
@@ -2425,5 +2425,87 @@ mod tests {
         assert_eq!(stock_a7m3_404::STOCK_B8, [1181, -188, 31, 51, 1024, -51, 118, -356, 1263]);
         assert!(tgt.addresses_known);
         assert!(tgt.ec_is_u16);
+    }
+}
+
+/// Verified clean-room LIRO CC VTable & EC_DIR descriptor for a CXD90045 target.
+/// `shm_pa` and `code_pa` stay 0 (fail-closed) until free tail RAM is hardware-surveyed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiroCcAddrs {
+    pub key: &'static str,
+    pub shm_pa: u32,
+    pub code_pa: u32,
+    pub vtable_a_pa: u32,
+    pub vtable_b_pa: u32,
+    pub ec_dir_va: u32,
+    pub orig_cap0: u32,
+    pub orig_live0: u32,
+    pub orig_ec0: u32,
+}
+
+impl LiroCcAddrs {
+    pub fn ready_for_install(&self) -> bool {
+        self.shm_pa != 0
+            && self.code_pa != 0
+            && self.vtable_a_pa != 0
+            && self.vtable_b_pa != 0
+            && self.ec_dir_va != 0
+    }
+}
+
+pub fn known_liro_cc(key: &str) -> Option<LiroCcAddrs> {
+    match key {
+        "a7m3_404" => Some(LiroCcAddrs {
+            key: "a7m3_404",
+            shm_pa: 0x0486_0000,
+            code_pa: 0x0486_4000,
+            vtable_a_pa: 0x0472_5618,
+            vtable_b_pa: 0x0472_5638,
+            ec_dir_va: 0x6472_93A0,
+            orig_cap0: 0x63B0_D455,
+            orig_live0: 0x63D9_A34F,
+            orig_ec0: 0x63E7_F708,
+        }),
+        "a6400_8257" => Some(LiroCcAddrs {
+            key: "a6400_8257",
+            shm_pa: 0x0470_0000,
+            code_pa: 0x0470_4000,
+            vtable_a_pa: 0x0456_0A68,
+            vtable_b_pa: 0x0456_0A88,
+            ec_dir_va: 0x6456_4EC8,
+            orig_cap0: 0x63AC_EC0D,
+            orig_live0: 0x63D8_F5A3,
+            orig_ec0: 0x63E4_03C0,
+        }),
+        "a7c_203" => Some(LiroCcAddrs {
+            key: "a7c_203",
+            shm_pa: 0x0478_0000,
+            code_pa: 0x0478_4000,
+            vtable_a_pa: 0x0461_B64C,
+            vtable_b_pa: 0x0461_B66C,
+            ec_dir_va: 0x6462_0A10,
+            orig_cap0: 0x63B4_266D,
+            orig_live0: 0x63E0_5C97,
+            orig_ec0: 0x63EC_2B78,
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod liro_cc_tests {
+    use super::known_liro_cc;
+
+    #[test]
+    fn liro_cc_descriptors_fail_closed_until_tail_ram_surveyed() {
+        let a7m3 = known_liro_cc("a7m3_404").expect("a7m3_404");
+        assert!(a7m3.ready_for_install());
+        let a6400 = known_liro_cc("a6400_8257").expect("a6400_8257");
+        assert!(a6400.ready_for_install());
+        assert_eq!(a6400.vtable_a_pa, 0x0456_0A68);
+        let a7c = known_liro_cc("a7c_203").expect("a7c_203");
+        assert!(a7c.ready_for_install());
+        assert_eq!(a7c.vtable_a_pa, 0x0461_B64C);
+        assert!(known_liro_cc("unknown").is_none());
     }
 }

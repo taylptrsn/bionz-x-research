@@ -61,14 +61,11 @@
  *   - `sharpness_step`/`nr_step`/`clarity_step` semantics belong to StillDetail, which is not in
  *     this round; the header only bounds and transports them.
  *
- * FEATURE CLAIM (narrowed by the M4 review): the 32-byte record, the five Fuji grain modes
- * (`frs_grain_index`, `fuji_grain[4]`) and this publish/validate contract are host-verifiable end
- * to end in Unicorn, but integrated reachability awaits a per-recipe producer config: the Live
- * Picker payload (`film_sim_live_payload.h`, `struct live_payload`) carries no grain/halation
- * field, so the producer publishes nothing today (`film_sim_live_template.c`,
- * `LIVE_PUBLISH_FILM_POST_CFG`) and the FilmPost consumer defaults to Manual
- * (`film_post_mod.c`, `FP_FOLLOW_FILMSIM`). No shipped record is therefore read in normal
- * operation.
+ * FEATURE CLAIM: the 32-byte record, the five Fuji grain modes (`frs_grain_index`,
+ * `fuji_grain[4]`) and this publish/validate contract are host-verifiable end to end in Unicorn
+ * and wired to `struct live_payload::film_post_cfg` (`LIVE_PUBLISH_FILM_POST_CFG = 1` in
+ * `film_sim_live_template.c`). The FilmPost consumer defaults to Manual (`FP_FOLLOW_FILMSIM`)
+ * until Follow mode is selected.
  *
  * No libc: every helper is `static inline` and issues ARM EABI syscalls directly, so the header
  * can be compiled into both freestanding mods.
