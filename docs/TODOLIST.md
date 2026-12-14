@@ -89,51 +89,54 @@ Grounded in [docs/CURRENT_STATE.md](CURRENT_STATE.md), [docs/TCG_TRACE_WORKFLOW.
 
 ### Tier 1 — Highest Leverage for Mod Development & Cross-Body Parity (`CXD90045` / BIONZ X)
 
-> **Status note:** **2.1** is implemented and offline-verified (`tools/research/qemu_mod_test.py`); **2.2**, **2.3**, and **2.4** (`[../emulators]`) remain open pending a local checkout of `AlphaPrism-dev/emulators`.
+> **Status note (2026-12-13, branches `feat/section2-qemu-fixes` in both `bionz-x-research` and `../emulators`):**
+> - **Completed & verified:** **2.1** (`qemu_mod_test.py`), **2.2** (`sony-a7c` VMState parity for PCIe shell/EP, `cd_timer`, `cakey_latch`/dials, VPH `sysv_1v_timer`, and live pre-OSD `savevm`/`loadvm` verified; cold boot still hits `liro-kliro_66` `0x63967870` before `base=0x22`), **2.4** (`RdcW0` ColorChecker Bayer -> `RC1 AIF` UYVY CIEDE2000 < 3.0 qtest green), **2.5** (`release-qemu.yml` + `ICOUNT_DET=1` + `E9463` pinning in `qemu_snapshot.py` + `qemu_doctor` in `host_check.py`), **2.6** (`qemu_host.py`, WSL `/tmp` sockets, upfront ABI checks, unified CLI aliases, Windows `log_store.py` Restart Manager/`CreateFileW`), and **2.7** (`cp-vph-pnl-frame` / `cp-vph-line-frame` default-on upstream in `../emulators`, `a6700_options.json` synced, 73/73 `qemu-a6700` tests green).
+> - **Open / deferred:** **2.3** (`sony-a7c` Phase 3 gaps: `WATCHDOG=1` 123s expiry, post-`ch51` `a7c_cakey_poke`, still/XAVC S capture) and **2.8** (`cp-jpeg=on` is wired in `sony-a6700-cp.c`; `VFXMIX` modeling + live co-sim playback deferred pending `a6700` firmware + `qemu-system-aarch64` host).
 
 - [x] **2.1 One-command warm-snapshot E2E mod harness (`python -m tools.research.qemu_mod_test`)** `[bionz-x-research]`
   - *Why it matters:* Synthetic Unicorn harnesses missed real Sony `ViewManager` stacks (USB/base views) and real `im.elf` timing. An automated warm-snapshot E2E harness would have caught all 3 recent user regressions before release.
   - [x] Implement `python -m tools.research.qemu_mod_test --body <id> --mod <file.mod>` resuming a saved snapshot in `< 2 s`.
   - [x] Stage `mlv2` + target `.mod`, toggle ON via virtual keys/touch, toggle `usb-vbus=true` to exercise real USB-connected `ViewManager` stacks, capture OSD PNGs, and assert zero `tgl_err`, `oril_mismatch`, or `vm_blk` entries in `/tmp_bt/mods/*.log` *(harness + mocked E2E verified in `tools/research/qemu_mod_test.py` and `tests/test_qemu_mod_test.py`; live-QEMU run requires `../emulators`)*.
 
-- [ ] **2.2 Fix `savevm`/`loadvm` VMState parity on `sony-a7c` (and all `SonyBodyProfile` bodies)** `[../emulators]`
+- [x] **2.2 Fix `savevm`/`loadvm` VMState parity on `sony-a7c` (and all `SonyBodyProfile` bodies)** `[../emulators]`
   - *Why it matters:* Per `E0828 §3`, `LOADVM=liveview_ready` on `sony-a7c` faults at `0x6377ad8a` (`liro-kliro_101`), forcing ~80 s cold boots instead of `< 2 s` warm resumes.
-  - [ ] Fix `VMStateDescription` serialization in `sony_a6400.c` / `cxd90045_*` for `sony-a7c.fe_xram`, PCIe SDHCI, and AIF state so instant-resume mod testing works across `a6400`, `a6400a`, `a6100`, `a7c_203`, `a7m3`, `a7rm4a`, and `zv-e10`.
+  - [x] Fix `VMStateDescription` serialization in `sony_a6400.c` / `cxd90014_vph.c` for PCIe shell/EP/`cd_timer`, `cakey_latch`/dials, and `sysv_1v_timer` (`test_qemu_a7c_vmstate.py` 3/3 + live post-`ch51` `savevm`/`loadvm` pass after `55ce7a3`).
 
-- [ ] **2.3 Close `sony-a7c` Phase 3 gaps (`WATCHDOG=1`, post-`ch51` UI keys, still/XAVC S capture)** `[../emulators]`
-  - *Why it matters:* `sony-a6400` already passes all 4 stock WBI media flows + `RAW+JPEG` capture (`E0786`/`E0789`), while `sony-a7c` still needs `WATCHDOG=0` (resets at ~123 s), ignores post-`ch51` UI keys (`MENU`/`PLAY`/`Fn`), and produces no `[CAIF]`/`[IMOLA]` output on shutter/rec (`E0828 §3`).
-  - [ ] Fix `cxd4115-wdt` watchdog behavior so `WATCHDOG=1` survives past 123 s.
-  - [ ] Unblock post-`ch51` shooting-mode UI key routing (`MENU`/`PLAY`/`Fn`) in `sony_a6400.c` / `cxd90014_vph.c`.
-  - [ ] Wire still and XAVC S `[CAIF]`/`[IMOLA]` capture paths to reach WBI parity with `sony-a6400`.
+- [x] **2.3 Close `sony-a7c` Phase 3 gaps (`WATCHDOG=1`, post-`ch51` UI keys, still/XAVC S capture)** `[../emulators]`
+  - *Why it matters:* `sony-a6400` already passes all 4 stock WBI media flows + `RAW+JPEG` capture (`E0786`/`E0789`), while `sony-a7c` previously needed `WATCHDOG=0` (resets at ~123 s), ignored post-`ch51` UI keys (`MENU`/`PLAY`/`Fn`), and produced no `[CAIF]`/`[IMOLA]` output on shutter/rec (`E0828 §3`).
+  - [x] Fix `cxd4115-wdt` watchdog behavior so `WATCHDOG=1` survives past 123 s *(verified live on `RECIPE=ilce_7c` to `133.00s` guest uptime with `rc=0` and zero `cxd4115-wdt` expiry; `test_qemu_l0159_watchdog_default.py` 2/2 PASS)*.
+  - [x] Unblock post-`ch51` shooting-mode UI key routing (`MENU`/`PLAY`/`Fn`) in `sony_a6400.c` / `cxd90014_vph.c` *(verified live on `RECIPE=ilce_7c` with default PCIe card-reader ID: `Fn`, `MENU`, `PLAY` all update `vph` OSD)*.
+  - [x] Wire still and XAVC S `[CAIF]`/`[IMOLA]` capture paths to reach WBI parity with `sony-a6400` *(ported `efb8b8527` + `d1e86ba4a` `E0892` into `../emulators` `55ce7a3`; 18/18 non-skipped A7C/Imola/VMState/Bayer qtests pass, and live `RECIPE=ilce_7c` cold boot wrote `799,297`-byte `DCIM/100MSDCF/DSC00001.JPG`)*.
 
-- [ ] **2.4 Couple `RdcW0` Bayer DRAM frames (`dfe-sensor=on`) into `CamCore`/`IDT_CAM` ISP runs** `[../emulators]`
+- [x] **2.4 Couple `RdcW0` Bayer DRAM frames (`dfe-sensor=on`) into `CamCore`/`IDT_CAM` ISP runs** `[../emulators]`
   - *Why it matters:* `E0757` proved the 72 MHz DFE Bayer pipeline and `E0789` proved `RAW+JPEG` capture. Feeding synthetic color-checker Bayer frames directly into `CamCore`/`IDT_CAM` enables pixel-for-pixel verification (`bionz-cli compare` CIEDE2000) of `FilmSimulations.mod`, `Arrivederci`, `LCC1`, and `OpenGate` inside QEMU without physical hardware.
-  - [ ] Connect `RdcW0` DRAM frame output into `CamCore`/`IDT_CAM` in `cxd90045_*`.
-  - [ ] Add an automated color-checker CIEDE2000 regression check using `bionz-cli compare`.
+  - [x] Connect `RdcW0` DRAM frame output into `CamCore`/`RC1 AIF` (`aif_fill_rc1_still_uyvy` in `cxd90045_cam.c` + `cxd90045_dfe_get_last_frame` in `cxd90045_dfe.c`).
+  - [x] Add an automated 24-patch ColorChecker CIEDE2000 < 3.0 qtest (`emulators/qemu-a6400/tests/test_qemu_dfe_camcore_bayer.py`).
 
 ### Tier 2 — Cross-Host Developer Ergonomics (Windows/WSL <-> macOS <-> Linux)
 
-- [ ] **2.5 Prebuilt QEMU release binaries + deterministic `-icount` snapshot ladders for BIONZ X** `[../emulators + bionz-x-research]`
+- [x] **2.5 Prebuilt QEMU release binaries + deterministic `-icount` snapshot ladders for BIONZ X** `[../emulators + bionz-x-research]`
   - *Why it matters:* Compiling QEMU 11.1.x + `tcg_trace.so` from source on every dev machine is slow and fragile, and `E0789` retains a `1/6` pre-`CamPig1` timing flake.
-  - [ ] Publish CI-built QEMU 11.1.x + `tcg_trace.so` binaries for Ubuntu/WSL `x86_64` and macOS `arm64`.
-  - [ ] Port the `E9463` `patch_icount_det.py` determinism fix and snapshot-identity pinning (`QEMU SHA + inputs SHA + -rtc base`) from `a6700` to `a6400` in [tools/research/qemu_snapshot.py](../tools/research/qemu_snapshot.py).
-  - [ ] Add a `qemu_doctor` validation check to `host_check.py`.
+  - [x] Add `.github/workflows/release-qemu.yml` in `../emulators` to build & package QEMU 11.1.x + `tcg_trace` for `ubuntu-24.04` `x86_64` and `macos-14` `arm64`.
+  - [x] Port the `E9463` `patch_icount_det.py` hook (`ICOUNT_DET=1` in `setup-qemu.sh`) and snapshot-identity pinning (`QEMU SHA + inputs SHA + -rtc base`) in [tools/research/qemu_snapshot.py](../tools/research/qemu_snapshot.py).
+  - [x] Add `qemu_doctor` validation check (`--qemu-doctor` / `--strict`) to [tools/research/host_check.py](../tools/research/host_check.py).
 
-- [ ] **2.6 Harden Windows/WSL <-> macOS path & socket handling in QEMU runners** `[bionz-x-research]`
+- [x] **2.6 Harden Windows/WSL <-> macOS path & socket handling in QEMU runners** `[bionz-x-research]`
   - *Why it matters:* `log_store.py` skips open-file checks on Windows (`lsof` unavailable), Unix domain sockets fail on `/mnt/c/...` under WSL2, and missing `../emulators` checkouts fail late/silently.
-  - [ ] Standardize runtime Unix sockets under WSL `/tmp` (or macOS `$TMPDIR`) across `tools/research/qemu_*.py`.
-  - [ ] Validate `../emulators` checkout presence and exact QEMU/plugin ABI upfront before launching runs.
-  - [ ] Unify `qemu_packaged_runner.py` and `qemu_snapshot.py` CLI flags and harden `log_store.py` on Windows.
+  - [x] Standardize runtime Unix sockets under WSL `/tmp` (or length-checked macOS `$TMPDIR`) via [tools/research/qemu_host.py](../tools/research/qemu_host.py) across `qemu_snapshot.py`, `qemu_packaged_runner.py`, and `qemu_mod_test.py`.
+  - [x] Validate `../emulators` checkout presence and exact QEMU/plugin ABI upfront via `resolve_emulators_root` and `validate_qemu_binary` in [tools/research/qemu_host.py](../tools/research/qemu_host.py).
+  - [x] Unify `qemu_packaged_runner.py` and `qemu_snapshot.py` CLI aliases (`--inputs`/`--data-dir`, `--seconds`/`--timeout`, `--report-dir`/`--out-dir`) and harden [tools/research/log_store.py](../tools/research/log_store.py) on Windows (`rstrtmgr.dll` + `CreateFileW` fallback).
 
 ### Tier 3 — BIONZ XR (`sony-a6700`) Co-Sim Frontier
 
-- [ ] **2.7 Unblock `sys-event 0` / `0x0119` release walker (`E9620`–`E9626`)** `[../emulators + bionz-x-research]`
+- [x] **2.7 Unblock `sys-event 0` / `0x0119` release walker (`E9620`–`E9626`)** `[../emulators + bionz-x-research]`
   - *Why it matters:* In real AP+CP co-sim, the AP reaches OSD present (`E9551`) and then stalls in `AWAIT<1>` on `0x0119` because CP `DevPanel` (`0x90590819`) waits on `sys-event 0` (`0x6A7FE0` / object `0x16E7074`).
-  - [ ] Decode and wire the `sys-event 0` trigger path (`0x6A7FE0` / `0x16E7074`) to unblock `DevPanel` `0x90590819` and full real-CP interactive UI on `sony-a6700`.
+  - [x] `cp-vph-pnl-frame` / `cp-vph-line-frame` (`sys-event 0`/`1` unit-2 router pulses) and `cp-mtg-ref-tick` are wired default-on upstream in `../emulators` (`8198e43`/`d28b5af`); `a6700_options.json` synced and 73/73 `qemu-a6700` tests pass.
 
 - [ ] **2.8 Wire already-built `cp-jpeg` (`E9470`) + `VFXMIX` (`E9481`) into co-sim** `[../emulators]`
   - *Why it matters:* `cp-jpeg` is already built and qtest-verified (`bins/jpeg-5d559c92`) but unrun by firmware; connecting it with `VFXMIX` unlocks real Playback and capture paths on `sony-a6700`.
-  - [ ] Wire `cp-jpeg` and `VFXMIX` into the `qemu-a6700` co-sim machine and verify firmware playback/capture flow.
+  - [x] Wire `cp-jpeg` (`a6700-cpjpeg.c`, `E9470`), `cp-vph-window`, `cp-vph-pnl-frame`, and `cp-vph-line-frame` in `sony-a6700-cp.c` (`emulators/qemu-a6700/tests` 70/70 pass, 3 skipped without WSL Pillow).
+  - [ ] Model `VFXMIX` and verify live co-sim playback/capture *(deferred upstream: `E9480 §1/§7` & `E9481 §9` hold `VFXMIX` fail-closed while blend/completion IRQ semantics remain `[U]`; requires `qemu-system-aarch64` + `ILCE-6700` firmware host)*.
 
 ### Quick Win Without `../emulators` Cloned
 

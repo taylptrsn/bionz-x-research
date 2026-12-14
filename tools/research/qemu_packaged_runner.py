@@ -50,6 +50,12 @@ from typing import Any
 
 from project_paths import PROJECT_ROOT
 from tools.research.inventory import digest
+from tools.research.qemu_host import (
+    DEFAULT_RTC_BASE,
+    resolve_qemu_machine_dir,
+    runtime_socket_base,
+    validate_qemu_binary,
+)
 from tools.research.qemu_headless_receipt import (
     BSS_SCAN_PA,
     BSS_SCAN_SIZE,
@@ -69,8 +75,12 @@ from tools.research.qemu_wbi_media_flows import (
     export_sd_tree,
 )
 
-TOOLS_DIR = PROJECT_ROOT / "emulators/qemu-a6400/tools"
-DATA_DIR = PROJECT_ROOT / "emulators/qemu-a6400/data"
+try:
+    _EMU_A6400_DIR = resolve_qemu_machine_dir("a6400")
+except FileNotFoundError:
+    _EMU_A6400_DIR = PROJECT_ROOT / "emulators/qemu-a6400"
+TOOLS_DIR = _EMU_A6400_DIR / "tools"
+DATA_DIR = _EMU_A6400_DIR / "data"
 DEFAULT_ULOGIO = PROJECT_ROOT / "artifacts/tests/ulogio-a6400-wbi.bin"
 DEFAULT_LOADER = PROJECT_ROOT / "artifacts/tests/mlv2-fw200-build-1"
 DEFAULT_QEMU_DIR = Path.home() / "sony-a6400-qemu-11.1.3"
@@ -289,7 +299,9 @@ class PackagedSession:
     def __enter__(self) -> "PackagedSession":
         rear_panel, moddev = load_frontends()
         self.out.mkdir(parents=True, exist_ok=True)
-        self.sock_dir = Path(tempfile.mkdtemp(prefix="a6400-packaged-"))
+        sock_base = runtime_socket_base()
+        sock_base.mkdir(parents=True, exist_ok=True)
+        self.sock_dir = Path(tempfile.mkdtemp(prefix="a6400-packaged-", dir=str(sock_base)))
         qmp_sock = self.sock_dir / "qmp.sock"
         ser_sock = self.sock_dir / "serial.sock"
         sd = self.sd
@@ -693,11 +705,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="qemu_packaged_runner",
         description="Headless packaged sony-a6400 QEMU runner (QM-1)")
-    ap.add_argument("--out-dir", type=Path, required=True,
+    ap.add_argument("--out-dir", "--report-dir", dest="out_dir", type=Path, required=True,
                     help="receipt directory (must not be inside the packaged data dir)")
     ap.add_argument("--packaged", action="store_true",
                     help="fix the packaged input preset (emulators/qemu-a6400/data)")
-    ap.add_argument("--data-dir", type=Path, default=None,
+    ap.add_argument("--data-dir", "--inputs", dest="data_dir", type=Path, default=None,
                     help="use this packaged directory instead of --packaged's default")
     ap.add_argument("--mode", choices=("boot", "capture"), default="boot")
     ap.add_argument("--mod", type=Path, default=None, help="mod to stage and load")
@@ -727,7 +739,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="copy the saved qcow2 here (default: <out>/snapshot-<TAG>.qcow2)")
     ap.add_argument("--loadvm", metavar="TAG", default=None)
     ap.add_argument("--snapshot-overlay", type=Path, default=None)
-    ap.add_argument("--timeout", type=float, default=600.0)
+    ap.add_argument("--timeout", "--seconds", dest="timeout", type=float, default=600.0)
+    ap.add_argument("--emulators-dir", type=Path, default=None)
+    ap.add_argument("--qemu-dir", type=Path, default=None)
+    ap.add_argument("--rtc-base", default=DEFAULT_RTC_BASE)
+    ap.add_argument("--skip-abi-check", action="store_true")
     return ap
 
 
@@ -768,8 +784,10 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     data_before = fingerprint_tree(data_dir)
-    qemu_dir = Path(os.environ.get("A6400_QEMU_DIR", str(DEFAULT_QEMU_DIR)))
+    qemu_dir = Path(getattr(args, "qemu_dir", None) or os.environ.get("A6400_QEMU_DIR", str(DEFAULT_QEMU_DIR)))
     qemu_bin = qemu_dir / "build" / "qemu-system-arm"
+    if not getattr(args, "skip_abi_check", False) and qemu_bin.is_file():
+        validate_qemu_binary(qemu_bin, expected_version_prefix="11.1.")
     analysis: dict[str, Any] = {
         "schema": SCHEMA, "started_at": started, "mode": args.mode,
         "variant": args.variant, "packaged": args.data_dir is None,

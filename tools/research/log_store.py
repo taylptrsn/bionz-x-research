@@ -133,10 +133,90 @@ def _sha256_gz(path: Path) -> tuple[str, int]:
 
 
 # --------------------------------------------------------------------------- open-file check
+def _open_by_process_windows(path: Path) -> list[int] | None:
+    """Detect open handles on Windows via Restart Manager, with CreateFileW fallback."""
+    import ctypes
+    from ctypes import wintypes
+
+    target = str(Path(path).resolve())
+
+    # 1. Try Windows Restart Manager (rstrtmgr.dll) for exact holder PIDs.
+    try:
+        rstrtmgr = ctypes.WinDLL("rstrtmgr", use_last_error=True)
+
+        class _FILETIME(ctypes.Structure):
+            _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+        class _RM_UNIQUE_PROCESS(ctypes.Structure):
+            _fields_ = [("dwProcessId", wintypes.DWORD), ("ProcessStartTime", _FILETIME)]
+
+        class _RM_PROCESS_INFO(ctypes.Structure):
+            _fields_ = [
+                ("Process", _RM_UNIQUE_PROCESS),
+                ("strAppName", wintypes.WCHAR * 256),
+                ("strServiceShortName", wintypes.WCHAR * 64),
+                ("ApplicationType", wintypes.DWORD),
+                ("AppStatus", wintypes.ULONG),
+                ("TSSessionId", wintypes.DWORD),
+                ("bRestartable", wintypes.BOOL),
+            ]
+
+        session_handle = wintypes.DWORD(0)
+        session_key = ctypes.create_unicode_buffer(64)
+        if rstrtmgr.RmStartSession(ctypes.byref(session_handle), 0, session_key) == 0:
+            try:
+                res_arr = (wintypes.LPCWSTR * 1)(target)
+                if rstrtmgr.RmRegisterResources(session_handle, 1, res_arr, 0, None, 0, None) == 0:
+                    needed = wintypes.UINT(0)
+                    count = wintypes.UINT(0)
+                    reasons = wintypes.DWORD(0)
+                    err = rstrtmgr.RmGetList(
+                        session_handle, ctypes.byref(needed), ctypes.byref(count), None, ctypes.byref(reasons)
+                    )
+                    if err == 0 and needed.value == 0:
+                        pass  # Fall through to CreateFileW check for non-RM handles
+                    elif err == 234 and needed.value > 0:  # ERROR_MORE_DATA
+                        buf = (_RM_PROCESS_INFO * needed.value)()
+                        count.value = needed.value
+                        err2 = rstrtmgr.RmGetList(
+                            session_handle, ctypes.byref(needed), ctypes.byref(count), buf, ctypes.byref(reasons)
+                        )
+                        if err2 == 0 and count.value > 0:
+                            return sorted({int(buf[i].Process.dwProcessId) for i in range(count.value)})
+            finally:
+                rstrtmgr.RmEndSession(session_handle)
+    except OSError:
+        pass
+
+    # 2. Fallback: CreateFileW with dwShareMode=0 detects exclusive lock / active writer.
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        handle = kernel32.CreateFileW(
+            target,
+            0x80000000,  # GENERIC_READ
+            0,           # dwShareMode=0 (exclusive probe)
+            None,
+            3,           # OPEN_EXISTING
+            0x00000080,  # FILE_ATTRIBUTE_NORMAL
+            None,
+        )
+        invalid_handle = wintypes.HANDLE(-1).value
+        if handle == invalid_handle:
+            last_err = ctypes.get_last_error()
+            if last_err == 32:  # ERROR_SHARING_VIOLATION
+                return [-1]
+            return None
+        kernel32.CloseHandle(handle)
+        return []
+    except OSError:
+        return None
+
+
 def open_by_process(path: Path) -> list[int] | None:
     """PIDs that hold ``path`` open; [] if none; None if the check cannot run on this host."""
     if os.name == "nt":
-        return None
+        return _open_by_process_windows(path)
     if shutil.which("lsof"):
         r = subprocess.run(["lsof", "-t", "--", str(path)], capture_output=True, text=True)
         return [int(x) for x in r.stdout.split() if x.isdigit()]

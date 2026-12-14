@@ -22,6 +22,13 @@ import socket
 import subprocess
 
 from project_paths import HOST_STATE_REL, PROJECT_ROOT, host_config, host_platform
+from tools.research.qemu_host import (
+    MAX_UNIX_SOCKET_PATH,
+    resolve_emulators_root,
+    resolve_qemu_machine_dir,
+    runtime_socket_base,
+    validate_qemu_binary,
+)
 
 GHIDRA_TCP_PORT = 8089
 _QEMU_RE = re.compile(r"qemu-system-(aarch64|arm)")
@@ -119,6 +126,69 @@ def write_config(config: dict, destination: Path) -> Path:
     return destination
 
 
+def qemu_doctor(
+    root: Path = PROJECT_ROOT,
+    *,
+    config: dict | None = None,
+    runner=subprocess.run,
+) -> dict[str, object]:
+    """Inspect QEMU binaries, emulators checkout, TCG plugins, and AF_UNIX socket safety."""
+    cfg = config if config is not None else host_config(root)
+    issues: list[str] = []
+
+    emu_root_str = ""
+    machines: dict[str, bool] = {}
+    try:
+        emu_root = resolve_emulators_root(root=root)
+        emu_root_str = str(emu_root)
+        for m in ("a6400", "a7c", "a6700"):
+            try:
+                resolve_qemu_machine_dir(m, emulators_dir=emu_root, root=root)
+                machines[m] = True
+            except FileNotFoundError:
+                machines[m] = False
+                issues.append(f"missing qemu-{m} directory under {emu_root}")
+    except FileNotFoundError as exc:
+        issues.append(str(exc))
+        for m in ("a6400", "a7c", "a6700"):
+            machines[m] = False
+
+    binaries: dict[str, dict[str, object]] = {}
+    qemu_build_str = str(cfg.get("qemu_build") or "").strip()
+    if qemu_build_str:
+        qarm = Path(qemu_build_str) / "build" / "qemu-system-arm"
+        if not qarm.is_file():
+            qarm = Path(qemu_build_str) / "qemu-system-arm"
+        if qarm.is_file():
+            try:
+                binaries["qemu-system-arm"] = validate_qemu_binary(
+                    qarm, expected_version_prefix="11.1.", runner=runner
+                )
+            except Exception as exc:
+                issues.append(f"qemu-system-arm check failed: {exc}")
+                binaries["qemu-system-arm"] = {"path": str(qarm), "error": str(exc)}
+        else:
+            issues.append(f"qemu-system-arm not found under {qemu_build_str}")
+    else:
+        issues.append("qemu_build is unset")
+
+    sock_base = runtime_socket_base()
+    sock_sample = str(sock_base / "sony-qemu-XXXXXXXX" / "serial.sock")
+    sock_ok = not str(sock_base).startswith("/mnt/") and len(sock_sample.encode("utf-8")) <= MAX_UNIX_SOCKET_PATH
+    if not sock_ok:
+        issues.append(f"unsafe runtime socket base: {sock_base}")
+
+    return {
+        "ok": not issues,
+        "issues": issues,
+        "emulators_root": emu_root_str,
+        "machines": machines,
+        "binaries": binaries,
+        "socket_base": str(sock_base),
+        "socket_ok": sock_ok,
+    }
+
+
 def collect(root=PROJECT_ROOT) -> dict:
     config = host_config(root)
     processes = running_heavy_processes()
@@ -134,6 +204,7 @@ def collect(root=PROJECT_ROOT) -> dict:
         },
         "processes": processes,
         "ghidra_port_free": port_is_free(GHIDRA_TCP_PORT),
+        "qemu_doctor": qemu_doctor(root, config=config),
     }
 
 
@@ -171,6 +242,9 @@ def format_report(report: dict) -> str:
     lines.append(f"qemu procs  {_listing(procs['qemu'])}")
     lines.append(f"ghidra      {_listing(procs['ghidra'])}")
     lines.append(f"port {GHIDRA_TCP_PORT}  {'free' if report['ghidra_port_free'] else 'in use'}")
+    doctor = report.get("qemu_doctor") or {}
+    doc_status = "OK" if doctor.get("ok") else f"ISSUES ({len(doctor.get('issues') or [])})"
+    lines.append(f"qemu doctor {doc_status} (sock={doctor.get('socket_base', '?')})")
     lines.append(f"hand-off    {handoff_state(report)}")
     return "\n".join(lines)
 
@@ -181,6 +255,10 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--write-config", action="store_true",
                         help="pin resolved paths to the host config file")
+    parser.add_argument("--qemu-doctor", action="store_true",
+                        help="print QEMU binary/emulators/socket diagnostics")
+    parser.add_argument("--strict", action="store_true",
+                        help="with --qemu-doctor, exit 1 if any diagnostic issue is found")
     args = parser.parse_args(argv)
 
     report = collect()
@@ -188,6 +266,10 @@ def main(argv=None) -> int:
         destination = write_config(report["config"], report["config"]["config_path"])
         print(f"wrote {destination}")
         return 0
+    if args.qemu_doctor:
+        doc = report["qemu_doctor"]
+        print(json.dumps(doc, indent=2))
+        return 1 if (args.strict and not doc["ok"]) else 0
     if args.json:
         print(json.dumps(report, indent=2))
         return 0

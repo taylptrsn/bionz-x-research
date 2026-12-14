@@ -29,6 +29,7 @@ from project_paths import PROJECT_ROOT
 from src.a6400.mod_manager.smod import parse_smod
 from src.a6400.mod_manager.tools_bundle import validate_mlv2_build
 from tools.research.qemu_boot_probe import Qmp
+from tools.research.qemu_host import resolve_qemu_machine_dir, runtime_socket_base
 from tools.research.qemu_snapshot import check_manifest, default_qemu_dir, hmp
 
 FAIL_LOG_TOKENS = (
@@ -49,38 +50,11 @@ def resolve_emulator_run_script(
     emulators_dir: Path | None = None,
 ) -> Path:
     """Resolve `qemu-<machine>/run.sh` fail-closed across standard layouts."""
-    candidates: list[Path] = []
-    if emulators_dir is not None:
-        base = Path(emulators_dir)
-        candidates.extend(
-            [
-                base / f"qemu-{machine}" / "run.sh",
-                base / "emulators" / f"qemu-{machine}" / "run.sh",
-            ]
-        )
-    env_dir = os.environ.get("BIONZX_EMULATORS_DIR")
-    if env_dir:
-        ebase = Path(env_dir)
-        candidates.extend(
-            [
-                ebase / f"qemu-{machine}" / "run.sh",
-                ebase / "emulators" / f"qemu-{machine}" / "run.sh",
-            ]
-        )
-    candidates.extend(
-        [
-            PROJECT_ROOT.parent / "emulators" / "emulators" / f"qemu-{machine}" / "run.sh",
-            PROJECT_ROOT.parent / "emulators" / f"qemu-{machine}" / "run.sh",
-            PROJECT_ROOT / "emulators" / f"qemu-{machine}" / "run.sh",
-        ]
-    )
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    searched = ", ".join(str(c) for c in candidates)
-    raise FileNotFoundError(
-        f"Could not locate qemu-{machine}/run.sh (searched: {searched})"
-    )
+    mach_dir = resolve_qemu_machine_dir(machine, emulators_dir=emulators_dir)
+    run_script = mach_dir / "run.sh"
+    if not run_script.is_file():
+        raise FileNotFoundError(f"Missing run.sh in {mach_dir}")
+    return run_script
 
 
 def preflight_mod_inputs(
@@ -398,7 +372,9 @@ def run_mod_test(
     report_root.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + max(seconds, 5.0) + 60.0
 
-    with tempfile.TemporaryDirectory(prefix="qemu_mod_test_") as tmp_str:
+    sock_base = runtime_socket_base()
+    sock_base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="qemu_mod_test_", dir=str(sock_base)) as tmp_str:
         tmp_dir = Path(tmp_str)
         qmp_sock = tmp_dir / "qmp.sock"
         serial_sock = tmp_dir / "serial.sock"
