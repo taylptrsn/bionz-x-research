@@ -1,0 +1,136 @@
+{
+  "mod_file": "Cine422.mod",
+  "pack_name": "Cine422",
+  "on": "cine_on",
+  "off": "cine_off",
+  "sources": [
+    "mods/cine422/cine422.c"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "submenu_bss_off": 4,
+    "submenu_cfg": "cine_cfg",
+    "submenu_items": [
+      "Video Mode:0:4K 10b 420|4K 10b 422 I|4K 8b 422|6K-1080 10b|Stock 420",
+      "4K Bitrate:2:Stock 100M|150 Mbps|200 Mbps|240 Mbps",
+      "GOP:0:Short no-B|Short|Stock",
+      "Debayer:0:Soft 50%|Stock",
+      "Movie NR:0:Off|Stock"
+    ]
+  },
+  "install_path": "mods/cine422/Cine422.mod",
+  "test_modules": [
+    "tests.test_universal_mods_unicorn"
+  ],
+  "targets": {
+    "universal": {
+      "defines": [
+        "-DCINE_UNIVERSAL=1"
+      ],
+      "bss": 128,
+      "tgt1": {
+        "bss_idx_off": 40,
+        "targets": [
+          {
+            "oril_b8": 1682903040,
+            "oril_bc": 853912,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1682781056,
+            "oril_bc": 847460,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1683522560,
+            "oril_bc": 828868,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1684630656,
+            "oril_bc": 773172,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1683692032,
+            "oril_bc": 822044,
+            "hooks": [],
+            "word_patches": []
+          }
+        ]
+      }
+    },
+    "ilce_6400": {
+      "defines": [],
+      "bss": 128
+    },
+    "ilce_7c_203": {
+      "defines": [
+        "-DTARGET_ILCE7C_203=1"
+      ],
+      "bss": 128
+    },
+    "ilce_7m3": {
+      "defines": [
+        "-DTARGET_ILCE7M3=1"
+      ],
+      "bss": 128,
+      "submenu_items": [
+        "Video Mode:0:4K 422|HD 422 unc|Stock 420",
+        "4K Bitrate:0:Stock 100M|150 Mbps|200 Mbps|240 Mbps",
+        "GOP:0:Short no-B|Short|Stock",
+        "Debayer:0:Soft 50%|Stock"
+      ]
+    },
+    "ilce_6100": {
+      "defines": [
+        "-DTARGET_A6100=1"
+      ],
+      "bss": 128,
+      "submenu_items": [
+        "Video Mode:0:4K 10b 420|4K 10b 422 I|4K 8b 422|Stock 420",
+        "4K Bitrate:2:Stock 100M|150 Mbps|200 Mbps|240 Mbps",
+        "GOP:0:Short no-B|Short|Stock",
+        "Debayer:0:Soft 50%|Stock"
+      ]
+    },
+    "ilce_7rm4a": {
+      "defines": [
+        "-DTARGET_ILCE7RM4A_113=1"
+      ],
+      "bss": 128,
+      "submenu_items": [
+        "Video Mode:0:4K 10b 420|4K 10b 422 I|4K 8b 422|Stock 420",
+        "4K Bitrate:2:Stock 100M|150 Mbps|200 Mbps|240 Mbps",
+        "GOP:0:Short no-B|Short|Stock",
+        "Debayer:0:Soft 50%|Stock",
+        "Movie NR:0:Off|Stock"
+      ]
+    }
+  }
+}

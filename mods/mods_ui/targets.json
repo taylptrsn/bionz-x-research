@@ -1,0 +1,121 @@
+{
+  "mod_file": "ModsUI.mod",
+  "pack_name": "Mods UI",
+  "on": "mui_life",
+  "off": "mui_life",
+  "sources": [
+    "mods/mods_ui/mods_ui_trampoline.S",
+    "mods/mods_ui/mods_ui.c"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fpie",
+    "-fvisibility=hidden",
+    "-mgeneral-regs-only"
+  ],
+  "no_vfp_check": true,
+  "pack": {
+    "auto_on": true,
+    "data_symbols": [
+      "mf24_meta",
+      "mf24_data",
+      "mf19_meta",
+      "mf19_data"
+    ]
+  },
+  "test_modules": [
+    [
+      "{python}",
+      "mods/mods_ui/test_mod_v2_unicorn.py",
+      "{mod}"
+    ]
+  ],
+  "targets": {
+    "ilce_6400": {
+      "defines": [],
+      "bss": 2048,
+      "hooks": [
+        "0x06578444:b0b584b00d4604af1446096a:mui_send_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt",
+      "no_reloc": [
+        "0x06000001",
+        "0x06000081"
+      ],
+      "install_path": "mods/mods_ui/ModsUI.mod"
+    },
+    "ilce_6400_8257": {
+      "defines": [
+        "-DTARGET_ILCE6400_8257=1"
+      ],
+      "bss": 2048,
+      "hooks": [
+        "0x065784b4:b0b584b00d4604af1446096a:mui_send_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt",
+      "no_reloc": [
+        "0x06000001",
+        "0x06000081"
+      ],
+      "install_path": "mods/ilce_6400_8257/ModsUI.mod"
+    },
+    "ilce_7c_203": {
+      "defines": [
+        "-DTARGET_A7C_203=1"
+      ],
+      "bss": 2048,
+      "hooks": [
+        "0x065da490:b0b584b00d4604af1446096a:mui_send_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt",
+      "no_reloc": [
+        "0x06000001",
+        "0x06000081"
+      ],
+      "install_path": "mods/ilce_7c_203/ModsUI.mod"
+    },
+    "ilce_7rm4a": {
+      "defines": [
+        "-DTARGET_ILCE7RM4A_113=1"
+      ],
+      "bss": 2048,
+      "hooks": [
+        "0x06a1cd60:b0b584b00d4604af1446096a:mui_send_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7rm4a.txt",
+      "no_reloc": [
+        "0x06000001",
+        "0x06000081",
+        "0x11013001",
+        "0x11013004",
+        "0x15010040",
+        "0x15010050",
+        "0x15010060",
+        "0x15010070",
+        "0x15010080",
+        "0x15010090",
+        "0x150100e0",
+        "0x150100f0",
+        "0x15010100",
+        "0x15010110",
+        "0x15040010",
+        "0x15070030",
+        "0x15070040",
+        "0x15070050"
+      ],
+      "install_path": "mods/ilce_7rm4a/ModsUI.mod"
+    }
+  }
+}

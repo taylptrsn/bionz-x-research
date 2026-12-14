@@ -1,0 +1,56 @@
+{
+  "mod_file": "FocusBracket.mod",
+  "pack_name": "Focus Bracket",
+  "on": "fb_on",
+  "off": "fb_off",
+  "sources": [
+    "mods/focus_bracket_a6100/focus_bracket.c"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-parameter",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "submenu_bss_off": 0,
+    "submenu_cfg": "fb_cfg_changed",
+    "submenu_items": [
+      "Mode:0:Landscape|Macro|Custom",
+      "Step Width:2:1 (Narrow)|2|4 (Default)|6|8|10 (Wide)",
+      "Shots:2:5|15|35|40|60|100",
+      "Order:0:0 -> +|0 -> - -> +",
+      "Exp Smooth:0:Off|On",
+      "Interval:0:Shortest|1 s|2 s|3 s|5 s|10 s"
+    ]
+  },
+  "install_path": "mods/focus_bracket_a6100/FocusBracket.mod",
+  "test_modules": [
+    "tests.test_focus_bracket_a6100"
+  ],
+  "targets": {
+    "ilce_6100": {
+      "defines": [],
+      "bss": 16,
+      "hooks": [
+        "0x065bf4ac:2de9f04f0d46f5498fb00446:fb_write_still_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6100.txt",
+      "no_reloc": [
+        "0x06040201"
+      ]
+    }
+  }
+}

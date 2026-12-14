@@ -92,3 +92,12 @@ Movie parameter calculation), record 10 s. Compare fine texture, edges and flat-
 bash mods/dcv_soft/build_wsl.sh artifacts/tests/dcv-soft-build
 python -m unittest tests.test_dcv_soft_mod
 ```
+
+Universal (TGT1) build — ORIL-gated per body; the on-camera stock-table FNV check above
+still decides whether anything is rewritten:
+
+```bash
+python -m tools.build_mod dcv_soft --target universal --install
+# equivalent legacy script form:
+bash mods/dcv_soft/build_wsl.sh artifacts/tests/dcv-soft-build --target universal
+```

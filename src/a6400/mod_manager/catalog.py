@@ -817,10 +817,10 @@ BUILTIN_RUNTIME_MODS_ILCE6100: tuple[BuiltinModSpec, ...] = (
         title="DCV Soft",
         filename="DcvSoft.mod",
         summary="Applies DCV Soft look curve in RAM on ILCE-6100.",
-        details="SMOD v2 mod built for ILCE-6100 FW 1.00 (mods/ilce_6100/DcvSoft.mod).",
+        details="SMOD v2 TGT1 universal mod (mods/dcv_soft/DcvSoft.mod; ORIL-gated per body, stock-table FNV checked on camera).",
         status="experimental",
         target_note="ILCE-6100 (FW 1.00)",
-        candidate_paths=("bundled_mods/ilce_6100/DcvSoft.mod", "mods/ilce_6100/DcvSoft.mod"),
+        candidate_paths=("bundled_mods/DcvSoft.mod", "mods/dcv_soft/DcvSoft.mod", "bundled_mods/ilce_6100/DcvSoft.mod", "mods/ilce_6100/DcvSoft.mod"),
     ),
     BuiltinModSpec(
         id="mods_tab_look",

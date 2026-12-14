@@ -1,0 +1,260 @@
+{
+  "mod_file": "ModsTabLook.mod",
+  "pack_name": "Mods Tab Look",
+  "on": "",
+  "off": "",
+  "sources": [
+    "tools/native_camera/mods_tab_look.c",
+    "tools/native_camera/mods_tab_look_trampoline.S"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "auto_on": true,
+    "data_symbols": [
+      "mtl_icon_rle"
+    ]
+  },
+  "install_path": "mods/mods_tab_look/ModsTabLook.mod",
+  "test_modules": [
+    "tests.test_universal_mods_unicorn"
+  ],
+  "targets": {
+    "universal": {
+      "defines": [
+        "-DMTL_UNIVERSAL=1"
+      ],
+      "bss": 0,
+      "tgt1": {
+        "targets": [
+          {
+            "oril_b8": 1682903040,
+            "oril_bc": 853912,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 7984310,
+                "orig_hex": "f8b500af0d460446fff7e2ff",
+                "handler_sym": "mtl_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mtl_orig_call_word",
+                "lib": "libObj.so",
+                "value": 7984263
+              },
+              {
+                "symbol": "mtl_resume_word",
+                "lib": "libObj.so",
+                "value": 7984323
+              }
+            ]
+          },
+          {
+            "oril_b8": 1682781056,
+            "oril_bc": 847460,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 7984422,
+                "orig_hex": "f8b500af0d460446fff7e2ff",
+                "handler_sym": "mtl_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mtl_orig_call_word",
+                "lib": "libObj.so",
+                "value": 7984375
+              },
+              {
+                "symbol": "mtl_resume_word",
+                "lib": "libObj.so",
+                "value": 7984435
+              }
+            ]
+          },
+          {
+            "oril_b8": 1682922368,
+            "oril_bc": 853916,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 8283694,
+                "orig_hex": "f8b500af0d460446fff7e2ff",
+                "handler_sym": "mtl_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mtl_orig_call_word",
+                "lib": "libObj.so",
+                "value": 8283647
+              },
+              {
+                "symbol": "mtl_resume_word",
+                "lib": "libObj.so",
+                "value": 8283707
+              }
+            ]
+          },
+          {
+            "oril_b8": 1683522560,
+            "oril_bc": 828868,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 8729118,
+                "orig_hex": "f8b500af0d460446fff7e2ff",
+                "handler_sym": "mtl_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mtl_orig_call_word",
+                "lib": "libObj.so",
+                "value": 8729071
+              },
+              {
+                "symbol": "mtl_resume_word",
+                "lib": "libObj.so",
+                "value": 8729131
+              }
+            ]
+          },
+          {
+            "oril_b8": 1684630656,
+            "oril_bc": 773172,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 8477182,
+                "orig_hex": "f8b500af0d460446fff7e2ff",
+                "handler_sym": "mtl_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mtl_orig_call_word",
+                "lib": "libObj.so",
+                "value": 8477135
+              },
+              {
+                "symbol": "mtl_resume_word",
+                "lib": "libObj.so",
+                "value": 8477195
+              }
+            ]
+          },
+          {
+            "oril_b8": 1683692032,
+            "oril_bc": 822044,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 8780766,
+                "orig_hex": "f8b500af0d460446fff7e2ff",
+                "handler_sym": "mtl_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mtl_orig_call_word",
+                "lib": "libObj.so",
+                "value": 8780719
+              },
+              {
+                "symbol": "mtl_resume_word",
+                "lib": "libObj.so",
+                "value": 8780779
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "ilce_6400": {
+      "defines": [],
+      "bss": 0,
+      "hooks": [
+        "0x064b54b6:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt"
+    },
+    "ilce_6400_8257": {
+      "defines": [
+        "-DTARGET_ILCE6400_8257=1"
+      ],
+      "bss": 0,
+      "hooks": [
+        "0x064b5526:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt"
+    },
+    "ilce_6400a": {
+      "defines": [
+        "-DTARGET_ILCE6400A=1"
+      ],
+      "bss": 0,
+      "hooks": [
+        "0x067a862e:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400a.txt"
+    },
+    "ilce_7m3": {
+      "defines": [
+        "-DTARGET_ILCE7M3=1"
+      ],
+      "bss": 0,
+      "hooks": [
+        "0x06ad59fe:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
+    },
+    "ilce_7c_203": {
+      "defines": [
+        "-DTARGET_A7C_203=1"
+      ],
+      "bss": 0,
+      "hooks": [
+        "0x0656b21e:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+    },
+    "ilce_7rm4a": {
+      "defines": [
+        "-DTARGET_ILCE7RM4A=1"
+      ],
+      "bss": 0,
+      "hooks": [
+        "0x069adbde:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7rm4a.txt"
+    },
+    "ilce_6100": {
+      "defines": [],
+      "bss": 0,
+      "hooks": [
+        "0x064b54b6:f8b500af0d460446fff7e2ff:mtl_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_a6100.txt"
+    }
+  }
+}

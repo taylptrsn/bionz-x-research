@@ -50,6 +50,7 @@ for optional_mod in (
     ROOT / "mods" / "slog3_ext" / "SLog3Ext.mod",
     ROOT / "mods" / "movie_nr" / "MovieNR.mod",
     ROOT / "mods" / "cine422" / "Cine422.mod",
+    ROOT / "mods" / "dcv_soft" / "DcvSoft.mod",
 ):
     if optional_mod.is_file():
         datas.append((str(optional_mod), "bundled_mods"))

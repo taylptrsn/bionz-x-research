@@ -1,0 +1,91 @@
+{
+  "mod_file": "SLog3Ext.mod",
+  "pack_name": "S-Log3 Ext",
+  "on": "sl_on",
+  "off": "sl_off",
+  "sources": [
+    "mods/slog3_ext/slog3_ext.c"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "excl_group": 1
+  },
+  "install_path": "mods/slog3_ext/SLog3Ext.mod",
+  "test_modules": [
+    "tests.test_universal_mods_unicorn"
+  ],
+  "targets": {
+    "universal": {
+      "defines": [
+        "-DSL_UNIVERSAL=1"
+      ],
+      "bss": 20,
+      "tgt1": {
+        "bss_idx_off": 16,
+        "targets": [
+          {
+            "oril_b8": 1682781056,
+            "oril_bc": 847460,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1683359488,
+            "oril_bc": 883232,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1683522560,
+            "oril_bc": 828868,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1684630656,
+            "oril_bc": 773172,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1683692032,
+            "oril_bc": 822044,
+            "hooks": [],
+            "word_patches": []
+          },
+          {
+            "oril_b8": 1682903040,
+            "oril_bc": 853912,
+            "hooks": [],
+            "word_patches": []
+          }
+        ]
+      }
+    },
+    "ilce_6400": {
+      "defines": [],
+      "bss": 16
+    }
+  }
+}

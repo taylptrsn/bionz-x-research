@@ -1,0 +1,417 @@
+{
+  "mod_file": "MenuTouchFull.mod",
+  "pack_name": "Menu Touch Full",
+  "on": "mt_life",
+  "off": "mt_life",
+  "sources": [
+    "mods/menu_touch_full/menu_touch_full.c",
+    "mods/menu_touch_full/menu_touch_full_trampoline.S"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fpie",
+    "-fvisibility=hidden",
+    "-DMT_SMOD_V2=1",
+    "-DMT_MAX_TABS=7u"
+  ],
+  "install_path": "mods/menu_touch_full/MenuTouchFull.mod",
+  "test_modules": [
+    "tests.test_universal_mods_unicorn"
+  ],
+  "targets": {
+    "universal": {
+      "defines": [
+        "-DMT_UNIVERSAL=1"
+      ],
+      "bss": 648,
+      "tgt1": {
+        "bss_idx_off": 644,
+        "targets": [
+          {
+            "oril_b8": 1682903040,
+            "oril_bc": 853912,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 6233416,
+                "orig_hex": "2de9f04788b04ff014080122",
+                "handler_sym": "mt_full_release"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 6233684,
+                "orig_hex": "2de9f04788b04ff014090122",
+                "handler_sym": "mt_full_press"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mt_base_libobj",
+                "lib": "libObj.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_viewu2",
+                "lib": "viewUnified2.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_caution",
+                "lib": "CautionConfig.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_resume_rel_word",
+                "lib": "libObj.so",
+                "value": 6233429
+              },
+              {
+                "symbol": "mt_resume_prs_word",
+                "lib": "libObj.so",
+                "value": 6233697
+              }
+            ],
+            "oril_aux": 4194327058
+          },
+          {
+            "oril_b8": 1682781056,
+            "oril_bc": 847460,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 6233536,
+                "orig_hex": "2de9f04788b04ff014080122",
+                "handler_sym": "mt_full_release"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 6233804,
+                "orig_hex": "2de9f04788b04ff014090122",
+                "handler_sym": "mt_full_press"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mt_base_libobj",
+                "lib": "libObj.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_viewu2",
+                "lib": "viewUnified2.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_caution",
+                "lib": "CautionConfig.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_resume_rel_word",
+                "lib": "libObj.so",
+                "value": 6233549
+              },
+              {
+                "symbol": "mt_resume_prs_word",
+                "lib": "libObj.so",
+                "value": 6233817
+              }
+            ]
+          },
+          {
+            "oril_b8": 1682922368,
+            "oril_bc": 853916,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 6131352,
+                "orig_hex": "2de9f04788b04ff014080122",
+                "handler_sym": "mt_full_release"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 6131620,
+                "orig_hex": "2de9f04788b04ff014090122",
+                "handler_sym": "mt_full_press"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mt_base_libobj",
+                "lib": "libObj.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_viewu2",
+                "lib": "viewUnified2.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_caution",
+                "lib": "CautionConfig.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_resume_rel_word",
+                "lib": "libObj.so",
+                "value": 6131365
+              },
+              {
+                "symbol": "mt_resume_prs_word",
+                "lib": "libObj.so",
+                "value": 6131633
+              }
+            ]
+          },
+          {
+            "oril_b8": 1683522560,
+            "oril_bc": 828868,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 6389824,
+                "orig_hex": "2de9f04788b04ff014080122",
+                "handler_sym": "mt_full_release"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 6390092,
+                "orig_hex": "2de9f04788b04ff014090122",
+                "handler_sym": "mt_full_press"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 7771460,
+                "orig_hex": "2de9f04190b004af06460d46",
+                "handler_sym": "mt_tp_set_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mt_base_libobj",
+                "lib": "libObj.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_viewu2",
+                "lib": "viewUnified2.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_caution",
+                "lib": "CautionConfig.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_resume_rel_word",
+                "lib": "libObj.so",
+                "value": 6389837
+              },
+              {
+                "symbol": "mt_resume_prs_word",
+                "lib": "libObj.so",
+                "value": 6390105
+              },
+              {
+                "symbol": "mt_resume_tp_set_word",
+                "lib": "libObj.so",
+                "value": 7771473
+              }
+            ]
+          },
+          {
+            "oril_b8": 1684630656,
+            "oril_bc": 773172,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 6188504,
+                "orig_hex": "2de9f04788b04ff014080122",
+                "handler_sym": "mt_full_release"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 6188772,
+                "orig_hex": "2de9f04788b04ff014090122",
+                "handler_sym": "mt_full_press"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 7539268,
+                "orig_hex": "2de9f04190b004af06460d46",
+                "handler_sym": "mt_tp_set_hook"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mt_base_libobj",
+                "lib": "libObj.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_viewu2",
+                "lib": "viewUnified2.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_caution",
+                "lib": "CautionConfig.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_resume_rel_word",
+                "lib": "libObj.so",
+                "value": 6188517
+              },
+              {
+                "symbol": "mt_resume_prs_word",
+                "lib": "libObj.so",
+                "value": 6188785
+              },
+              {
+                "symbol": "mt_resume_tp_set_word",
+                "lib": "libObj.so",
+                "value": 7539281
+              }
+            ]
+          },
+          {
+            "oril_b8": 1683692032,
+            "oril_bc": 822044,
+            "hooks": [
+              {
+                "lib": "libObj.so",
+                "offset": 6446824,
+                "orig_hex": "2de9f04788b04ff014080122",
+                "handler_sym": "mt_full_release"
+              },
+              {
+                "lib": "libObj.so",
+                "offset": 6447092,
+                "orig_hex": "2de9f04788b04ff014090122",
+                "handler_sym": "mt_full_press"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "mt_base_libobj",
+                "lib": "libObj.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_viewu2",
+                "lib": "viewUnified2.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_base_caution",
+                "lib": "CautionConfig.so",
+                "value": 0
+              },
+              {
+                "symbol": "mt_resume_rel_word",
+                "lib": "libObj.so",
+                "value": 6446837
+              },
+              {
+                "symbol": "mt_resume_prs_word",
+                "lib": "libObj.so",
+                "value": 6447105
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "ilce_6400": {
+      "defines": [],
+      "bss": 636,
+      "hooks": [
+        "0x06309d48:2de9f04788b04ff014080122:mt_full_release",
+        "0x06309e54:2de9f04788b04ff014090122:mt_full_press"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt"
+    },
+    "ilce_6400_8257": {
+      "defines": [
+        "-DTARGET_ILCE6400_8257=1"
+      ],
+      "bss": 636,
+      "hooks": [
+        "0x06309dc0:2de9f04788b04ff014080122:mt_full_release",
+        "0x06309ecc:2de9f04788b04ff014090122:mt_full_press"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt"
+    },
+    "ilce_6400a": {
+      "defines": [
+        "-DTARGET_ILCE6400A=1"
+      ],
+      "bss": 636,
+      "hooks": [
+        "0x0659ae98:2de9f04788b04ff014080122:mt_full_release",
+        "0x0659afa4:2de9f04788b04ff014090122:mt_full_press"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400a.txt"
+    },
+    "ilce_7m3": {
+      "defines": [
+        "-DTARGET_ILCE7M3=1"
+      ],
+      "bss": 644,
+      "hooks": [
+        "0x068a6dd8:2de9f04788b04ff014080122:mt_full_release",
+        "0x068a6ee4:2de9f04788b04ff014090122:mt_full_press",
+        "0x069f0a44:2de9f04190b004af06460d46:mt_tp_set_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
+    },
+    "ilce_7c_203": {
+      "defines": [
+        "-DTARGET_A7C_203=1"
+      ],
+      "bss": 644,
+      "hooks": [
+        "0x06330040:2de9f04788b04ff014080122:mt_full_release",
+        "0x0633014c:2de9f04788b04ff014090122:mt_full_press",
+        "0x06481544:2de9f04190b004af06460d46:mt_tp_set_hook"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+    },
+    "ilce_7rm4a": {
+      "defines": [
+        "-DTARGET_ILCE7RM4A=1"
+      ],
+      "bss": 636,
+      "hooks": [
+        "0x06773ee8:2de9f04788b04ff014080122:mt_full_release",
+        "0x06773ff4:2de9f04788b04ff014090122:mt_full_press"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7rm4a.txt"
+    },
+    "ilce_6100": {
+      "defines": [
+        "-DTARGET_A6100=1"
+      ],
+      "bss": 636,
+      "hooks": [
+        "0x06309d48:2de9f04788b04ff014080122:mt_full_release",
+        "0x06309e54:2de9f04788b04ff014090122:mt_full_press"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_a6100.txt"
+    }
+  }
+}

@@ -19,7 +19,7 @@ cd "$ROOT"
 python3 -m tools.research.pack_mod_v2 --elf "$TMP/focus_bracket.elf" \
   --name 'Focus Bracket' --on fb_on --off fb_off --bss 16 \
   --submenu-bss-off 0 --submenu-cfg fb_cfg_changed \
-  --reloc-layout "$HERE/reference_layout_ilce7c.txt" \
+  --reloc-layout "$ROOT/tools/native_camera/mlv2/reference_layout_ilce7c.txt" \
   --hook 0x20902548:2de9f04f0d46f5498fb00446:fb_write_still_hook \
   --submenu-item 'Mode:0:Landscape|Macro|Custom' \
   --submenu-item 'Step Width:2:1 (Narrow)|2|4 (Default)|6|8|10 (Wide)' \

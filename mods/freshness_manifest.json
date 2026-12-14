@@ -87,6 +87,16 @@
         "mods/film_sims/film_post_mod/film_post_trampoline.S": "006767671aad26cc81e7edfd77a9ea3b9f86f4a016c29d3f5dca6ae2ab877fc1"
       },
       "rebuild_cmd": "bash mods/film_sims/film_post_mod/build_macos.sh <out> --target universal"
+    },
+    {
+      "mod_path": "mods/dcv_soft/DcvSoft.mod",
+      "mod_sha256": "899c276cbf2f59256e2c36dfba48d7ba216800943c0f61b289c0b8c8d70fe279",
+      "sources": {
+        "mods/dcv_soft/dcv_soft.c": "a0de9dd3ac25fd592d2dff0567b336b8e6fa137a211b11316c20475fb28863ba",
+        "mods/dcv_soft/build_wsl.sh": "dc3cece44d141ec932ead6247bf3d194ca7b2d7077860f8b0ac0461d2159874e",
+        "mods/dcv_soft/targets.json": "90247bd676d7007f290b27e43dc24971ca5c69b55d96af64392a6cee1c23918f"
+      },
+      "rebuild_cmd": "python -m tools.build_mod dcv_soft --target universal --install"
     }
   ]
 }

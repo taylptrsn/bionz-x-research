@@ -1,0 +1,328 @@
+{
+  "mod_file": "RearLcd60fps.mod",
+  "pack_name": "Rear LCD 60fps",
+  "on": "rlcd_on",
+  "off": "rlcd_off",
+  "sources": [
+    "mods/rear_lcd_60fps/rear_lcd_60fps.c",
+    "mods/rear_lcd_60fps/rear_lcd_60fps_trampoline.S"
+  ],
+  "cflags": [
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-nostartfiles",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "install_path": "mods/rear_lcd_60fps/RearLcd60fps.mod",
+  "test_modules": [
+    "tests.test_universal_mods_unicorn"
+  ],
+  "targets": {
+    "universal": {
+      "defines": [
+        "-DRLCD_UNIVERSAL=1"
+      ],
+      "bss": 36,
+      "tgt1": {
+        "targets": [
+          {
+            "oril_b8": 1682903040,
+            "oril_bc": 853912,
+            "hooks": [
+              {
+                "lib": "libbackup.so",
+                "offset": 4612,
+                "orig_hex": "80b584b002af07f108034ff0ff32",
+                "handler_sym": "rlcd_hook_backup_read"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "rlcd_resume_word",
+                "lib": "libbackup.so",
+                "value": 4627
+              },
+              {
+                "symbol": "rlcd_get_mount_word",
+                "lib": "viewUnified2.so",
+                "value": 2797537
+              },
+              {
+                "symbol": "rlcd_get_panel_word",
+                "lib": "viewUnified2.so",
+                "value": 4210209
+              },
+              {
+                "symbol": "rlcd_set_fps_word",
+                "lib": "viewUnified2.so",
+                "value": 4204961
+              }
+            ]
+          },
+          {
+            "oril_b8": 1682781056,
+            "oril_bc": 847460,
+            "hooks": [
+              {
+                "lib": "libbackup.so",
+                "offset": 4612,
+                "orig_hex": "80b584b002af07f108034ff0ff32",
+                "handler_sym": "rlcd_hook_backup_read"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "rlcd_resume_word",
+                "lib": "libbackup.so",
+                "value": 4627
+              },
+              {
+                "symbol": "rlcd_get_mount_word",
+                "lib": "",
+                "value": 0
+              },
+              {
+                "symbol": "rlcd_get_panel_word",
+                "lib": "",
+                "value": 0
+              },
+              {
+                "symbol": "rlcd_set_fps_word",
+                "lib": "",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "oril_b8": 1682922368,
+            "oril_bc": 853916,
+            "hooks": [
+              {
+                "lib": "libbackup.so",
+                "offset": 4612,
+                "orig_hex": "80b584b002af07f108034ff0ff32",
+                "handler_sym": "rlcd_hook_backup_read"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "rlcd_resume_word",
+                "lib": "libbackup.so",
+                "value": 4627
+              },
+              {
+                "symbol": "rlcd_get_mount_word",
+                "lib": "viewUnified2.so",
+                "value": 2808333
+              },
+              {
+                "symbol": "rlcd_get_panel_word",
+                "lib": "viewUnified2.so",
+                "value": 4226657
+              },
+              {
+                "symbol": "rlcd_set_fps_word",
+                "lib": "viewUnified2.so",
+                "value": 4221409
+              }
+            ]
+          },
+          {
+            "oril_b8": 1683522560,
+            "oril_bc": 828868,
+            "hooks": [
+              {
+                "lib": "libbackup.so",
+                "offset": 4612,
+                "orig_hex": "80b584b002af07f108034ff0ff32",
+                "handler_sym": "rlcd_hook_backup_read"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "rlcd_resume_word",
+                "lib": "libbackup.so",
+                "value": 4627
+              },
+              {
+                "symbol": "rlcd_get_mount_word",
+                "lib": "",
+                "value": 0
+              },
+              {
+                "symbol": "rlcd_get_panel_word",
+                "lib": "",
+                "value": 0
+              },
+              {
+                "symbol": "rlcd_set_fps_word",
+                "lib": "",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "oril_b8": 1684630656,
+            "oril_bc": 773172,
+            "hooks": [
+              {
+                "lib": "libbackup.so",
+                "offset": 4612,
+                "orig_hex": "80b584b002af07f108034ff0ff32",
+                "handler_sym": "rlcd_hook_backup_read"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "rlcd_resume_word",
+                "lib": "libbackup.so",
+                "value": 4627
+              },
+              {
+                "symbol": "rlcd_get_mount_word",
+                "lib": "",
+                "value": 0
+              },
+              {
+                "symbol": "rlcd_get_panel_word",
+                "lib": "",
+                "value": 0
+              },
+              {
+                "symbol": "rlcd_set_fps_word",
+                "lib": "",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "oril_b8": 1683692032,
+            "oril_bc": 822044,
+            "hooks": [
+              {
+                "lib": "libbackup.so",
+                "offset": 4612,
+                "orig_hex": "80b584b002af07f108034ff0ff32",
+                "handler_sym": "rlcd_hook_backup_read"
+              }
+            ],
+            "word_patches": [
+              {
+                "symbol": "rlcd_resume_word",
+                "lib": "libbackup.so",
+                "value": 4627
+              },
+              {
+                "symbol": "rlcd_get_mount_word",
+                "lib": "viewUnified2.so",
+                "value": 3427313
+              },
+              {
+                "symbol": "rlcd_get_panel_word",
+                "lib": "viewUnified2.so",
+                "value": 3538293
+              },
+              {
+                "symbol": "rlcd_set_fps_word",
+                "lib": "viewUnified2.so",
+                "value": 4483769
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "ilce_6400": {
+      "defines": [],
+      "bss": 32,
+      "hooks": [
+        "0x0401f204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400.txt",
+      "test_modules": [
+        [
+          "{python}",
+          "mods/rear_lcd_60fps/test_mod_v2_unicorn.py",
+          "{mod}",
+          "--target",
+          "{target}"
+        ]
+      ]
+    },
+    "ilce_6400a": {
+      "defines": [
+        "-DTARGET_ILCE6400A=1"
+      ],
+      "bss": 32,
+      "hooks": [
+        "0x0405c204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce6400a.txt",
+      "test_modules": [
+        [
+          "{python}",
+          "mods/rear_lcd_60fps/test_mod_v2_unicorn.py",
+          "{mod}",
+          "--target",
+          "{target}"
+        ]
+      ]
+    },
+    "ilce_7m3": {
+      "defines": [
+        "-DTARGET_ILCE7M3=1"
+      ],
+      "bss": 36,
+      "hooks": [
+        "0x040b5204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7m3.txt"
+    },
+    "ilce_7c_203": {
+      "defines": [
+        "-DTARGET_A7C_203=1"
+      ],
+      "bss": 36,
+      "hooks": [
+        "0x040b5204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+    },
+    "ilce_7rm4a": {
+      "defines": [
+        "-DTARGET_ILCE7RM4A=1"
+      ],
+      "bss": 32,
+      "hooks": [
+        "0x04031204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7rm4a.txt"
+    },
+    "ilce_6100": {
+      "defines": [
+        "-DTARGET_A6100=1"
+      ],
+      "bss": 32,
+      "hooks": [
+        "0x0401f204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
+      ],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_a6100.txt"
+    }
+  }
+}
