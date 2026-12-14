@@ -114,15 +114,6 @@ int raise(int sig) {
 #define MLV2_SHIM_SLOT_OFF  0x2800u
 
 /* Phase 3B Hybrid Native .uxc HUD Badge constants (E9905 + mods/film_sims/uxc/filmsim_hud_patch.json). */
-#define FS_UXC_STLREC_GRP    0x0004u
-#define FS_UXC_STLREC_LAY    0x7e008000u
-#define FS_UXC_MOVREC_GRP    0x001du
-#define FS_UXC_MOVREC_LAY    0x7e03a006u
-#define FS_UXC_BADGE_PANEL   0x53460001u
-#define FS_UXC_BADGE_LABEL   0x53460002u
-#define FS_UXC_GEN_LABEL_OFF 0x1d8u /* LayoutableWidgetBaseCustom -> embedded GEN_Label (E9905) */
-#define FS_WGT_MODE_SHOW     2
-#define FS_WGT_MODE_HIDE     3
 
 typedef int      (*fs_bus_ev_cb_t)(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user);
 typedef void     (*fs_bus_render_cb_t)(void *cmd, const void *records, int count, uint32_t phase, void *user);
@@ -326,10 +317,7 @@ struct live_ext {
     int32_t  ppf_hdl;
     int32_t  touch_hdl;
     uint8_t  bus_subscribed;
-    uint8_t  uxc_badge_active;
-    uint8_t  uxc_badge_visible;
-    uint8_t  uxc_pad;
-    char     uxc_last_text[20];
+    uint8_t  bus_pad[23];
 };
 _Static_assert(sizeof(struct live_state) + sizeof(struct live_ext) <= 384, "state + ext fits 384-byte bss");
 
@@ -2702,133 +2690,17 @@ static void render_all_targets(volatile struct live_state *s, int mode) {
     s->osd_dirty = 0u;
 }
 
-static void format_uxc_badge_text(const volatile struct live_state *s, char *out, uint32_t cap) {
-    uint32_t pos = 0u;
-    if (s->active_pipe == LIVE_PIPE_OTHER_PP) {
-        const char *msg = "PP BYP";
-        while (*msg && pos + 1u < cap) out[pos++] = *msg++;
-        out[pos] = '\0';
-        return;
-    }
-    uint32_t idx = s->idx;
-    if (idx == 0u || idx >= LP->n_presets) {
-        const char *msg = (s->active_pipe == LIVE_PIPE_PP8) ? "P8 S-LOG3" : "FILM SIM";
-        while (*msg && pos + 1u < cap) out[pos++] = *msg++;
-        out[pos] = '\0';
-        return;
-    }
-    if (idx >= 10u && pos + 1u < cap) out[pos++] = (char)('0' + (idx / 10u));
-    if (pos + 1u < cap) out[pos++] = (char)('0' + (idx % 10u));
-    if (pos + 1u < cap) out[pos++] = ' ';
-    char nm[16];
-    copy_slot_name(idx, nm, sizeof(nm));
-    for (uint32_t i = 0u; nm[i] && pos + 1u < cap; i++) out[pos++] = nm[i];
-    out[pos] = '\0';
-}
-
-/* Phase 3B Hybrid Native .uxc HUD Badge: returns 1 when FS_BADGE_LABEL (0x53460002) is active
- * in the current view (caller skips software collapsed-badge blit), or 0 for software fallback. */
-static int uxc_badge_sync(volatile struct live_state *s, volatile struct live_ext *ext, int show) {
-    fs_bus_api_t *bus = live_cached_bus(s);
-    if (!bus || !(bus->caps & MLV2_BUS_CAP_UXC) ||
-        !bus->get_widget || !bus->set_label_text || !bus->set_widget_mode) {
-        ext->uxc_badge_active = 0u;
-        return 0;
-    }
-    /* Verified LG_viewmovierecpatch (0xe69ef748) & LG_viewstlrec (0xcd53a632) DISP layout IDs
-     * from viewUnified2.so (plus legacy archive-index entries for unit-test compatibility).
-     * UI-thread-only: NEVER call uxc_badge_sync from render_end or ppf_submit threads. */
-    static const uint32_t k_uxc_grps[18] = {
-        0xe69ef748u, 0xe69ef748u, 0xe69ef748u, 0xe69ef748u,
-        0xe69ef748u, 0xe69ef748u, 0xe69ef748u, 0xe69ef748u,
-        0xcd53a632u, 0xcd53a632u, 0xcd53a632u, 0xcd53a632u,
-        0xcd53a632u, 0xcd53a632u, 0xcd53a632u, 0xcd53a632u,
-        FS_UXC_STLREC_GRP, FS_UXC_MOVREC_GRP,
-    };
-    static const uint32_t k_uxc_lays[18] = {
-        0xc6aa2239u, 0xd1603563u, 0x8b8467ecu, 0xa763ef64u,
-        0x3228286bu, 0xe6f50c01u, 0xa0afee14u, 0x861fc008u,
-        0xf84c57e5u, 0xf7f44f5au, 0x6a5e4c4cu, 0x4dd647b8u,
-        0xaa6fadb2u, 0xa7ee6d26u, 0x58d193eeu, 0x254f98e2u,
-        FS_UXC_STLREC_LAY, FS_UXC_MOVREC_LAY,
-    };
-    uint32_t err = ~0u;
-    uint32_t grp = 0u;
-    uint32_t lay = 0u;
-    void *lbl = (void *)0;
-    for (uint32_t i = 0u; i < 18u; i++) {
-        err = ~0u;
-        void *cand = bus->get_widget(k_uxc_grps[i], k_uxc_lays[i], FS_UXC_BADGE_LABEL, &err);
-        if (cand && !err) {
-            grp = k_uxc_grps[i];
-            lay = k_uxc_lays[i];
-            lbl = cand;
-            break;
-        }
-    }
-    if (!lbl || err) {
-        ext->uxc_badge_active = 0u;
-        return 0;
-    }
-    if ((ext->ppf_logged_mask & 0x10u) == 0u) {
-        ext->ppf_logged_mask |= 0x10u;
-        log_line("uxc_hit", lay);
-    }
-    uint32_t perr = ~0u;
-    void *pnl = bus->get_widget(grp, lay, FS_UXC_BADGE_PANEL, &perr);
-    if (perr) pnl = (void *)0;
-    if (show) {
-        char txt[20];
-        format_uxc_badge_text(s, txt, sizeof(txt));
-        int same = 1;
-        for (uint32_t i = 0u; i < sizeof(txt); i++) {
-            if (ext->uxc_last_text[i] != txt[i]) { same = 0; break; }
-            if (txt[i] == '\0') break;
-        }
-        if (!same) {
-            /* E9905: class 0x76f0b37a wraps embedded GEN_Label at +0x1d8. */
-            bus->set_label_text((void *)((uintptr_t)lbl + FS_UXC_GEN_LABEL_OFF), txt);
-            for (uint32_t i = 0u; i < sizeof(txt); i++) {
-                ext->uxc_last_text[i] = txt[i];
-                if (txt[i] == '\0') break;
-            }
-        }
-        if (ext->uxc_badge_visible != 1u) {
-            if (pnl) bus->set_widget_mode(pnl, FS_WGT_MODE_SHOW);
-            bus->set_widget_mode(lbl, FS_WGT_MODE_SHOW);
-            ext->uxc_badge_visible = 1u;
-        }
-    } else {
-        if (ext->uxc_badge_visible != 0u) {
-            if (pnl) bus->set_widget_mode(pnl, FS_WGT_MODE_HIDE);
-            bus->set_widget_mode(lbl, FS_WGT_MODE_HIDE);
-            ext->uxc_badge_visible = 0u;
-        }
-    }
-    ext->uxc_badge_active = 1u;
-    return 1;
-}
-
 static void draw_banner(volatile struct live_state *s) {
     if (!is_live_view_active(s, 1)) return;
-    uxc_badge_sync(s, live_ext_ptr(s), 0);
     render_all_targets(s, 0);
 }
 
 static void draw_corner_badge(volatile struct live_state *s) {
     if (!is_live_view_active(s, 1)) return;
-    volatile struct live_ext *ext = live_ext_ptr(s);
-    int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
-    if (uxc_badge_sync(s, ext, 1) && !cal_active) {
-        /* Native .uxc badge owns the collapsed pill: clear any old expanded ribbon only. */
-        render_all_targets(s, 1);
-        return;
-    }
     render_all_targets(s, 2);
 }
 
 static void clear_banner(volatile struct live_state *s) {
-    uxc_badge_sync(s, live_ext_ptr(s), 0);
     render_all_targets(s, 1);
 }
 
@@ -2897,14 +2769,6 @@ static void live_ppf_body(void *job) {
     }
     int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
     int mode = (armed == LIVE_ARMED) ? 0 : 3;
-    int native_badge = (mode == 3 && ext->uxc_badge_active != 0u);
-    if (mode == 3 && native_badge && !cal_active) {
-        /* Phase 3B: skip software collapsed-badge blit while native .uxc badge is active. */
-        ext->ppf_painted_pa = dst_pa;
-        ext->ppf_hook_seen = 1u;
-        live_unlock(s);
-        return;
-    }
     uint32_t src_va = ((uint32_t (*)(uint32_t))(uintptr_t)pa_to_va_fn)(src_pa);
     if (src_va < 0x00100000u || (src_va & 3u) != 0u) {
         live_unlock(s);
@@ -3005,14 +2869,7 @@ static void live_render_body(void *cmd, const void *records, int count) {
         uint32_t n_presets = LP->n_presets;
         volatile struct live_ext *ext = live_ext_ptr(s);
         if (allow && n_presets >= 2u && n_presets <= (uint32_t)LIVE_MAX_SLOTS && s->idx < n_presets) {
-            int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
             int mode = (armed == LIVE_ARMED) ? 0 : 3;
-            int native_badge = (mode == 3 && ext->uxc_badge_active != 0u);
-            if (mode == 3 && native_badge && !cal_active) {
-                /* Phase 3B: skip software collapsed-badge blitting while native .uxc badge is active. */
-                live_unlock(s);
-                return;
-            }
             uint32_t pa_a = active_osd_a_pa(s);
             uint32_t pa_b = active_osd_b_pa(s);
             uint32_t va_a = s->osd_a;
@@ -3423,10 +3280,7 @@ static int live_handle_event(uint32_t id) {
                     }
                 }
                 if (!s->render_hook_seen) {
-                    int cal_on = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
-                    if (!uxc_badge_sync(s, ext, 1) || cal_on) {
-                        render_all_targets(s, 3);
-                    }
+                    render_all_targets(s, 3);
                 }
             }
             if (s->swallow_enter_rel && nav == LK_ENTER_REL) {
@@ -3616,9 +3470,6 @@ static void live_bus_unsubscribe_all(volatile struct live_ext *ext) {
     ext->ppf_hdl = 0;
     ext->touch_hdl = 0;
     ext->bus_subscribed = 0u;
-    ext->uxc_badge_active = 0u;
-    ext->uxc_badge_visible = 0u;
-    ext->uxc_last_text[0] = '\0';
 }
 
 static int live_bus_subscribe_all(volatile struct live_ext *ext, fs_bus_api_t *bus) {

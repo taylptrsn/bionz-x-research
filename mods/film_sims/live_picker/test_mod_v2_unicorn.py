@@ -3271,7 +3271,7 @@ class TestMlBusApiAndNativeUxcBadge(unittest.TestCase):
         self.assertEqual(h.state_u32(20), 0, "KEY_POWER_OFF must disarm")
         self.assertEqual(h.state_u32(32), 0, "KEY_POWER_OFF must reset idx to Stock")
         self.assertIn("power_off_disarm", "".join(h.log))
-        self.assertEqual(h.uxc_mode_calls[-2:], [(pnl_ptr, FS_WGT_MODE_HIDE), (lbl_ptr, FS_WGT_MODE_HIDE)])
+        self.assertEqual(h.uxc_mode_calls, [])
 
     def test_bus_oril_and_live_view_delegation(self):
         # 1. Matching bus_oril_info avoids /dev/mem ORIL_PA mapping completely.
@@ -3301,75 +3301,25 @@ class TestMlBusApiAndNativeUxcBadge(unittest.TestCase):
         self.assertIn(f"oril_want_bc {ORIL_BC:08x}", log)
         self.assertIn("oril_tgt 00000001", log)
 
-    def test_phase3b_native_uxc_badge_updates_and_skips_software_blit(self):
-        for grp, lay, label in (
-            (FS_UXC_STLREC_GRP, FS_UXC_STLREC_LAY, "viewStlrec"),
-            (FS_UXC_MOVREC_GRP, FS_UXC_MOVREC_LAY, "viewmovierecpatch"),
-        ):
-            with self.subTest(view=label):
-                h = self._harness()
-                lbl_ptr, pnl_ptr = 0x55001000, 0x55002000
-                h.uxc_widgets[(grp, lay, FS_UXC_BADGE_LABEL)] = lbl_ptr
-                h.uxc_widgets[(grp, lay, FS_UXC_BADGE_PANEL)] = pnl_ptr
-                h.live_life(1)
-
-                # Exit menu -> collapsed badge runs via native .uxc widget, skipping software blit!
-                h.m.mem_write(OSD_VA_A, bytes(0x96000))
-                h.m.mem_write(OSD_VA_B, bytes(0x96000))
-                h.event(KEY_MENU_EVENT)
-                self.assertTrue(h.uxc_label_calls, "set_label_text must be called")
-                self.assertEqual(
-                    h.uxc_label_calls[-1],
-                    (lbl_ptr + FS_UXC_GEN_LABEL_OFF, "FILM SIM"),
-                    "E9905: must pass lbl + 0x1d8 (embedded GEN_Label)",
-                )
-                self.assertEqual(h.uxc_mode_calls[-2:], [(pnl_ptr, FS_WGT_MODE_SHOW), (lbl_ptr, FS_WGT_MODE_SHOW)])
-
-                # Render hook while collapsed with native badge active MUST skip software collapsed pill blit
-                # AND must NEVER invoke WidgetLayouter / set_label_text / set_widget_mode on the render thread!
-                n_lbl_before = len(h.uxc_label_calls)
-                n_mod_before = len(h.uxc_mode_calls)
-                h.render(OSD_A_PA)
-                self.assertEqual(len(h.uxc_label_calls), n_lbl_before, "render thread must not call set_label_text")
-                self.assertEqual(len(h.uxc_mode_calls), n_mod_before, "render thread must not call set_widget_mode")
-                pill_at = OSD_VA_A + (434 * 640 + 10) * 2
-                self.assertEqual(struct.unpack("<H", h.m.mem_read(pill_at, 2))[0], 0x0000,
-                                 "software collapsed pill must be skipped while native .uxc badge is active")
-
-                # Open expanded ribbon -> native badge hides, expanded software ribbon draws cleanly!
-                self.assertEqual(h.call_touch(1, 40, 454, 40, 454), 1)
-                self.assertEqual(h.state_u32(20), 1)
-                self.assertEqual(h.uxc_mode_calls[-2:], [(pnl_ptr, FS_WGT_MODE_HIDE), (lbl_ptr, FS_WGT_MODE_HIDE)])
-                hero_at = OSD_VA_A + (222 * 640 + 204) * 2
-                self.assertNotEqual(struct.unpack("<H", h.m.mem_read(hero_at, 2))[0], 0x0000,
-                                    "expanded ribbon must still draw via render_bus/OSD")
-
-                # Swipe to slot 1 (Acros) + lock -> native badge updates text to "1 Acros" & re-shows, ribbon cleared!
-                self.assertEqual(h.call_touch(1, 400, 244, 300, 244), 1)
-                self.assertEqual(h.call_touch(1, 318, 244, 318, 244), 1)
-                self.assertEqual(h.uxc_label_calls[-1], (lbl_ptr + FS_UXC_GEN_LABEL_OFF, "1 Acros"))
-                self.assertEqual(h.uxc_mode_calls[-2:], [(pnl_ptr, FS_WGT_MODE_SHOW), (lbl_ptr, FS_WGT_MODE_SHOW)])
-                self.assertEqual(struct.unpack("<H", h.m.mem_read(hero_at, 2))[0], 0x0000)
-                self.assertEqual(struct.unpack("<H", h.m.mem_read(pill_at, 2))[0], 0x0000)
-
-                # Turning OFF hides native badge cleanly before unsubscribe.
-                h.live_life(0)
-                self.assertEqual(h.uxc_mode_calls[-2:], [(pnl_ptr, FS_WGT_MODE_HIDE), (lbl_ptr, FS_WGT_MODE_HIDE)])
-
-    def test_phase3b_native_uxc_badge_falls_back_to_software_when_missing(self):
-        for caps in (MLV2_BUS_CAP_ALL, MLV2_BUS_CAP_ALL & ~MLV2_BUS_CAP_UXC):
-            with self.subTest(caps=hex(caps)):
-                h = self._harness()
-                h.set_bus_caps(caps)
-                h.live_life(1)
-                h.m.mem_write(OSD_VA_A, bytes(0x96000))
-                h.event(KEY_MENU_EVENT)
-                h.render(OSD_A_PA)
-                pill_at = OSD_VA_A + (434 * 640 + 10) * 2
-                self.assertNotEqual(struct.unpack("<H", h.m.mem_read(pill_at, 2))[0], 0x0000,
-                                    "software collapsed pill must blit when get_widget==NULL or !(caps & UXC)")
-                self.assertEqual(h.uxc_label_calls, [])
-                self.assertEqual(h.uxc_mode_calls, [])
+    def test_software_badge_never_calls_widget_layouter(self):
+        """FilmSimulations v3 stays on the software pill + BUS1 ribbon and never mutates live UXC widgets."""
+        h = self._harness()
+        h.uxc_widgets[(FS_UXC_STLREC_GRP, FS_UXC_STLREC_LAY, FS_UXC_BADGE_LABEL)] = 0x55001000
+        h.uxc_widgets[(FS_UXC_MOVREC_GRP, FS_UXC_MOVREC_LAY, FS_UXC_BADGE_LABEL)] = 0x55001000
+        h.live_life(1)
+        h.m.mem_write(OSD_VA_A, bytes(0x96000))
+        h.m.mem_write(OSD_VA_B, bytes(0x96000))
+        h.event(KEY_MENU_EVENT)
+        h.render(OSD_A_PA)
+        pill_at = OSD_VA_A + (434 * 640 + 10) * 2
+        self.assertNotEqual(struct.unpack("<H", h.m.mem_read(pill_at, 2))[0], 0x0000,
+                            "software collapsed pill must blit cleanly on render_bus")
+        self.assertEqual(h.call_touch(1, 40, 454, 40, 454), 1)
+        self.assertEqual(h.call_touch(1, 400, 244, 300, 244), 1)
+        self.assertEqual(h.call_touch(1, 318, 244, 318, 244), 1)
+        h.live_life(0)
+        self.assertEqual(h.uxc_label_calls, [], "must never call set_label_text on live UXC widgets")
+        self.assertEqual(h.uxc_mode_calls, [], "must never call set_widget_mode on live UXC widgets")
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
