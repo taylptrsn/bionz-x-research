@@ -130,6 +130,8 @@ def main():
         raise SystemExit("--core does not contain the reload request path; it is not reload-capable")
     if core is not None and (smod_meta.has_targets or smod_meta.has_excl) and b"oril_id" not in core:
         raise SystemExit(f"{a.mod.name} requires a TGT1/EXC1-capable core.bin (oril_id)")
+    if core is not None and any(aux for _b8, _bc, aux in smod_meta.target_orils) and b"tgt_aux_nomatch" not in core:
+        raise SystemExit(f"{a.mod.name} requires a TGT1-aux-capable core.bin (tgt_aux_nomatch)")
 
     from tools.camera_debugger import OP_EXEC, connect
     from tools.camera_transport import push_atomic, timed_step

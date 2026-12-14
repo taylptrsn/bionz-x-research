@@ -379,12 +379,14 @@ def inspect_remote_core(
     local_can_upgrade = bool(
         local_mlv2_status and local_mlv2_status.get("available") and local_mlv2_status.get("tgt1_capable")
     )
+    local_aux = bool(local_mlv2_status and local_mlv2_status.get("aux_capable"))
     if core_bytes is None:
         outdated = bool(isinstance(core_init, int) and core_init < 6)
         return {
             "remote_core_sha256": None,
             "remote_core_bytes": 0,
             "remote_core_tgt1_capable": None,
+            "remote_core_aux_capable": None,
             "remote_core_excl_capable": None,
             "remote_core_reload_capable": None,
             "remote_core_outdated": outdated,
@@ -396,10 +398,14 @@ def inspect_remote_core(
         }
 
     tgt1_cap = b"oril_id" in core_bytes
+    aux_cap = b"tgt_aux_nomatch" in core_bytes
     excl_cap = tgt1_cap and b"ctx_v4_migrated" in core_bytes
     reload_cap = RELOAD_MARKER in core_bytes
-    outdated = (not tgt1_cap) or (isinstance(core_init, int) and core_init < 6)
-    if tgt1_cap and excl_cap:
+    outdated = ((not tgt1_cap) or (isinstance(core_init, int) and core_init < 6)
+                or (local_aux and not aux_cap))
+    if tgt1_cap and excl_cap and aux_cap:
+        label = "MLv2 build-6+ (TGT1+aux)"
+    elif tgt1_cap and excl_cap:
         label = "MLv2 build-6+ (TGT1)"
     elif tgt1_cap:
         label = "MLv2 (TGT1)"
@@ -411,6 +417,7 @@ def inspect_remote_core(
         "remote_core_sha256": _sha256_bytes(core_bytes),
         "remote_core_bytes": len(core_bytes),
         "remote_core_tgt1_capable": tgt1_cap,
+        "remote_core_aux_capable": aux_cap,
         "remote_core_excl_capable": excl_cap,
         "remote_core_reload_capable": reload_cap,
         "remote_core_outdated": outdated,
@@ -1807,6 +1814,11 @@ class CameraService:
                         f"{fname_gate} requires an EXC1-capable Mod Loader v2 core; "
                         "update Mod Loader v2 before installing this mod."
                     )
+                if any(aux for _b8, _bc, aux in gate_info.target_orils) and not verified_mlv2.get("aux_capable"):
+                    raise RuntimeError(
+                        f"{fname_gate} requires a TGT1-aux-capable Mod Loader v2 core (tgt_aux_nomatch); "
+                        "update Mod Loader v2 before installing this mod."
+                    )
 
             # Push newly added mods (and updated mods when loader is not yet active or SMOD v1).
             to_push = list(plan["mods_to_add"])
@@ -2417,7 +2429,7 @@ class CameraService:
                             "has_reloc": info.has_reloc,
                             "has_submenu": info.has_submenu,
                             "has_excl": info.has_excl,
-                            "targets_count": len(info.targets),
+                            "targets_count": info.targets_count,
                         }
                 except Exception as exc:
                     entry["error"] = f"{type(exc).__name__}: {exc}"

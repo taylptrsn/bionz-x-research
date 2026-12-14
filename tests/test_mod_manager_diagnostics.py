@@ -70,7 +70,7 @@ class TestSupportBundleAndUpgradePlan(unittest.TestCase):
             mlv2_dir = tmp_path / "mlv2"
             meta = _create_fake_mlv2_dir(mlv2_dir, reload_capable=True)
             import hashlib
-            core_v6 = b"MLCR\x00/tmp_bt/mlv2/reload\x00oril_id\x00ctx_v4_migrated\x00" + b"\x00" * 256
+            core_v6 = b"MLCR\x00/tmp_bt/mlv2/reload\x00oril_id\x00ctx_v4_migrated\x00tgt_aux_nomatch\x00" + b"\x00" * 256
             (mlv2_dir / "core.bin").write_bytes(core_v6)
             bjson = json.loads((mlv2_dir / "build.json").read_text(encoding="utf-8"))
             bjson["core"]["sha256"] = hashlib.sha256(core_v6).hexdigest()

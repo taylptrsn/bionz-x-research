@@ -237,6 +237,21 @@ install_mod_payload() {
             echo "PUSH_ERR empty" > "$stage/push_res"
             return 1
             ;;
+        core.bin)
+            if [ "$src_mode" = "chunks" ]; then
+                "$bb" cat "$stage"/u[0-9][0-9][0-9] > "$stage/.core.bin.part" 2>/dev/null
+            else
+                "$bb" cp -f "$src_file" "$stage/.core.bin.part" 2>/dev/null
+            fi
+            if [ -s "$stage/.core.bin.part" ]; then
+                "$bb" mv -f "$stage/.core.bin.part" "$stage/core.bin"
+                echo "PUSH_OK core.bin" > "$stage/push_res"
+                return 0
+            fi
+            "$bb" rm -f "$stage/.core.bin.part"
+            echo "PUSH_ERR empty" > "$stage/push_res"
+            return 1
+            ;;
         *)
             echo "PUSH_ERR not_mod" > "$stage/push_res"
             return 1

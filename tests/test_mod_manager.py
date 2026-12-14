@@ -90,7 +90,7 @@ def _create_fake_mlv2_dir(
     path.mkdir(parents=True, exist_ok=True)
     core = b"MLCR" + (b"/tmp_bt/mlv2/reload\x00" if reload_capable else b"\x00" * 24)
     if tgt1_capable:
-        core += b"oril_id\x00ctx_v4_migrated\x00"
+        core += b"oril_id\x00ctx_v4_migrated\x00tgt_aux_nomatch\x00"
     entries = (0x05662A19, 0x05662A69, 0x05662A79)
     req = struct.pack("<4I3I2I", 0x5132484D, 2, 0x05662760, 912, *entries, 0x12345678, 0)
     guard = b"GUARDARM"
@@ -1116,7 +1116,7 @@ class TestGuiBridgeAndWebServer(unittest.TestCase):
 
 def _create_fake_mlv2_a6400a_dir(path: Path) -> dict[str, object]:
     path.mkdir(parents=True, exist_ok=True)
-    core = b"MLCR/tmp_bt/mlv2/reload\x00A6400A" + b"oril_id\x00ctx_v4_migrated\x00"
+    core = b"MLCR/tmp_bt/mlv2/reload\x00A6400A" + b"oril_id\x00ctx_v4_migrated\x00tgt_aux_nomatch\x00"
     entries = (0x05D76B15, 0x05D76B65, 0x05D76B75)
     req = struct.pack("<4I3I2I", 0x5132484D, 2, 0x05D76800, 1028, *entries, 0x707BBA7F, 0)
     (path / "core.bin").write_bytes(core)
@@ -2920,7 +2920,7 @@ class TestAuditP0P1Fixes(unittest.TestCase):
             art_dir = root / "artifacts" / "tests" / "mlv2-layout-build-6"
             for d, core_bytes in (
                 (cache_dir, b"MLCR" + b"\x00" * 64),
-                (art_dir, b"MLCR" + b"oril_id\x00ctx_v4_migrated\x00" + b"\x00" * 40),
+                (art_dir, b"MLCR" + b"oril_id\x00ctx_v4_migrated\x00tgt_aux_nomatch\x00" + b"\x00" * 40),
             ):
                 d.mkdir(parents=True)
                 req = struct.pack("<4I3I", 0x5132484D, 2, 0x05662800, 1024, 0x05662801, 0x05662805, 0x05662809) + b"\x00" * 8
@@ -2980,7 +2980,7 @@ class TestAuditP0P1Fixes(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             prepare_mod_payload(fs_mod, auto_on=False, use_gzip=False, core_bytes=b"old_core_without_tgt1")
         name, payload = prepare_mod_payload(
-            fs_mod, auto_on=False, use_gzip=False, core_bytes=b"oril_id"
+            fs_mod, auto_on=False, use_gzip=False, core_bytes=b"oril_id tgt_aux_nomatch"
         )
         self.assertEqual(name, "FilmSimulations.mod")
         self.assertGreater(len(payload), 0)

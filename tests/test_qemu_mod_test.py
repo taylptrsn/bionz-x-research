@@ -79,6 +79,7 @@ class TestQemuModTest(unittest.TestCase):
                     "available": True,
                     "tgt1_capable": True,
                     "excl_capable": True,
+                    "aux_capable": True,
                 },
             ):
                 res = qemu_mod_test.preflight_mod_inputs([mtf], loader_dir=loader_dir)

@@ -94,6 +94,7 @@ def preflight_mod_inputs(
     parsed_mods: list[dict[str, Any]] = []
     expect_tgt1 = False
     expect_excl = False
+    expect_aux = False
     for mod_path in mod_paths:
         path = Path(mod_path)
         if not path.is_file():
@@ -101,6 +102,7 @@ def preflight_mod_inputs(
         info = parse_smod(path.read_bytes(), filename=path.name)
         expect_tgt1 = expect_tgt1 or bool(info.has_targets)
         expect_excl = expect_excl or bool(info.has_excl)
+        expect_aux = expect_aux or any(aux for _b8, _bc, aux in info.target_orils)
         parsed_mods.append(
             {
                 "path": str(path),
@@ -128,11 +130,16 @@ def preflight_mod_inputs(
             raise ValueError(
                 f"Refusing EXC1 .mod with non-EXC1-capable loader at {loader_dir}"
             )
+        if expect_aux and not loader_info.get("aux_capable"):
+            raise ValueError(
+                f"Refusing TGT1-aux .mod with non-aux-capable loader at {loader_dir} (tgt_aux_nomatch)"
+            )
 
     return {
         "mods": parsed_mods,
         "expect_tgt1": expect_tgt1,
         "expect_excl": expect_excl,
+        "expect_aux": expect_aux,
         "loader": loader_info,
     }
 
