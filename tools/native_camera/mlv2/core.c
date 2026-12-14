@@ -1634,7 +1634,16 @@ static void enable_loaded(Mod *m) { enable_loaded_arg(m, 1); }
 static void toggle_arg(Mod *m, int on_arg) {
     if (!m->enabled) {
         if (m->invalid) return;
-        if (m->stale) { m->invalid = 1; return; }
+        if (m->stale) {
+            Ctx *c = ctx_get();
+            Mod *n = c ? &c->tmp : 0;
+            if (!c || !parse_mod(c, m->path, n) || n->invalid) { m->invalid = 1; return; }
+            ml_memcpy(n->folder, m->folder, sizeof(n->folder));
+            preserve_sub_vals(m, n);
+            n->addr = 0;
+            n->map_size = 0;
+            ml_memcpy(m, n, sizeof(Mod));
+        }
         for (uint32_t h = 0; h < m->hook_count; h++)
             if (ml_memcmp((void *)m->hooks[h].target, m->hooks[h].orig, m->hooks[h].size)) {
                 ml_log("tgl_err", 2u);   /* target bytes differ: another patch is present */
@@ -1754,22 +1763,43 @@ static void reload_mod(Ctx *c, const char *name) {
     reload_result("reload_ok", m->addr);
 }
 
-/* Consume a pending reload request. Returns 1 if one was present. */
+/* Consume pending reload request(s) (one .mod filename per line). Returns 1 if a file was present. */
 static int process_reload(Ctx *c) {
     int fd = ml_open(MLV2_RELOAD_REQ, ML_O_RDONLY);
     if (fd < 0) return 0;
-    char name[48];
-    ml_memset(name, 0, sizeof(name));
-    int n = ml_read(fd, name, sizeof(name) - 1u);
+    char buf[256];
+    ml_memset(buf, 0, sizeof(buf));
+    int n = ml_read(fd, buf, sizeof(buf) - 1u);
     ml_close(fd);
     if (ml_unlink(MLV2_RELOAD_REQ) < 0) { reload_result("reload_err_unlink", 0); return 1; }
-    int bad = n <= 0;
-    for (int k = 0; k < n && !bad; k++) {
-        if (name[k] == '\n' || name[k] == '\r') { name[k] = 0; break; }
-        if (name[k] == '/' || name[k] < ' ') bad = 1;
+    if (n <= 0) { reload_result("reload_err_request", (uint32_t)n); return 1; }
+    int pos = 0, any = 0;
+    while (pos < n) {
+        while (pos < n && (buf[pos] == '\n' || buf[pos] == '\r')) pos++;
+        if (pos >= n) break;
+        int start = pos, bad = 0;
+        while (pos < n && buf[pos] != '\n' && buf[pos] != '\r') {
+            if (buf[pos] == '/' || buf[pos] < ' ') bad = 1;
+            pos++;
+        }
+        int len = pos - start;
+        char name[48];
+        if (bad || len <= 0 || len >= (int)sizeof(name)) {
+            reload_result("reload_err_request", (uint32_t)len);
+            any = 1;
+            continue;
+        }
+        ml_memcpy(name, buf + start, (uint32_t)len);
+        name[len] = 0;
+        if (!ends_with_mod(name)) {
+            reload_result("reload_err_request", (uint32_t)len);
+            any = 1;
+            continue;
+        }
+        reload_mod(c, name);
+        any = 1;
     }
-    if (bad || !ends_with_mod(name)) { reload_result("reload_err_request", (uint32_t)n); return 1; }
-    reload_mod(c, name);
+    if (!any) reload_result("reload_err_request", (uint32_t)n);
     return 1;
 }
 

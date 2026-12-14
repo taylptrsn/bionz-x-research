@@ -1203,6 +1203,57 @@ class TestMlBusApiUnicorn(unittest.TestCase):
         self.assertEqual(bytes(h61.m.mem_read(h61.ev_va, 12)), ORIG_EV)
 
 
+    def test_stale_mod_toggle_off_then_on_reparses_instead_of_err(self) -> None:
+        """Re-enabling a disabled stale (ON*) mod in the same MENU session re-parses the new file."""
+        mod_v1 = _pack_smod_v2_bus_mod("TouchMod", b"\x70\x47\x00\xbf\x70\x47\x00\xbf", flags=0)
+        mod_v2 = _pack_smod_v2_bus_mod("TouchMod", b"\x70\x47\x00\xbf\x00\xbf\x70\x47", flags=0)
+        fnv_v2 = f"{fnv1a_32(b'\x70\x47\x00\xbf\x00\xbf\x70\x47'):08x}"
+        h = BusHarness(
+            self._builds["a7c_203"],
+            "a7c_203",
+            files={"/tmp_bt/mods/TouchMod.mod": mod_v1},
+        )
+        h.open_menu()
+        h.press_item(0)  # Enable v1
+        # Overwrite file on disk without reload request -> next MENU marks it stale (ON*).
+        h.files["/tmp_bt/mods/TouchMod.mod"] = mod_v2
+        h.open_menu()
+        h.log.clear()
+        h.press_item(0)  # Toggle OFF while stale
+        self.assertTrue(any(l.startswith("mod_off ") for l in h.log))
+        h.log.clear()
+        h.press_item(0)  # Toggle back ON in same MENU session -> must re-parse & load v2, not ERR!
+        self.assertTrue(any(l.startswith("mod_on ") for l in h.log), h.log)
+        self.assertIn(f"mod_fnv {fnv_v2}", h.log)
+        self.assertFalse(any(l.startswith("tgl_err ") for l in h.log), h.log)
+
+    def test_multiline_reload_request_reloads_all_queued_mods(self) -> None:
+        """Multi-line /tmp_bt/mlv2/reload reloads every queued mod in one MENU open."""
+        a_v1 = _pack_smod_v2_bus_mod("ModA", b"\x70\x47\x00\xbf\x70\x47\x00\xbf", flags=0)
+        a_v2 = _pack_smod_v2_bus_mod("ModA", b"\x70\x47\x00\xbf\x00\xbf\x70\x47", flags=0)
+        b_v1 = _pack_smod_v2_bus_mod("ModB", b"\x70\x47\x00\xbf\x70\x47\x00\xbf", flags=0)
+        b_v2 = _pack_smod_v2_bus_mod("ModB", b"\x00\xbf\x70\x47\x70\x47\x00\xbf", flags=0)
+        fnv_a2 = f"{fnv1a_32(b'\x70\x47\x00\xbf\x00\xbf\x70\x47'):08x}"
+        fnv_b2 = f"{fnv1a_32(b'\x00\xbf\x70\x47\x70\x47\x00\xbf'):08x}"
+        h = BusHarness(
+            self._builds["a7c_203"],
+            "a7c_203",
+            files={"/tmp_bt/mods/ModA.mod": a_v1, "/tmp_bt/mods/ModB.mod": b_v1},
+        )
+        h.open_menu()
+        h.press_item(0)
+        h.press_item(1)
+        h.files["/tmp_bt/mods/ModA.mod"] = a_v2
+        h.files["/tmp_bt/mods/ModB.mod"] = b_v2
+        h.files["/tmp_bt/mlv2/reload"] = b"ModA.mod\nModB.mod\n"
+        h.log.clear()
+        h.open_menu()
+        reload_oks = [l for l in h.log if l.startswith("reload_ok ")]
+        self.assertEqual(len(reload_oks), 2, h.log)
+        self.assertIn(f"mod_fnv {fnv_a2}", h.log)
+        self.assertIn(f"mod_fnv {fnv_b2}", h.log)
+
+
 class TestMlBusStaticAndSdBootContracts(unittest.TestCase):
     """Static ABI & sd_boot*.sh UXC bind-mount guard tests (always run, no compiler needed)."""
 
