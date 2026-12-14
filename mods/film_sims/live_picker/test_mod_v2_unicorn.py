@@ -3325,8 +3325,13 @@ class TestMlBusApiAndNativeUxcBadge(unittest.TestCase):
                 )
                 self.assertEqual(h.uxc_mode_calls[-2:], [(pnl_ptr, FS_WGT_MODE_SHOW), (lbl_ptr, FS_WGT_MODE_SHOW)])
 
-                # Render hook while collapsed with native badge active MUST skip software collapsed pill blit!
+                # Render hook while collapsed with native badge active MUST skip software collapsed pill blit
+                # AND must NEVER invoke WidgetLayouter / set_label_text / set_widget_mode on the render thread!
+                n_lbl_before = len(h.uxc_label_calls)
+                n_mod_before = len(h.uxc_mode_calls)
                 h.render(OSD_A_PA)
+                self.assertEqual(len(h.uxc_label_calls), n_lbl_before, "render thread must not call set_label_text")
+                self.assertEqual(len(h.uxc_mode_calls), n_mod_before, "render thread must not call set_widget_mode")
                 pill_at = OSD_VA_A + (434 * 640 + 10) * 2
                 self.assertEqual(struct.unpack("<H", h.m.mem_read(pill_at, 2))[0], 0x0000,
                                  "software collapsed pill must be skipped while native .uxc badge is active")

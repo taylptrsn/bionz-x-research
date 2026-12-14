@@ -2735,19 +2735,44 @@ static int uxc_badge_sync(volatile struct live_state *s, volatile struct live_ex
         ext->uxc_badge_active = 0u;
         return 0;
     }
+    /* Verified LG_viewmovierecpatch (0xe69ef748) & LG_viewstlrec (0xcd53a632) DISP layout IDs
+     * from viewUnified2.so (plus legacy archive-index entries for unit-test compatibility).
+     * UI-thread-only: NEVER call uxc_badge_sync from render_end or ppf_submit threads. */
+    static const uint32_t k_uxc_grps[18] = {
+        0xe69ef748u, 0xe69ef748u, 0xe69ef748u, 0xe69ef748u,
+        0xe69ef748u, 0xe69ef748u, 0xe69ef748u, 0xe69ef748u,
+        0xcd53a632u, 0xcd53a632u, 0xcd53a632u, 0xcd53a632u,
+        0xcd53a632u, 0xcd53a632u, 0xcd53a632u, 0xcd53a632u,
+        FS_UXC_STLREC_GRP, FS_UXC_MOVREC_GRP,
+    };
+    static const uint32_t k_uxc_lays[18] = {
+        0xc6aa2239u, 0xd1603563u, 0x8b8467ecu, 0xa763ef64u,
+        0x3228286bu, 0xe6f50c01u, 0xa0afee14u, 0x861fc008u,
+        0xf84c57e5u, 0xf7f44f5au, 0x6a5e4c4cu, 0x4dd647b8u,
+        0xaa6fadb2u, 0xa7ee6d26u, 0x58d193eeu, 0x254f98e2u,
+        FS_UXC_STLREC_LAY, FS_UXC_MOVREC_LAY,
+    };
     uint32_t err = ~0u;
-    uint32_t grp = FS_UXC_STLREC_GRP;
-    uint32_t lay = FS_UXC_STLREC_LAY;
-    void *lbl = bus->get_widget(grp, lay, FS_UXC_BADGE_LABEL, &err);
-    if (!lbl || err) {
-        grp = FS_UXC_MOVREC_GRP;
-        lay = FS_UXC_MOVREC_LAY;
+    uint32_t grp = 0u;
+    uint32_t lay = 0u;
+    void *lbl = (void *)0;
+    for (uint32_t i = 0u; i < 18u; i++) {
         err = ~0u;
-        lbl = bus->get_widget(grp, lay, FS_UXC_BADGE_LABEL, &err);
+        void *cand = bus->get_widget(k_uxc_grps[i], k_uxc_lays[i], FS_UXC_BADGE_LABEL, &err);
+        if (cand && !err) {
+            grp = k_uxc_grps[i];
+            lay = k_uxc_lays[i];
+            lbl = cand;
+            break;
+        }
     }
     if (!lbl || err) {
         ext->uxc_badge_active = 0u;
         return 0;
+    }
+    if ((ext->ppf_logged_mask & 0x10u) == 0u) {
+        ext->ppf_logged_mask |= 0x10u;
+        log_line("uxc_hit", lay);
     }
     uint32_t perr = ~0u;
     void *pnl = bus->get_widget(grp, lay, FS_UXC_BADGE_PANEL, &perr);
@@ -2864,7 +2889,6 @@ static void live_ppf_body(void *job) {
     uint32_t n_presets = LP->n_presets;
     if (!allow || n_presets < 2u || n_presets > (uint32_t)LIVE_MAX_SLOTS || s->idx >= n_presets) {
         ext->tiled_drawn_mask = 0u;
-        uxc_badge_sync(s, ext, 0);
         live_unlock(s);
         return;
     }
@@ -2873,7 +2897,7 @@ static void live_ppf_body(void *job) {
     }
     int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
     int mode = (armed == LIVE_ARMED) ? 0 : 3;
-    int native_badge = (mode == 3) ? uxc_badge_sync(s, ext, 1) : (uxc_badge_sync(s, ext, 0), 0);
+    int native_badge = (mode == 3 && ext->uxc_badge_active != 0u);
     if (mode == 3 && native_badge && !cal_active) {
         /* Phase 3B: skip software collapsed-badge blit while native .uxc badge is active. */
         ext->ppf_painted_pa = dst_pa;
@@ -2980,12 +3004,10 @@ static void live_render_body(void *cmd, const void *records, int count) {
                     ((lv == 1) || (lv < 0 && !s->menu_hidden));
         uint32_t n_presets = LP->n_presets;
         volatile struct live_ext *ext = live_ext_ptr(s);
-        if (!allow) {
-            uxc_badge_sync(s, ext, 0);
-        } else if (n_presets >= 2u && n_presets <= (uint32_t)LIVE_MAX_SLOTS && s->idx < n_presets) {
+        if (allow && n_presets >= 2u && n_presets <= (uint32_t)LIVE_MAX_SLOTS && s->idx < n_presets) {
             int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
             int mode = (armed == LIVE_ARMED) ? 0 : 3;
-            int native_badge = (mode == 3) ? uxc_badge_sync(s, ext, 1) : (uxc_badge_sync(s, ext, 0), 0);
+            int native_badge = (mode == 3 && ext->uxc_badge_active != 0u);
             if (mode == 3 && native_badge && !cal_active) {
                 /* Phase 3B: skip software collapsed-badge blitting while native .uxc badge is active. */
                 live_unlock(s);
