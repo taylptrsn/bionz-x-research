@@ -236,8 +236,9 @@ class _ModHostSim:
     def call_off(self) -> int:
         return self.call(self.MOD_BASE + self.off_off)
 
-    def call_cfg(self, item: int, val: int) -> int:
-        return self.call(self.MOD_BASE + self.smnu_cfg_off, (item, val))
+    def call_cfg(self, val: int) -> int:
+        self.uc.mem_write(self.MOD_BASE + self.code_size + self.smnu_bss_off, bytes([val]))
+        return self.call(self.MOD_BASE + self.smnu_cfg_off, (2,))
 
     def trigger_power_off(self) -> int:
         assert self.ev_cb_va != 0
@@ -277,9 +278,9 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             self.assertNotEqual(sim.avcam_mem[off : off + 4], self.avcam_orig[off : off + 4])
 
         # Live SMNU toggle 1/16000 s <-> 1/8000 s
-        self.assertEqual(sim.call_cfg(0, 1), 0)
+        self.assertEqual(sim.call_cfg(1), 0)
         self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
-        self.assertEqual(sim.call_cfg(0, 0), 0)
+        self.assertEqual(sim.call_cfg(0), 0)
         self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1D00)
 
         # Clean OFF restores every single byte of av-cam.bin verbatim
@@ -455,7 +456,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim.call_on(), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1D00)
 
-        self.assertEqual(sim.call_cfg(0, 1), 0)
+        self.assertEqual(sim.call_cfg(1), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1E00)
 
         self.assertEqual(sim.call_off(), 0)

@@ -473,11 +473,10 @@ int es_on(void) {
 }
 
 __attribute__((visibility("default")))
-int es_cfg(uint32_t item, uint32_t val) {
+int es_cfg(int reason) {
+    (void)reason;
     volatile struct es_state *st = ST;
-    if (item != 0u || val > 1u) return 0;
-    st->cfg[0] = (uint8_t)val;
-    uint32_t tv = (val == 1u) ? ES_TV_1_16000 : ES_TV_1_8000;
+    uint32_t tv = (st->cfg[0] == 1u) ? ES_TV_1_16000 : ES_TV_1_8000;
     st->tv_max = tv;
 
     if (!st->active) {
