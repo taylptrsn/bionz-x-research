@@ -737,12 +737,9 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
     (void)user;
     volatile struct es_state *st = ST;
     if (event_id == MLV2_KEY_POWER_OFF) {
-        st->worker_run = 0u;
-        if (st->active) {
-            uint32_t err = do_restore_with_devmem(st);
-            st->poweroff_count++;
-            write_log("es_pwroff", st->tv_max, err, st->active);
-        }
+        /* Never swallow H01; do not unpatch mid-session (0x15010012 can fire
+         * during live camera operation on a7c_203; cold boot reloads stock av-cam.bin). */
+        st->poweroff_count++;
     } else if (event_id == ES_KEY_S1_PRESS || event_id == ES_KEY_S2_PRESS) {
         st->s1_held = 1u;
     } else if (event_id == ES_KEY_S1_REL || event_id == ES_KEY_S2_REL) {
@@ -799,8 +796,7 @@ int es_cfg(int reason) {
     st->tv_max = tv;
 
     if (!st->active) {
-        write_log("es_cfg", tv, ES_ERR_NONE, 0u);
-        return 0;
+        return es_on();
     }
 
     long fd = sc3(5 /* open */, (long)"/dev/mem", 2 | 04010000 /* O_RDWR | O_SYNC */, 0);

@@ -467,9 +467,11 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim.call_off(), 0)
         self.assertEqual(bytes(sim.avcam_mem), self.avcam_orig)
 
-        # KEY_POWER_OFF (H01) restores every byte verbatim and returns MLV2_EVT_PASS (0)
+        # 0x15010012 (H01) always returns MLV2_EVT_PASS (0) and does NOT tear down active patch mid-session
         self.assertEqual(sim.call_on(), 0)
         self.assertEqual(sim.trigger_power_off(), 0)
+        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xF8)[0], 0x31535345)
+        self.assertEqual(sim.call_off(), 0)
         self.assertEqual(bytes(sim.avcam_mem), self.avcam_orig)
 
         # Fail-closed guard 1: ORIL mismatch
