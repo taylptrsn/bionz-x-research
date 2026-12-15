@@ -432,6 +432,29 @@ All tests below were executed on the physical Sony `ILCE-7C` FW 2.03 (`D010204E9
   2. **`1/32000 s` (`0x1F00`) hits the `IMX410` physical floor at `~1/25600 s` (`~41.6 µs`):** `1/25600 -> 1/32000` changes exposure by only `+0.021–0.026 EV` (`+0.000 EV` on `bot_band` and `right_edge`).
   3. Consequently, `EShutterSpeed.mod`'s `Max Speed` `SMNU` ceiling is set to **`1/8000 s` (`0x1D00`) | `1/16000 s` (`0x1E00`) | `1/25000 s` (`0x1EAA`, EXIF `1/25600`)**, avoiding any misleading `1/32000` EXIF tag at the hardware floor.
 
+### 10.5 Outdoor Daylight Base-ISO Characterization (`f/1.8`, `ISO 100`, Low Conversion Gain, 2026-12-15)
+Three hands-free PC Remote sweeps (`tools.research.eshutter_auto_eval run --target ilce_7c_203 --backend libusb --lock-mf`) were captured in real outdoor sunlight at base **`ISO 100, f/1.8`** (Picture Profile Off, `RAW`, `Silent Shooting = ON`, `Max Speed = 1/25000 s`) to complement the indoor `ISO 8000` high-gain sweeps in §10.4:
+
+1. **Sweep 1 — Daylight Linearity & Pulse Offset (`artifacts/tests/eshutter-live-daylight-iso100/receipt.json`, `0.013 EV` flicker at `1/4000 s` — PASS):**
+   - **5/5 linear steps PASS** (`1/2000 -> 1/4000 -> 1/8000 -> 1/16000 -> 1/20000 -> 1/25600 s`): measured `+0.981` (`-0.019`), `+0.974` (`-0.026`), `+0.926` (`-0.074`), `+0.322` (`+0.000`), and `+0.337 EV` (`-0.019`).
+   - **Weighted (`1/y`) linear fit pulse offset:** **`+4.50 µs`** (`all_med`; `+4.15 µs` `band_center`, `+3.87 µs` `g_med`), matching §10.4's `ISO 8000` high-gain `~4.5 µs` offset (`1/25600 s` effective exposure **`42.41 µs`** `all_med` / **`42.55 µs`** `band_center` vs `42.24 µs` at `ISO 8000`, agreeing within `0.3 µs`).
+   - **Readout charge-leakage check:** Raw scene gradient (`2.20–2.30 EV`) stayed constant across all 6 speeds; normalized to `1/4000 s`, `top/bot` stayed within **`-0.073 to +0.032 EV`** across a `12.8×` shutter span.
+2. **Sweep 2 — Higher-SNR Uniform Daylight Surface (`artifacts/tests/eshutter-live-daylight-iso100-flat/receipt.json`, `0.000 EV` flicker at `1/4000 s` — PASS):**
+
+| Speed (EXIF) | Nominal (µs) | `all_med` | Effective µs (`1/4000` ref) | Step ΔEV | Expected ΔEV | Normalized `top/bot` Dev | Normalized `ctr/bot` Dev |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `1/2000` | `500.00` | `792.0` | `495.00` | — | — | `+0.007 EV` | `+0.011 EV` |
+| `1/4000` | `250.00` | `400.0` | `250.00` | `+0.986` | `+1.000` | `+0.000 EV` | `+0.000 EV` |
+| `1/8000` | `125.00` | `204.0` | `127.50` | `+0.971` | `+1.000` | `-0.013 EV` | `-0.002 EV` |
+| `1/16000` | `62.50` | `108.0` | `67.50` | `+0.918` | `+1.000` | `-0.036 EV` | `+0.011 EV` |
+| **`1/20000`** | `50.00` | `86.0` | **`53.75`** | **`+0.329`** | `+0.322` | `-0.011 EV` | `+0.039 EV` |
+| **`1/25600`** | `39.06` | `70.0` | **`43.75`** | **`+0.297`** | `+0.356` | **`+0.009 EV`** | **`+0.017 EV`** |
+
+   - **5/5 linear steps PASS**, weighted pulse offset **`+4.90 µs`** (`g_med`) / **`+5.54 µs`** (`all_med`), and normalized `top/bot` band stability within **`-0.036 to +0.009 EV`** across `1/2000 -> 1/25600 s` (confirming zero measurable daylight readout charge-leakage gradient at low conversion gain).
+3. **Sweep 3 — High-Contrast Daylight Dynamic Range & Banding Check (`artifacts/tests/eshutter-live-daylight-iso100-specular/receipt.json`, `6.7 EV` in-frame DR, `1/4000`, `1/16000`, `1/25600 s`):**
+   - Deep shadows (`p01`: `40.0 -> 10.0 -> 6.0 DN`), midtones (`p50`: `356.0 -> 96.0 -> 60.0 DN`), and bright highlights (`p99`: `4136.0 -> 1116.0 -> 706.0 DN`, `max = 5392 DN`) track linearly with **zero black-level shift** (`bl = 512`).
+   - Dark-strip row-to-row horizontal banding RMS: **`1.18 DN`** (`1/4000`), **`0.70 DN`** (`1/16000`), **`0.63 DN`** (`1/25600`) — sub-1 DN on a 14-bit (`16,383 DN`) scale.
+
 ---
 
 ## 11. Auto On Silent Shooting & Phase 2 `Hybrid M+E` (`ILCE-7C 2.03`, 2026-12-14)
