@@ -93,7 +93,7 @@ _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusA
 
 struct es_state {
     uint32_t magic;
-    uint8_t  cfg[4];        /* +4: SMNU cfg[0]: 0 = 1/8000 s, 1 = 1/16000 s, 2 = 1/32000 s (exp) */
+    uint8_t  cfg[4];        /* +4: SMNU cfg[0]: 0 = 1/8000 s, 1 = 1/16000 s, 2 = 1/25000 s */
     uint32_t active;
     uint32_t last_err;
     uint32_t tv_max;
@@ -189,13 +189,13 @@ static int check_oril(const volatile uint32_t *p0) {
 }
 
 static uint32_t tv_for_cfg(uint8_t cfg0) {
-    if (cfg0 == 2u) return ES_TV_1_32000;
+    if (cfg0 == 2u) return ES_TV_1_25000;
     if (cfg0 == 1u) return ES_TV_1_16000;
     return ES_TV_1_8000;
 }
 
 static int is_valid_tv(uint32_t v) {
-    return v == ES_TV_1_8000 || v == ES_TV_1_16000 || v == ES_TV_1_32000;
+    return v == ES_TV_1_8000 || v == ES_TV_1_16000 || v == ES_TV_1_25000;
 }
 
 static int check_cave_clean_or_ours(const volatile uint32_t *p0) {

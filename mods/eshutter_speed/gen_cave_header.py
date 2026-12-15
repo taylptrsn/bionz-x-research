@@ -144,7 +144,7 @@ def main() -> int:
         f"#define ES_CAVE_MAGIC       0x{ES_MAGIC:08X}u",
         "#define ES_TV_1_8000        0x00001D00u",
         "#define ES_TV_1_16000       0x00001E00u",
-        "#define ES_TV_1_32000       0x00001F00u",
+        "#define ES_TV_1_25000       0x00001EAAu",
         "",
         "typedef struct {",
         "    uint32_t pa;",

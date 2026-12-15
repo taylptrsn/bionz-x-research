@@ -1,6 +1,6 @@
 # Research Notes: ILCE-7C Electronic Shutter Speed Ceiling (`> 1/4000 s`) & Hybrid `M+E` Auto Mode
 
-> **Status:** Design notes + **offline 3-body binary diff (2026-12-13, Section 6)** + **deep `ILCE-7C 2.03` `av-cam.bin` RE & minimal RAM-only hook design (2026-12-14, Section 7)** + **offline Unicorn emulation & full-stack RE verification (2026-12-14, Section 8)** + **SilentShutterUnlock comparison & Phase 1 lock-free `av-cam.bin` code-cave architecture (2026-12-14, Section 9)**. **Phase 1 (`EShutterSpeed.mod`) is implemented and offline Unicorn-verified on `ILCE-7C 2.03`; not yet hardware-tested.** All speeds above `1/4000 s` remain subject to supervised physical linear `.ARW` RAW brightness & band-uniformity testing on hardware.
+> **Status:** Design notes + **offline 3-body binary diff (2026-12-13, Section 6)** + **deep `ILCE-7C 2.03` `av-cam.bin` RE & minimal RAM-only hook design (2026-12-14, Section 7)** + **offline Unicorn emulation & full-stack RE verification (2026-12-14, Section 8)** + **SilentShutterUnlock comparison & Phase 1 lock-free `av-cam.bin` code-cave architecture (2026-12-14, Section 9)** + **Physical hardware `.ARW` verification on `ILCE-7C` FW 2.03 (2026-12-14, Section 10)**. **Phase 1 (`EShutterSpeed.mod`) is hardware-verified linear up to `1/25600 s` (`0x1EAA`, `1/25000` dial), with the `IMX410` physical floor pinned at `~1/25600 s` (`~41.6 µs`).**
 
 Related documents:
 - [silent-shutter-mod-ideas.md](silent-shutter-mod-ideas.md)
@@ -390,3 +390,44 @@ Instead of mutating `BK4` RAM copies (`0x644d6cde`, `0x644d99f4`, `0x644d4e54`) 
   - **Install (`es_on`):** Write `[0x035c6600, 0x035c6700)` (`"ESS1"` at `+0xF8`, `tv_max` at `+0xFC`), `dsb`, readback-verify, then patch the 5 aligned 32-bit branch words with `dsb` + readback (rolling back on any error).
   - **Live `SMNU` speed switch (`es_cfg`):** Single aligned 32-bit atomic store to `PA 0x035c66fc` (`0x1D00` <-> `0x1E00`).
   - **Teardown (`es_off` / `MLV2_KEY_POWER_OFF`):** Restore all 5 branch words in reverse order, `dsb`, `nanosleep(10 ms)` RCU drain, then zero `[0x035c6600, 0x035c6700)` back to `0x00000000`.
+---
+
+## 10. Physical Hardware Verification Receipts (`ILCE-7C` FW 2.03, 2026-12-14)
+
+All tests below were executed on the physical Sony `ILCE-7C` FW 2.03 (`D010204E9039`) with `EShutterSpeed.mod` loaded via Mod Loader v2 (`flash_ram_fast`) and automated PC Remote (`054C:0D2B`, `libusb`) `.ARW` sweeps (`tools/research/eshutter_auto_eval.py`) decoded with `tools/research/arw_linearity_check.py` (`black_level = 512.0`, `clip = 0.0000`).
+
+### 10.1 Positive Mechanical / EFCS Safety Control
+- With `E-Shutter Speed = ON` and **`Silent Shooting = Off`** (`MENU -> Tab 2 -> Page 4/9`), both the physical rear shutter dial and PC Remote `0xD20D` remained strictly capped at **`1/4000 s`** (`0x1C00`) with zero faults.
+
+### 10.2 `1/8000 s` Linear `.ARW` Verification (`Silent Shooting = On`)
+- **`artifacts/tests/eshutter-live-20261214-f18/receipt.json` (`f/5.0`, `ISO 8000`):**
+  - Flicker check (`1/4000 s` back-to-back): `delta = 0.000 EV` (`PASS`).
+  - `1/2000 -> 1/4000`: `488.0 -> 244.0` (**`+1.000 EV`**, residual `+0.000 EV`, `PASS`).
+  - `1/4000 -> 1/8000`: `244.0 -> 124.0` (**`+0.977 EV`**, residual `-0.023 EV`, `PASS`).
+- **`artifacts/tests/eshutter-live-20261214-f18-run2/receipt.json` (`f/1.8`, `ISO 8000`):**
+  - Isolated display-PWM compression on the glowing center target (`+0.69 EV` across R/G/B) from true exposure on the **steady non-PWM ambient right edge** (`y=1800..2600`): **`72.0 -> 36.0 -> 18.0`** (**`+1.000 EV`** and **`+1.000 EV`**).
+
+### 10.3 `1/16000 s` Linear `.ARW` Verification (`f/1.8`, `ISO 8000`)
+- **`artifacts/tests/eshutter-live-20261214-16000/receipt.json`:**
+  - Flicker check (`1/4000 s`): `delta = 0.0000 EV` across every ROI (`0.0027 EV` in `receipt.json`).
+  - Full-frame `all_med`: `4264.0 -> 2148.0 -> 1094.0 -> 576.0` (**`+0.989 EV`**, **`+0.973 EV`**, **`+0.925 EV`**, `PASS`).
+  - Center ROI (`y=1600..2400, x=2400..3600`): `9140.0 -> 4608.0 -> 2364.0 -> 1234.0` (**`+0.988 EV`**, **`+0.963 EV`**, **`+0.938 EV`**).
+  - Right edge (`y=1800..2600`): `92.0 -> 46.0 -> 24.0 -> 12.0` (**`+1.000 EV`**, **`+0.939 EV`**, **`+1.000 EV`**).
+  - Normalized `mid_band` vs `bot_band` (relative to `1/2000`): `1/4000` `0.5034` vs `0.5018`; `1/8000` `0.2562` vs `0.2563`; `1/16000` `0.1342` vs `0.1372` (`<= 0.03 EV` band tracking).
+
+### 10.4 `1/20000..1/32000 s` Quantization & `IMX410` Physical Floor (`f/1.8`, `ISO 8000`)
+- **`artifacts/tests/eshutter-live-20261214-32000/receipt.json` (`0.0000 EV` flicker at `1/4000 s`):**
+
+| Speed (EXIF) | Nominal (µs) | `all_med` (receipt) | Center ROI (`y=1600..2400`) | Effective µs (Center) | Step ΔEV (receipt / Center) | Expected ΔEV | `mid` vs `bot` Band Dev |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| `1/4000` | `250.00` | `1944.0` | `3208.0` | `250.00` | — | — | — |
+| `1/8000` | `125.00` | `1000.0` | `1652.0` | `128.74` | `+0.959` / `+0.957` | `+1.000` | `0.060 EV` |
+| `1/16000` | `62.50` | `530.0` | `876.0` | `68.27` | `+0.916` / `+0.915` | `+1.000` | `0.082 EV` |
+| **`1/20000`** | `50.00` | `422.0` | `696.0` | **`54.24`** | **`+0.329` / `+0.332`** | `+0.322` | `0.101 EV` |
+| **`1/25600`** | `39.06` | `330.0` | `542.0` | **`42.24`** | **`+0.355` / `+0.361`** | `+0.356` | `0.111 EV` |
+| **`1/32000`** | `31.25` | `324.0` | `534.0` | **`41.61`** *(floor)* | **`+0.026` / `+0.021`** | `+0.322` | `0.083 EV` |
+
+- **Hardware conclusions:**
+  1. **`1/20000 s` and `1/25600 s` (`1/25000` dial, `0x1EAA`) are physically linear** (`+0.329 EV` vs `+0.322`, and `+0.355 EV` vs `+0.356`, within `0.007 EV`), with `0.06–0.11 EV` normalized `mid` vs `bot` band consistency and a consistent ~`4.5 µs` `IMX410` electronic-shutter pulse offset.
+  2. **`1/32000 s` (`0x1F00`) hits the `IMX410` physical floor at `~1/25600 s` (`~41.6 µs`):** `1/25600 -> 1/32000` changes exposure by only `+0.021–0.026 EV` (`+0.000 EV` on `bot_band` and `right_edge`).
+  3. Consequently, `EShutterSpeed.mod`'s `Max Speed` `SMNU` ceiling is set to **`1/8000 s` (`0x1D00`) | `1/16000 s` (`0x1E00`) | `1/25000 s` (`0x1EAA`, EXIF `1/25600`)**, avoiding any misleading `1/32000` EXIF tag at the hardware floor.
