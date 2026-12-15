@@ -142,6 +142,18 @@
         "mods/mods_ui/targets.json": "3729e1834ca23a42c9e91b52cea0d4682d279c2f59b0398a99f7988ca55ea856"
       },
       "rebuild_cmd": "python -m tools.build_mod mods_ui --target ilce_7rm4a --install"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/EShutterSpeed.mod",
+      "mod_sha256": "c7dd6a95ab549496fa02ca2ee172ad37b5fc6c6c5566757701e6c3789502cfc0",
+      "sources": {
+        "mods/eshutter_speed/cave_a7c_203.S": "b697919c88f2c0189e7defa948d6d8c79b03a63c89354d1ddc434d741120408d",
+        "mods/eshutter_speed/cave_a7c_203.ld": "15f08776de32449f67f3cace5698e7fa4b1c3538ea4bbfa58efe193bd0c84649",
+        "mods/eshutter_speed/gen_cave_header.py": "ca2cc42ad07149a77ac98145478d74e6953ef71d02651db306ebe757c0f6b270",
+        "mods/eshutter_speed/eshutter_speed.c": "0b4b30a23bfbdf540b544ee97e1af290180baed2b0f50921a8e516ba9c3651cc",
+        "mods/eshutter_speed/build_wsl.sh": "ad87d0157a249da89015a65d297124fa21aa6a44267a666d2ac7bfde541caa15"
+      },
+      "rebuild_cmd": "bash mods/eshutter_speed/build_wsl.sh /tmp/eshutter_build --install"
     }
   ]
 }
