@@ -48,10 +48,12 @@ MAX_TARGETS = 16
 MAX_TARGET_PATCHES = 8
 SUBMENU_MAX_ITEMS = 8
 SUBMENU_MAX_OPTS = 6
+SUBMENU_FLAG_RADIO = 1
+SUBMENU_FLAG_AUTO_CLOSE = 2
 
 
 def pack_submenu_table(items: list[tuple[str, int, list[str]]], bss_off: int, bss_size: int,
-                       cfg_off: int = 0) -> bytes:
+                       cfg_off: int = 0, flags: int = 0) -> bytes:
     """Pack an SMNU nested submenu trailer (header + items + FNV-1a)."""
     if not 1 <= len(items) <= SUBMENU_MAX_ITEMS:
         raise ValueError(f"submenu must have 1..{SUBMENU_MAX_ITEMS} items")
@@ -59,7 +61,7 @@ def pack_submenu_table(items: list[tuple[str, int, list[str]]], bss_off: int, bs
         raise ValueError(
             f"submenu bss_off ({bss_off}) + {len(items)} items must fit inside --bss ({bss_size})"
         )
-    body = bytearray(struct.pack("<IBBHI", SUBMENU_MAGIC, len(items), bss_off, 0, cfg_off))
+    body = bytearray(struct.pack("<IBBHI", SUBMENU_MAGIC, len(items), bss_off, flags, cfg_off))
     for label, default_idx, opts in items:
         if not 2 <= len(opts) <= SUBMENU_MAX_OPTS:
             raise ValueError(f"submenu item {label!r} must have 2..{SUBMENU_MAX_OPTS} options")
@@ -342,6 +344,10 @@ def main():
     ap.add_argument("--submenu-bss-off", type=int, default=0,
                     help="offset in --bss where uint8_t[item_count] option values are written")
     ap.add_argument("--submenu-cfg", help="Thumb symbol called with reason=2 when an option changes while ON")
+    ap.add_argument("--submenu-radio", action="store_true",
+                    help="Set SMOD_SUBMENU_FLAG_RADIO (flat 1-tap vertical radio list)")
+    ap.add_argument("--submenu-auto-close", action="store_true",
+                    help="Set SMOD_SUBMENU_FLAG_AUTO_CLOSE (post KEY_MENU_EVENT on radio pick)")
     ap.add_argument("--data-symbol", action="append", default=[],
                     help="symbol of an embedded data blob whose bytes are never relocated")
     ap.add_argument("--targets-json", type=Path,
@@ -386,7 +392,9 @@ def main():
             lbl, def_s, opt_s = parts
             parsed_items.append((lbl, int(def_s, 0), opt_s.split("|")))
         cfg_off = sym(a.submenu_cfg) if a.submenu_cfg else 0
-        submenu_blob = pack_submenu_table(parsed_items, a.submenu_bss_off, a.bss, cfg_off)
+        smnu_flags = ((SUBMENU_FLAG_RADIO if a.submenu_radio else 0)
+                      | (SUBMENU_FLAG_AUTO_CLOSE if a.submenu_auto_close else 0))
+        submenu_blob = pack_submenu_table(parsed_items, a.submenu_bss_off, a.bss, cfg_off, flags=smnu_flags)
     targets_blob = b""
     targets_count = 0
     if a.targets_json:

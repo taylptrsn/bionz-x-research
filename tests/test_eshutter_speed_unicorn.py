@@ -433,17 +433,20 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(len(parsed.hooks), 0)
         self.assertTrue(parsed.has_submenu)
         smnu_off = 68 + parsed.code_size
-        smnu_magic, smnu_cnt, smnu_bss_off, _pad, _smnu_cfg_off = struct.unpack_from("<IBBHI", self.mod_bytes, smnu_off)
-        self.assertEqual(smnu_cnt, 2)
+        smnu_magic, smnu_cnt, smnu_bss_off, smnu_flags, _smnu_cfg_off = struct.unpack_from("<IBBHI", self.mod_bytes, smnu_off)
+        self.assertEqual(smnu_cnt, 1)
         self.assertEqual(smnu_magic, 0x554E4D53)  # "SMNU"
         self.assertEqual(smnu_bss_off, 4)
+        self.assertEqual(smnu_flags, 3)  # SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE
 
-        item0_label = self.mod_bytes[smnu_off + 16 : smnu_off + 16 + 24].split(b"\x00", 1)[0].decode("ascii")
-        item1_def = self.mod_bytes[smnu_off + 12 + 136 + 1]
-        item1_label = self.mod_bytes[smnu_off + 12 + 136 + 4 : smnu_off + 12 + 136 + 28].split(b"\x00", 1)[0].decode("ascii")
-        self.assertEqual(item0_label, "Max Speed")
-        self.assertEqual(item1_label, "Hybrid Auto")
-        self.assertEqual(item1_def, 0)  # Default: On
+        opt_cnt, item0_def = struct.unpack_from("<BB", self.mod_bytes, smnu_off + 12)
+        self.assertEqual(opt_cnt, 4)
+        self.assertEqual(item0_def, 0)
+        opts = [
+            self.mod_bytes[smnu_off + 40 + k * 18 : smnu_off + 40 + (k + 1) * 18].split(b"\x00", 1)[0].decode("ascii")
+            for k in range(4)
+        ]
+        self.assertEqual(opts, ["Off", "1/8000 s", "1/16000 s", "1/25000 s"])
 
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         self.assertEqual(sim.call_on(), 0)
@@ -452,12 +455,12 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         for off in HOOK_SITES_PA_OFF:
             self.assertNotEqual(sim.avcam_mem[off : off + 4], self.avcam_orig[off : off + 4])
 
-        # Live SMNU toggle 1/16000 s <-> 1/25000 s <-> 1/8000 s
-        self.assertEqual(sim.call_cfg(1), 0)
-        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
+        # Live radio picks: 2 = 1/16000 s, 3 = 1/25000 s, 1 = 1/8000 s
         self.assertEqual(sim.call_cfg(2), 0)
+        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
+        self.assertEqual(sim.call_cfg(3), 0)
         self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1EAA)
-        self.assertEqual(sim.call_cfg(0), 0)
+        self.assertEqual(sim.call_cfg(1), 0)
         self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1D00)
 
         # Clean OFF restores every single byte of av-cam.bin verbatim
@@ -624,31 +627,26 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim.call_on(), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1D00)
 
-        self.assertEqual(sim.call_cfg(1), 0)
+        self.assertEqual(sim.call_cfg(2), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1E00)
 
-        self.assertEqual(sim.call_cfg(2), 0)
+        self.assertEqual(sim.call_cfg(3), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1EAA)
 
         self.assertEqual(sim.call_off(), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1C00)
 
-    def test_part_c_hybrid_auto_off_and_live_toggle(self) -> None:
-        # 1. Hybrid Auto = Off (cfg[1]=1): spawns no worker and makes zero Silent UI calls
+    def test_part_c_radio_menu_always_starts_hybrid_auto(self) -> None:
+        # Picking 1/8000 (1), 1/16000 (2), or 1/25000 (3) enables Hybrid Auto automatically
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim.set_liro(silent=0)
-        sim.uc.mem_write(sim.bss_base + sim.smnu_bss_off + 1, b"\x01")
+        sim.uc.mem_write(sim.bss_base + sim.smnu_bss_off, b"\x02")  # 1/16000 s
         self.assertEqual(sim.call_on(), 0)
-        self.assertEqual(sim.worker_fn, 0)
-        self.assertEqual(sim.silent_ui_calls, [])
-
-        # 2. Live toggle Off (1) -> On (0) spawns worker; On (0) -> Off (1) stops worker cleanly
-        self.assertEqual(sim.call_cfg(0, 0), 0)
         self.assertNotEqual(sim.worker_fn, 0)
         self.assertTrue(sim.worker_detached)
-        self.assertEqual(sim.call_cfg(0, 1), 0)
-        self.assertEqual(sim.read_state_u32(56), 0)  # worker_run == 0
+        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
         self.assertEqual(sim.call_off(), 0)
+        self.assertEqual(sim.read_state_u32(56), 0)  # worker_run == 0
 
     def test_part_d_hybrid_me_state_machine_and_guards(self) -> None:
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)

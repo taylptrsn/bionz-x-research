@@ -4,14 +4,16 @@
  * 1/25000 s selectable) strictly when Electronic / Silent Shutter is active:
  *   ([0x644b68f4] == 0) && ([0x644b641c] == 1 || [0x644b6420] == 2)
  *
- * Hybrid Auto submenu (cfg[1]):
- *   0 = On  (default): Keeps Mechanical/EFCS up to 1/4000 s and automatically
- *                      switches Silent Shooting ON when > 1/4000 s is needed
- *                      (overexposed at >= 1/4000 s or dial-up pulse at 1/4000 s),
- *                      reverting to Mechanical/EFCS after >= 1.05 s at <= 1/2000 s.
- *                      Preserves manual user Silent Shooting = On.
- *   1 = Off          : Zero background thread; pure E-Shutter speed unlock when
- *                      user enables Silent Shooting manually.
+ * Flat radio menu (SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE, cfg[0]):
+ *   0 = Off       (mod disabled)
+ *   1 = 1/8000 s  (0x1D00)
+ *   2 = 1/16000 s (0x1E00)
+ *   3 = 1/25000 s (0x1EAA, EXIF 1/25600)
+ *
+ * Hybrid Auto is always active while enabled: keeps Mechanical/EFCS up to 1/4000 s
+ * and switches Silent Shooting ON when > 1/4000 s is needed (overexposed at >= 1/4000 s
+ * or dial-up pulse at 1/4000 s), reverting to Mechanical/EFCS after >= 1.05 s at
+ * <= 1/2000 s while preserving manual user Silent Shooting = On.
  *
  * RAM-only patch in av-cam.bin (ORIL 0x64588400, size 0x000CA5C4):
  *   - 256-byte executable code cave at PA 0x035c6600 (VA 0x635c6600)
@@ -138,7 +140,7 @@ _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusA
 
 struct es_state {
     uint32_t magic;
-    uint8_t  cfg[4];        /* +4: cfg[0]=Max Speed (0/1/2), cfg[1]=Hybrid Auto (0=On, 1=Off) */
+    uint8_t  cfg[4];        /* +4: cfg[0]=radio idx (0=Off, 1=1/8000, 2=1/16000, 3=1/25000) */
     uint32_t active;
     uint32_t last_err;
     uint32_t tv_max;
@@ -270,8 +272,8 @@ static int check_oril(const volatile uint32_t *p0) {
 }
 
 static uint32_t tv_for_cfg(uint8_t cfg0) {
-    if (cfg0 == 2u) return ES_TV_1_25000;
-    if (cfg0 == 1u) return ES_TV_1_16000;
+    if (cfg0 == 3u) return ES_TV_1_25000;
+    if (cfg0 == 2u) return ES_TV_1_16000;
     return ES_TV_1_8000;
 }
 
@@ -784,7 +786,7 @@ int es_on(void) {
     if (bus && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
         (void)bus->query_live_view();
     }
-    es_apply_silent_mode(st, st->cfg[1]);
+    es_apply_silent_mode(st, ES_HYBRID_AUTO_ON);
     write_log("es_on", tv, err, st->active);
     return 0;
 }
@@ -826,11 +828,7 @@ int es_cfg(int reason) {
     }
     sc3(6 /* close */, fd, 0, 0);
     st->last_err = err;
-    if (err == ES_ERR_NONE && st->cfg[1] != (uint8_t)st->last_silent_mode) {
-        (void)es_discover_runtime(st);
-        es_stop_silent_mode(st);
-        es_apply_silent_mode(st, st->cfg[1]);
-    }
+
     write_log("es_cfg", tv, err, st->active);
     return (err == ES_ERR_NONE) ? 0 : -1;
 }

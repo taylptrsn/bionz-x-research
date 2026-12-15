@@ -55,8 +55,9 @@ arm-linux-gnueabi-nm -n "$OUT/eshutter_speed.elf" > "$OUT/eshutter_speed.sym"
 python3 -m tools.research.pack_mod_v2   --elf "$OUT/eshutter_speed.elf"   --name "E-Shutter Speed"   --on es_on   --off es_off   --bss 128 \
   --submenu-bss-off 4 \
   --submenu-cfg es_cfg \
-  --submenu-item "Max Speed:0:1/8000 s|1/16000 s|1/25000 s" \
-  --submenu-item "Hybrid Auto:0:On|Off" \
+  --submenu-radio \
+  --submenu-auto-close \
+  --submenu-item "E-Shutter Speed:0:Off|1/8000 s|1/16000 s|1/25000 s" \
   --out "$OUT/EShutterSpeed.mod" | tee "$OUT/pack_eshutter_speed.json"
 
 sha256sum "$OUT/EShutterSpeed.mod"
