@@ -4,14 +4,14 @@
  * 1/25000 s selectable) strictly when Electronic / Silent Shutter is active:
  *   ([0x644b68f4] == 0) && ([0x644b641c] == 1 || [0x644b6420] == 2)
  *
- * Silent Mode submenu (cfg[1]):
- *   0 = Manual     : User controls Silent Shooting manually.
- *   1 = Auto On    : Automatically enables Silent Shooting on ON and restores
- *                    Off on OFF (if originally Off). Default.
- *   2 = Hybrid M+E : Keeps Mechanical/EFCS up to 1/4000 s and switches
- *                    Silent Shooting ON when > 1/4000 s is needed (overexposed
- *                    at >= 1/4000 s or dial-up pulse at 1/4000 s), reverting to
- *                    Mechanical/EFCS after >= 1.05 s at <= 1/2000 s.
+ * Hybrid Auto submenu (cfg[1]):
+ *   0 = On  (default): Keeps Mechanical/EFCS up to 1/4000 s and automatically
+ *                      switches Silent Shooting ON when > 1/4000 s is needed
+ *                      (overexposed at >= 1/4000 s or dial-up pulse at 1/4000 s),
+ *                      reverting to Mechanical/EFCS after >= 1.05 s at <= 1/2000 s.
+ *                      Preserves manual user Silent Shooting = On.
+ *   1 = Off          : Zero background thread; pure E-Shutter speed unlock when
+ *                      user enables Silent Shooting manually.
  *
  * RAM-only patch in av-cam.bin (ORIL 0x64588400, size 0x000CA5C4):
  *   - 256-byte executable code cave at PA 0x035c6600 (VA 0x635c6600)
@@ -68,9 +68,8 @@
 #define DM_DATAID_SHUTTER   1
 #define DM_DATAID_MM        2
 
-#define ES_SILENT_MANUAL    0u
-#define ES_SILENT_AUTO_ON   1u
-#define ES_SILENT_HYBRID    2u
+#define ES_HYBRID_AUTO_ON   0u
+#define ES_HYBRID_AUTO_OFF  1u
 
 #define ES_HYBRID_POLL_US     150000u
 #define ES_HYBRID_COOLDOWN_MS 1500u
@@ -139,7 +138,7 @@ _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusA
 
 struct es_state {
     uint32_t magic;
-    uint8_t  cfg[4];        /* +4: cfg[0]=Max Speed (0/1/2), cfg[1]=Silent Mode (0/1/2) */
+    uint8_t  cfg[4];        /* +4: cfg[0]=Max Speed (0/1/2), cfg[1]=Hybrid Auto (0=On, 1=Off) */
     uint32_t active;
     uint32_t last_err;
     uint32_t tv_max;
@@ -508,19 +507,6 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
     return bus;
 }
 
-static int es_read_liro_silent(void) {
-    long fd = sc3(5 /* open */, (long)"/dev/mem", 0 | 04010000 /* O_RDONLY | O_SYNC */, 0);
-    if (fd < 0) return -1;
-    volatile uint32_t *pg = map_pa_page_ro(fd, LIROSEQ_PA_PAGE);
-    int val = -1;
-    if (pg) {
-        val = (int)(pg[LIRO_OFF_SILENT >> 2] != 0u);
-        unmap_pa_page(pg);
-    }
-    sc3(6 /* close */, fd, 0, 0);
-    return val;
-}
-
 static int es_set_silent_ui(volatile struct es_state *st, int on) {
     if (st->view_base < 0x00100000u || (st->view_base & 3u) != 0u) return -1;
     typedef int (*set_silent_fn_t)(void *, int);
@@ -705,16 +691,7 @@ static void es_stop_silent_mode(volatile struct es_state *st) {
 
 static void es_apply_silent_mode(volatile struct es_state *st, uint8_t mode) {
     st->last_silent_mode = mode;
-    if (mode == ES_SILENT_AUTO_ON) {
-        int cur = es_read_liro_silent();
-        if (cur == 0) {
-            if (es_set_silent_ui(st, 1) == 0) {
-                st->saved_silent_off = 1u;
-                st->auto_on_count++;
-                write_log("es_auto_on", st->tv_max, 0u, st->active);
-            }
-        }
-    } else if (mode == ES_SILENT_HYBRID) {
+    if (mode == ES_HYBRID_AUTO_ON) {
         st->over_ticks = 0u;
         st->low_ticks = 0u;
         st->hybrid_owns_silent = 0u;

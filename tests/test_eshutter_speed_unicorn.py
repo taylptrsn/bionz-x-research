@@ -442,8 +442,8 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         item1_def = self.mod_bytes[smnu_off + 12 + 136 + 1]
         item1_label = self.mod_bytes[smnu_off + 12 + 136 + 4 : smnu_off + 12 + 136 + 28].split(b"\x00", 1)[0].decode("ascii")
         self.assertEqual(item0_label, "Max Speed")
-        self.assertEqual(item1_label, "Silent Mode")
-        self.assertEqual(item1_def, 2)  # Default: Hybrid M+E
+        self.assertEqual(item1_label, "Hybrid Auto")
+        self.assertEqual(item1_def, 0)  # Default: On
 
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         self.assertEqual(sim.call_on(), 0)
@@ -633,41 +633,26 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim.call_off(), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1C00)
 
-    def test_part_c_auto_on_and_manual_silent_mode(self) -> None:
-        # 1. Auto On (cfg[1]=1) starting with Silent=Off: turns ON, restores OFF
+    def test_part_c_hybrid_auto_off_and_live_toggle(self) -> None:
+        # 1. Hybrid Auto = Off (cfg[1]=1): spawns no worker and makes zero Silent UI calls
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim.set_liro(silent=0)
         sim.uc.mem_write(sim.bss_base + sim.smnu_bss_off + 1, b"\x01")
         self.assertEqual(sim.call_on(), 0)
-        self.assertEqual(sim.silent_ui_calls, [2])
+        self.assertEqual(sim.worker_fn, 0)
+        self.assertEqual(sim.silent_ui_calls, [])
+
+        # 2. Live toggle Off (1) -> On (0) spawns worker; On (0) -> Off (1) stops worker cleanly
+        self.assertEqual(sim.call_cfg(0, 0), 0)
+        self.assertNotEqual(sim.worker_fn, 0)
+        self.assertTrue(sim.worker_detached)
+        self.assertEqual(sim.call_cfg(0, 1), 0)
+        self.assertEqual(sim.read_state_u32(56), 0)  # worker_run == 0
         self.assertEqual(sim.call_off(), 0)
-        self.assertEqual(sim.silent_ui_calls, [2, 1])
-
-        # 2. Auto On when user ALREADY had Silent=On: touches nothing on ON or OFF
-        sim_user_on = _ModHostSim(self.mod_bytes, self.avcam_orig)
-        sim_user_on.set_liro(silent=1)
-        sim_user_on.uc.mem_write(sim_user_on.bss_base + sim_user_on.smnu_bss_off + 1, b"\x01")
-        self.assertEqual(sim_user_on.call_on(), 0)
-        self.assertEqual(sim_user_on.silent_ui_calls, [])
-        self.assertEqual(sim_user_on.call_off(), 0)
-        self.assertEqual(sim_user_on.silent_ui_calls, [])
-
-        # 3. Manual (cfg[1]=0) -> Auto On (cfg[1]=1) -> Manual (cfg[1]=0)
-        sim_cfg = _ModHostSim(self.mod_bytes, self.avcam_orig)
-        sim_cfg.set_liro(silent=0)
-        sim_cfg.uc.mem_write(sim_cfg.bss_base + sim_cfg.smnu_bss_off + 1, b"\x00")
-        self.assertEqual(sim_cfg.call_on(), 0)
-        self.assertEqual(sim_cfg.silent_ui_calls, [])
-        self.assertEqual(sim_cfg.call_cfg(0, 1), 0)
-        self.assertEqual(sim_cfg.silent_ui_calls, [2])
-        self.assertEqual(sim_cfg.call_cfg(0, 0), 0)
-        self.assertEqual(sim_cfg.silent_ui_calls, [2, 1])
-        self.assertEqual(sim_cfg.call_off(), 0)
 
     def test_part_d_hybrid_me_state_machine_and_guards(self) -> None:
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim.set_liro(silent=0, hotshoe=0, extstrobe=0, cwb=0)
-        sim.uc.mem_write(sim.bss_base + sim.smnu_bss_off + 1, b"\x02")  # Hybrid M+E
         self.assertEqual(sim.call_on(), 0)
         self.assertNotEqual(sim.worker_fn, 0)
         self.assertTrue(sim.worker_detached)
