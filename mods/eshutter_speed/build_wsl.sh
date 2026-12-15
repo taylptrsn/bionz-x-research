@@ -56,7 +56,7 @@ python3 -m tools.research.pack_mod_v2   --elf "$OUT/eshutter_speed.elf"   --name
   --submenu-bss-off 4 \
   --submenu-cfg es_cfg \
   --submenu-item "Max Speed:0:1/8000 s|1/16000 s|1/25000 s" \
-  --submenu-item "Silent Mode:1:Manual|Auto On|Hybrid M+E" \
+  --submenu-item "Silent Mode:2:Manual|Auto On|Hybrid M+E" \
   --out "$OUT/EShutterSpeed.mod" | tee "$OUT/pack_eshutter_speed.json"
 
 sha256sum "$OUT/EShutterSpeed.mod"

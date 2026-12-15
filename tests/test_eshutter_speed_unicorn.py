@@ -443,7 +443,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         item1_label = self.mod_bytes[smnu_off + 12 + 136 + 4 : smnu_off + 12 + 136 + 28].split(b"\x00", 1)[0].decode("ascii")
         self.assertEqual(item0_label, "Max Speed")
         self.assertEqual(item1_label, "Silent Mode")
-        self.assertEqual(item1_def, 1)  # Default: Auto On
+        self.assertEqual(item1_def, 2)  # Default: Hybrid M+E
 
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         self.assertEqual(sim.call_on(), 0)
@@ -634,9 +634,10 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1C00)
 
     def test_part_c_auto_on_and_manual_silent_mode(self) -> None:
-        # 1. Default Auto On (cfg[1]=1) starting with Silent=Off: turns ON, restores OFF
+        # 1. Auto On (cfg[1]=1) starting with Silent=Off: turns ON, restores OFF
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim.set_liro(silent=0)
+        sim.uc.mem_write(sim.bss_base + sim.smnu_bss_off + 1, b"\x01")
         self.assertEqual(sim.call_on(), 0)
         self.assertEqual(sim.silent_ui_calls, [2])
         self.assertEqual(sim.call_off(), 0)
@@ -645,6 +646,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         # 2. Auto On when user ALREADY had Silent=On: touches nothing on ON or OFF
         sim_user_on = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim_user_on.set_liro(silent=1)
+        sim_user_on.uc.mem_write(sim_user_on.bss_base + sim_user_on.smnu_bss_off + 1, b"\x01")
         self.assertEqual(sim_user_on.call_on(), 0)
         self.assertEqual(sim_user_on.silent_ui_calls, [])
         self.assertEqual(sim_user_on.call_off(), 0)
