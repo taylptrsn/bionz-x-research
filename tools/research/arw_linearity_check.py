@@ -302,36 +302,26 @@ def parse_arw_metadata(
 
 
 def _build_sony_arw2_lut(curve_pts: tuple[int, int, int, int] | None) -> np.ndarray:
-    """Build 12-bit -> 14-bit piecewise-linear Sony ARW2 tone-curve LUT."""
+    """Build 12-bit -> 14-bit piecewise-linear Sony ARW2 tone-curve LUT (dcraw formula)."""
     if curve_pts is None:
-        # Default identity scaling (12-bit << 2 -> 14-bit)
         return (np.arange(4096, dtype=np.uint16) << 2)
-    c0, c1, c2, c3 = curve_pts
-    # Standard Sony ARW2 4-segment curve: knots at 12-bit indices or delta slopes
-    # When curve_pts are monotonically increasing <= 16383 (e.g. DNG/TIFF tag 0x7010),
-    # Sony stores [v0, v1, v2, v3] at knot positions [0..4095] or raw 12-bit breakpoints.
-    pts = [0, int(c0), int(c1), int(c2), int(c3), 4095]
-    steps = [1, 1, 2, 4, 8]
+    pts = [0] + [(int(c) >> 2) & 0xFFF for c in curve_pts] + [4095]
+    steps = [1, 2, 4, 8, 16]
     lut = np.zeros(4096, dtype=np.uint16)
     val = 0
-    idx = 0
-    for seg_end, step in zip(pts[1:], steps):
-        seg_end = min(max(seg_end, idx), 4095)
-        while idx <= seg_end and idx < 4096:
-            lut[idx] = min(val, 16383)
+    for seg_idx, step in enumerate(steps):
+        lo = pts[seg_idx] + 1
+        hi = min(pts[seg_idx + 1] + 1, 4096)
+        for j in range(lo, hi):
             val += step
-            idx += 1
-    while idx < 4096:
-        lut[idx] = min(val, 16383)
-        val += 8
-        idx += 1
+            lut[j] = min(val, 16383)
     return lut
 
 
 def _decode_arw2_compressed(buf: bytes, width: int, height: int, sony_curve: tuple[int, int, int, int] | None) -> np.ndarray:
     """Decode Sony ARW 2.x (Compression=32767) 16-pixel blocks using NumPy."""
-    if width % 16 != 0:
-        raise ValueError(f"ARW2 width {width} is not a multiple of 16")
+    if width % 32 != 0:
+        raise ValueError(f"ARW2 width {width} is not a multiple of 32")
     expected_bytes = width * height
     if len(buf) < expected_bytes:
         raise ValueError(f"ARW2 buffer truncated: {len(buf)} < {expected_bytes}")
@@ -412,9 +402,9 @@ def _decode_arw2_compressed(buf: bytes, width: int, height: int, sony_curve: tup
     pixels[row_idx, imin] = min_val
 
     lut = _build_sony_arw2_lut(sony_curve)
-    # ARW2 11-bit values map into 12-bit LUT index << 1
+    # ARW2 11-bit values map into 12-bit LUT index << 1; consecutive 16-px blocks interleave even/odd cols
     linear = lut[np.clip(pixels << 1, 0, 4095)]
-    return linear.reshape((height, width))
+    return linear.reshape((height, width // 32, 2, 16)).transpose(0, 1, 3, 2).reshape((height, width))
 
 
 def load_raw_bayer(meta: ArwMetadata) -> np.ndarray:
@@ -426,7 +416,7 @@ def load_raw_bayer(meta: ArwMetadata) -> np.ndarray:
         arr = np.frombuffer(payload[: meta.width * meta.height * 2], dtype=f"{meta.endian}u2")
         return arr.reshape((meta.height, meta.width))
 
-    if meta.compression == 32767 and meta.bits_per_sample == 8:
+    if meta.compression == 32767 and meta.bits_per_sample in (8, 12, 14, 16):
         return _decode_arw2_compressed(payload, meta.width, meta.height, meta.sony_curve)
 
     try:

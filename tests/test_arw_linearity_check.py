@@ -183,8 +183,8 @@ class TestArwLinearityCheck(unittest.TestCase):
                     exposure_den=den,
                     black_level=0,
                     compression=32767,
-                    bps=8,
-                    sony_curve=(4095, 4095, 4095, 4095),
+                    bps=14,
+                    sony_curve=(16380, 16380, 16380, 16380),
                 )
 
             rep = analyze_series(list(d.glob("*.ARW")))
