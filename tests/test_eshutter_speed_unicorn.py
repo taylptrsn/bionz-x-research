@@ -277,9 +277,11 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         for off in HOOK_SITES_PA_OFF:
             self.assertNotEqual(sim.avcam_mem[off : off + 4], self.avcam_orig[off : off + 4])
 
-        # Live SMNU toggle 1/16000 s <-> 1/8000 s
+        # Live SMNU toggle 1/16000 s <-> 1/32000 s <-> 1/8000 s
         self.assertEqual(sim.call_cfg(1), 0)
         self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
+        self.assertEqual(sim.call_cfg(2), 0)
+        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1F00)
         self.assertEqual(sim.call_cfg(0), 0)
         self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1D00)
 
@@ -458,6 +460,9 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
 
         self.assertEqual(sim.call_cfg(1), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1E00)
+
+        self.assertEqual(sim.call_cfg(2), 0)
+        self._run_avcam_sites(bytes(sim.avcam_mem), 0x1F00)
 
         self.assertEqual(sim.call_off(), 0)
         self._run_avcam_sites(bytes(sim.avcam_mem), 0x1C00)
