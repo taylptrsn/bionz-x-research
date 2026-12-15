@@ -3,7 +3,6 @@
 > **Status:** Design notes + **offline 3-body binary diff (2026-12-13, Section 6)** + **deep `ILCE-7C 2.03` `av-cam.bin` RE & minimal RAM-only hook design (2026-12-14, Section 7)** + **offline Unicorn emulation & full-stack RE verification (2026-12-14, Section 8)** + **SilentShutterUnlock comparison & Phase 1 lock-free `av-cam.bin` code-cave architecture (2026-12-14, Section 9)**. **Phase 1 (`EShutterSpeed.mod`) is implemented and offline Unicorn-verified on `ILCE-7C 2.03`; not yet hardware-tested.** All speeds above `1/4000 s` remain subject to supervised physical linear `.ARW` RAW brightness & band-uniformity testing on hardware.
 
 Related documents:
-- [MOD_OPPORTUNITIES_ILCE7C.md](../MOD_OPPORTUNITIES_ILCE7C.md)
 - [silent-shutter-mod-ideas.md](silent-shutter-mod-ideas.md)
 - [ilce-7c-track-and-tasking.md](ilce-7c-track-and-tasking.md)
 

@@ -23,3 +23,11 @@ python -m unittest tests.test_eshutter_speed_unicorn -v
 ```
 
 See [docs/plans/ilce-7c-eshutter-speed-and-hybrid-auto.md](../../docs/plans/ilce-7c-eshutter-speed-and-hybrid-auto.md) for the full reverse-engineering analysis and physical `.ARW` RAW linearity test protocol.
+## Hands-Free Automated Test (PC Remote)
+
+Switch the camera to **PC Remote** (`M` mode, **Silent Shooting ON**, **RAW**), lay it flat facing a steady daylight/DC target, and run:
+
+```powershell
+python -m tools.research.eshutter_auto_eval probe --target ilce_7c_203
+python -m tools.research.eshutter_auto_eval run --target ilce_7c_203 --lock-mf
+```
