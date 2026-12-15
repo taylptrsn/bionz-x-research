@@ -16,6 +16,7 @@ import argparse
 import datetime as _dt
 import json
 import math
+import struct
 import sys
 import time
 from pathlib import Path
@@ -93,13 +94,131 @@ def _open_pc_remote(target: str, backend: str) -> tuple[Any, Any, list[Any]]:
     return client, settings, session_box
 
 
+
+def _step_prop_once_patient(
+    client: Any,
+    settings: Any,
+    code: int,
+    step_dir: int,
+    *,
+    wait_s: float = 2.5,
+    session_box: list[Any] | None = None,
+) -> int | None:
+    c = session_box[0] if session_box else client
+    st = session_box[1] if session_box else settings
+    before = getattr(st, "properties", {}).get(code, {}).get("current")
+
+    def _reopen_if_possible() -> bool:
+        nonlocal c, st
+        if session_box and len(session_box) >= 3 and callable(session_box[2]):
+            c, st = session_box[2](c)
+            session_box[0], session_box[1] = c, st
+            return True
+        return False
+
+    for att in range(2):
+        try:
+            if hasattr(c, "drain_events"):
+                c.drain_events()
+            rc = c.drv.sendWriteCommand(0x9207, [code], struct.pack("<b", step_dir))
+            break
+        except Exception:
+            if att == 0 and _reopen_if_possible():
+                continue
+            return before
+    if rc != 0x2001:
+        return before
+    dl = time.monotonic() + wait_s
+    while time.monotonic() < dl:
+        time.sleep(0.10)
+        try:
+            if hasattr(c, "drain_events"):
+                c.drain_events()
+            if hasattr(st, "refresh"):
+                st.refresh()
+        except Exception:
+            if not _reopen_if_possible():
+                break
+        cur = getattr(st, "properties", {}).get(code, {}).get("current")
+        if cur is not None and cur != before:
+            return int(cur)
+    cur = getattr(st, "properties", {}).get(code, {}).get("current")
+    return int(cur) if isinstance(cur, int) else before
+
+
+def _step_prop_to_target_patient(
+    client: Any,
+    settings: Any,
+    code: int,
+    target_val: int,
+    *,
+    key_fn: Any = float,
+    max_steps: int = 48,
+    wait_s: float = 2.5,
+    session_box: list[Any] | None = None,
+) -> tuple[int | None, int]:
+    """Patient 0x9207 stepper (wait_s=2.5, drain_events) for ILCE-7C ~1.2s readback latency."""
+    st = session_box[1] if session_box else settings
+    if st is None:
+        return None, 0
+    try:
+        if hasattr(st, "refresh"):
+            st.refresh()
+    except Exception:
+        if session_box and len(session_box) >= 3 and callable(session_box[2]):
+            c_new, st_new = session_box[2](session_box[0])
+            session_box[0], session_box[1] = c_new, st_new
+            st = st_new
+    desc = (getattr(st, "properties", {}) or {}).get(code)
+    if not desc or desc.get("enabled") != 1:
+        return desc.get("current") if desc else None, 0
+    cur = desc.get("current")
+    if not isinstance(cur, int) or cur == target_val:
+        return cur, 0
+
+    tgt_k = float(key_fn(target_val))
+    cur_k = float(key_fn(cur))
+    best_dist = abs(cur_k - tgt_k)
+    if best_dist < 1e-6:
+        return cur, 0
+
+    if code in (SONY_PROP_ISO, SONY_PROP_FNUMBER):
+        step_dir = 1 if tgt_k > cur_k else -1
+    elif code == SONY_PROP_SHUTTER:
+        step_dir = -1 if tgt_k > cur_k else 1
+    else:
+        return _step_prop_to_target(
+            client, settings, code, target_val,
+            key_fn=key_fn, max_steps=max_steps, session_box=session_box,
+        )
+
+    net_steps = 0
+    for _ in range(max_steps):
+        nxt = _step_prop_once_patient(client, settings, code, step_dir, wait_s=wait_s, session_box=session_box)
+        if nxt is None or nxt == cur:
+            break
+        net_steps += step_dir
+        nxt_dist = abs(float(key_fn(nxt)) - tgt_k)
+        if nxt == target_val or nxt_dist < 1e-6:
+            return nxt, net_steps
+        if nxt_dist > best_dist and abs(net_steps) > 1:
+            back = _step_prop_once_patient(client, settings, code, -step_dir, wait_s=wait_s, session_box=session_box)
+            if back is not None and back != nxt:
+                net_steps -= step_dir
+                cur = back
+            break
+        cur = nxt
+        best_dist = nxt_dist
+    return cur, net_steps
+
+
 def _restore_profile(
     client: Any,
     settings: Any,
     orig: dict[str, int],
     *,
     session_box: list[Any] | None = None,
-    step_fn: Callable[..., tuple[int | None, int]] = _step_prop_to_target,
+    step_fn: Callable[..., tuple[int | None, int]] = _step_prop_to_target_patient,
 ) -> list[str]:
     warnings: list[str] = []
     if not orig:
@@ -151,7 +270,7 @@ def probe_shutter_ceiling(
     *,
     max_target: str = "1/32000",
     session_box: list[Any] | None = None,
-    step_fn: Callable[..., tuple[int | None, int]] = _step_prop_to_target,
+    step_fn: Callable[..., tuple[int | None, int]] = _step_prop_to_target_patient,
 ) -> dict[str, Any]:
     """Step 0xD20D toward max_target without shooting, report ceiling, and restore original."""
     if hasattr(settings, "refresh"):
@@ -197,7 +316,7 @@ def run_sweep(
     black_level: float | None = None,
     white_level: float | None = None,
     capture_fn: Callable[..., list[dict[str, Any]]] = capture_still_objects,
-    step_fn: Callable[..., tuple[int | None, int]] = _step_prop_to_target,
+    step_fn: Callable[..., tuple[int | None, int]] = _step_prop_to_target_patient,
 ) -> dict[str, Any]:
     """Run hands-free PC Remote shutter sweep, pull .ARW files, and score linearity."""
     out_dir = Path(out_dir)
