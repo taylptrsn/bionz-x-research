@@ -431,3 +431,16 @@ All tests below were executed on the physical Sony `ILCE-7C` FW 2.03 (`D010204E9
   1. **`1/20000 s` and `1/25600 s` (`1/25000` dial, `0x1EAA`) are physically linear** (`+0.329 EV` vs `+0.322`, and `+0.355 EV` vs `+0.356`, within `0.007 EV`), with `0.06–0.11 EV` normalized `mid` vs `bot` band consistency and a consistent ~`4.5 µs` `IMX410` electronic-shutter pulse offset.
   2. **`1/32000 s` (`0x1F00`) hits the `IMX410` physical floor at `~1/25600 s` (`~41.6 µs`):** `1/25600 -> 1/32000` changes exposure by only `+0.021–0.026 EV` (`+0.000 EV` on `bot_band` and `right_edge`).
   3. Consequently, `EShutterSpeed.mod`'s `Max Speed` `SMNU` ceiling is set to **`1/8000 s` (`0x1D00`) | `1/16000 s` (`0x1E00`) | `1/25000 s` (`0x1EAA`, EXIF `1/25600`)**, avoiding any misleading `1/32000` EXIF tag at the hardware floor.
+
+---
+
+## 11. Auto On Silent Shooting & Phase 2 `Hybrid M+E` (`ILCE-7C 2.03`, 2026-12-14)
+
+- **Submenu (`SMNU`) Item 1 — `Silent Mode` (`cfg[1]`, default `1 = Auto On`):**
+  - `0 = Manual`: User controls `Silent Shooting` manually.
+  - `1 = Auto On` *(default)*: On `es_on()` (or switching to `Auto On` in `es_cfg()`), reads `LiroSeq` `SilentShutterMode` (`PA 0x044b641c`). If `0` (Off), calls Sony's async UI-thread actuator `viewUnified2.so + 0x006d75cb(NULL, 2)` (`PARAMID_DATA_SILENT_SHUTTER_MODE = 0x28e`, `2 = 0x451` ON) and records `saved_silent_off = 1`; on `es_off()` (or leaving `Auto On`), restores `set_silent_ui(NULL, 1)` (`1 = 0x450` OFF) only if `saved_silent_off == 1` (preserving manual user `Silent = On`).
+  - `2 = Hybrid M+E`: Spawns a detached `150 ms` worker thread via `libObj.so` PLTs (`pthread_create` `+0x0010c600`, `pthread_detach` `+0x00109fec`, `usleep` `+0x0010fb50`), reading thread-safe `DataService::read` (`libObj.so + 0x0012e611`, `DM_DATAID = 1` shutter / `2` `MM` exposure deviation) and read-only `LiroSeq` `PA 0x044b6000` (`+0x41c` Silent, `+0x5b8` HotshoeStrobe, `+0x5c0` CaExtStrobeStatus, `+0x8f4` CWB), plus `MlBusApi` `"BUS1"` (`MLV2_SHIM_MAGIC = 0x4853324d` `"M2SH"`) for `query_live_view()`, `S1`/`S2` hold, dial-up pulses (`0x1507003a/3b/4a/4b`), and `KEY_POWER_OFF`:
+    - **Mech -> Elec:** Triggers `set_silent_ui(NULL, 2)` after `1500 ms` cooldown when `live_view_ok && !s1_held && !flash_active && !cwb && ss_valid && ss_num != 0xFFFF` and either `(ss_num == 1 && ss_den >= 4000 && mm_ev > 0)` holds for `>= 2` ticks (~`300 ms`) or `(ss_num == 1 && ss_den == 4000)` within `500 ms` of a dial/wheel pulse.
+    - **Elec -> Mech:** Reverts `set_silent_ui(NULL, 1)` only when `hybrid_owns_silent == 1` (never overriding manual user `Silent = On`) — immediately on `flash_active`, or after `1500 ms` cooldown + `>= 7` ticks (~`1.05 s`) at `<= 1/2000 s` / `BULB`.
+- **Offline Unicorn Verification (`tests/test_eshutter_speed_unicorn.py`):**
+  - `test_part_a`..`test_part_d` all **PASS** (`4/4` Unicorn tests + `5/5` `test_eshutter_auto_eval`, `9/9 OK`, zero skips): covers `Auto On` toggle/restore/user-`On`-preservation, `Manual`, `Hybrid M+E` overexposure + dial-up + `1500 ms` cooldown + `7`-tick hysteresis + Flash/CWB/BULB/S1/Menu guards + immediate Flash revert + clean `av-cam.bin` rollback.

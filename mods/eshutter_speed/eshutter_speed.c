@@ -1,16 +1,25 @@
 /* EShutterSpeed (SMOD v2 + SMNU submenu) -- ILCE-7C FW 2.03 (a7c_203)
  *
- * Unlocks electronic shutter speeds above 1/4000 s (1/8000 s default, 1/16000 s
- * selectable) strictly when Electronic / Silent Shutter is active:
+ * Unlocks electronic shutter speeds above 1/4000 s (1/8000 s default, 1/16000 s,
+ * 1/25000 s selectable) strictly when Electronic / Silent Shutter is active:
  *   ([0x644b68f4] == 0) && ([0x644b641c] == 1 || [0x644b6420] == 2)
+ *
+ * Silent Mode submenu (cfg[1]):
+ *   0 = Manual     : User controls Silent Shooting manually.
+ *   1 = Auto On    : Automatically enables Silent Shooting on ON and restores
+ *                    Off on OFF (if originally Off). Default.
+ *   2 = Hybrid M+E : Keeps Mechanical/EFCS up to 1/4000 s and switches
+ *                    Silent Shooting ON when > 1/4000 s is needed (overexposed
+ *                    at >= 1/4000 s or dial-up pulse at 1/4000 s), reverting to
+ *                    Mechanical/EFCS after >= 1.05 s at <= 1/2000 s.
  *
  * RAM-only patch in av-cam.bin (ORIL 0x64588400, size 0x000CA5C4):
  *   - 256-byte executable code cave at PA 0x035c6600 (VA 0x635c6600)
  *   - 5 aligned 32-bit branch hooks at GetTvMax and the 4 BK4 ceiling readers
  *   - Zero BK4 RAM words mutated (Mechanical / EFCS / CWB stay strictly 0x1C00)
  *   - MlBusApi ("BUS1") H01 KEY_POWER_OFF (0x15010012) listener restores stock
- *     bytes on shutdown; es_off() restores all 5 sites, waits 10 ms, and
- *     zeroes the cave.
+ *     bytes on shutdown; es_off() stops worker/restores Silent, restores all 5
+ *     sites, waits 10 ms, and zeroes the cave.
  *
  * Log: /tmp_bt/mods/eshutter_speed.log
  */
@@ -27,11 +36,47 @@
 #define ES_STATE_MAGIC      0x31535345u /* "ESS1" */
 #define ES_BUS_OWNER        0x31535345u
 #define MLV2_BUS_API_MAGIC  0x31535542u /* "BUS1" */
-#define MLV2_SHIM_MAGIC     0x32564C4Du /* "MLV2" */
+#define MLV2_SHIM_MAGIC     0x4853324du /* "M2SH" */
 #define MLV2_SHIM_SLOT_OFF  0x2800u
 #define MLV2_BUS_CAP_EV     (1u << 0)
+#define MLV2_BUS_CAP_VIEW   (1u << 4)
 #define MLV2_EVT_PASS       0
 #define MLV2_KEY_POWER_OFF  0x15010012u
+
+#define ES_KEY_S1_PRESS     0x15010022u
+#define ES_KEY_S1_REL       0x15010021u
+#define ES_KEY_S2_PRESS     0x15010032u
+#define ES_KEY_S2_REL       0x15010031u
+#define ES_KEY_DIAL_CW      0x1507003au
+#define ES_KEY_DIAL_CCW     0x1507003bu
+#define ES_KEY_WHEEL_CW     0x1507004au
+#define ES_KEY_WHEEL_CCW    0x1507004bu
+
+/* ILCE-7C FW 2.03 (a7c_203) verified offsets & LiroSeq PA page */
+#define LIROSEQ_PA_PAGE           0x044B6000u
+#define LIRO_OFF_SILENT           0x41Cu
+#define LIRO_OFF_HOTSHOE          0x5B8u
+#define LIRO_OFF_EXTSTROBE        0x5C0u
+#define LIRO_OFF_CWB              0x8F4u
+
+#define VIEW_SET_SILENT_UI_OFF    0x006D75CBu /* Thumb entry: int (*)(void *, int) 1=OFF, 2=ON */
+#define LIBOBJ_DS_READ_OFF        0x0012E611u /* Thumb entry: void (*)(int id, void *buf) */
+#define LIBOBJ_PTHREAD_CREATE_OFF 0x0010C600u /* ARM PLT */
+#define LIBOBJ_PTHREAD_DETACH_OFF 0x00109FECu /* ARM PLT */
+#define LIBOBJ_USLEEP_OFF         0x0010FB50u /* ARM PLT */
+
+#define DM_DATAID_SHUTTER   1
+#define DM_DATAID_MM        2
+
+#define ES_SILENT_MANUAL    0u
+#define ES_SILENT_AUTO_ON   1u
+#define ES_SILENT_HYBRID    2u
+
+#define ES_HYBRID_POLL_US     150000u
+#define ES_HYBRID_COOLDOWN_MS 1500u
+#define ES_HYBRID_DIAL_WIN_MS 500u
+#define ES_HYBRID_OVER_TICKS  2u
+#define ES_HYBRID_LOW_TICKS   7u
 
 #define ES_ERR_NONE         0u
 #define ES_ERR_ORIL         1u
@@ -78,7 +123,7 @@ typedef struct {
     void    *touch_unsubscribe;
     void    *touch_dispatch;
     void    *get_oril_info;
-    void    *query_live_view;
+    int      (*query_live_view)(void);
     void    *get_widget;
     void    *set_label_text;
     void    *set_widget_mode;
@@ -89,23 +134,40 @@ typedef struct {
 
 _Static_assert(__builtin_offsetof(es_shim_state_t, bus_api_magic) == 0x34u, "ShimState ABI");
 _Static_assert(__builtin_offsetof(es_shim_state_t, bus_api) == 0x38u, "ShimState ABI");
+_Static_assert(__builtin_offsetof(es_bus_api_t, query_live_view) == 0x3cu, "MlBusApi ABI");
 _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusApi ABI");
 
 struct es_state {
     uint32_t magic;
-    uint8_t  cfg[4];        /* +4: SMNU cfg[0]: 0 = 1/8000 s, 1 = 1/16000 s, 2 = 1/25000 s */
+    uint8_t  cfg[4];        /* +4: cfg[0]=Max Speed (0/1/2), cfg[1]=Silent Mode (0/1/2) */
     uint32_t active;
     uint32_t last_err;
     uint32_t tv_max;
     uint32_t bus_api_va;
     int32_t  bus_ev_handle;
+    uint32_t view_base;
+    uint32_t libobj_base;
     uint32_t apply_count;
     uint32_t off_count;
     uint32_t poweroff_count;
-    uint32_t reserved[2];
+    uint32_t saved_silent_off;
+    uint32_t hybrid_owns_silent;
+    volatile uint32_t worker_run;
+    volatile uint32_t worker_alive;
+    volatile uint32_t s1_held;
+    volatile uint32_t dial_pulse_ms;
+    uint32_t last_switch_ms;
+    uint32_t over_ticks;
+    uint32_t low_ticks;
+    uint32_t hybrid_on_count;
+    uint32_t hybrid_off_count;
+    uint32_t auto_on_count;
+    uint32_t auto_off_count;
+    uint32_t last_silent_mode;
+    uint32_t reserved[6];
 };
 
-_Static_assert(sizeof(struct es_state) == 48u, "state size must match --bss 48");
+_Static_assert(sizeof(struct es_state) == 128u, "state size must match --bss 128");
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define ST ((volatile struct es_state *)__smod_bss)
@@ -126,8 +188,21 @@ static long sc6(long n, long a, long b, long c, long d, long e, long f) {
 }
 
 static void sleep_10ms(void) {
-    uint32_t ts[2] = { 0u, 10000000u };
+    uint32_t ts[2];
+    ts[0] = 0u;
+    ts[1] = 10000000u;
     sc3(162 /* nanosleep */, (long)ts, 0, 0);
+}
+
+static uint32_t es_now_ms(void) {
+    uint32_t ts[2];
+    ts[0] = 0u;
+    ts[1] = 0u;
+    if (sc3(263 /* clock_gettime */, 1 /* CLOCK_MONOTONIC */, (long)ts, 0) < 0) {
+        return 1u;
+    }
+    uint32_t ms = ts[0] * 1000u + (uint32_t)(((uint64_t)ts[1] * 4295ULL) >> 32);
+    return ms ? ms : 1u;
 }
 
 static char *put_str(char *dst, const char *s) {
@@ -163,15 +238,22 @@ static void write_log(const char *tag, uint32_t tv, uint32_t err, uint32_t activ
     }
 }
 
-static volatile uint32_t *map_pa_page(long mem_fd, uint32_t pa, uint32_t *err_out) {
+static volatile uint32_t *map_pa_page_prot(long mem_fd, uint32_t pa, long prot, uint32_t *err_out) {
     uint32_t page = pa & ~4095u;
-    long r = sc6(192 /* mmap2 */, 0, 4096, 3 /* PROT_READ | PROT_WRITE */,
-                 1 /* MAP_SHARED */, mem_fd, (long)(page >> 12));
+    long r = sc6(192 /* mmap2 */, 0, 4096, prot, 1 /* MAP_SHARED */, mem_fd, (long)(page >> 12));
     if ((unsigned long)r >= 0xFFFFF000UL) {
-        *err_out = ES_ERR_MMAP;
+        if (err_out) *err_out = ES_ERR_MMAP;
         return (volatile uint32_t *)0;
     }
     return (volatile uint32_t *)(uintptr_t)r;
+}
+
+static volatile uint32_t *map_pa_page(long mem_fd, uint32_t pa, uint32_t *err_out) {
+    return map_pa_page_prot(mem_fd, pa, 3 /* PROT_READ | PROT_WRITE */, err_out);
+}
+
+static volatile uint32_t *map_pa_page_ro(long mem_fd, uint32_t pa) {
+    return map_pa_page_prot(mem_fd, pa, 1 /* PROT_READ */, (uint32_t *)0);
 }
 
 static void unmap_pa_page(volatile uint32_t *base) {
@@ -359,13 +441,20 @@ static int path_ends_with(const char *line, int len, const char *suffix) {
     return 1;
 }
 
-static es_bus_api_t *es_discover_bus(volatile struct es_state *st) {
+static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
+    es_bus_api_t *cached = (es_bus_api_t *)0;
     if (st->bus_api_va >= 0x00100000u && (st->bus_api_va & 3u) == 0u) {
-        es_bus_api_t *cached = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
-        if (cached->magic == MLV2_BUS_API_MAGIC && cached->version >= 1u) return cached;
+        es_bus_api_t *b = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
+        if (b->magic == MLV2_BUS_API_MAGIC && b->version >= 1u) {
+            cached = b;
+            if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u) {
+                return cached;
+            }
+        }
     }
+
     long fd = sc3(5 /* open */, (long)"/proc/self/maps", 0 /* O_RDONLY */, 0);
-    if (fd < 0) return (es_bus_api_t *)0;
+    if (fd < 0) return cached;
 
     char rbuf[512];
     char line[192];
@@ -383,7 +472,6 @@ static es_bus_api_t *es_discover_bus(volatile struct es_state *st) {
             line[llen] = '\0';
             int cur_len = llen;
             llen = 0;
-            if (libtestcmd_base != 0u) continue;
             int n1 = 0, n2 = 0, n3 = 0;
             uint32_t lo = parse_hex(line, &n1);
             if (n1 <= 0 || line[n1] != '-') continue;
@@ -394,14 +482,19 @@ static es_bus_api_t *es_discover_bus(volatile struct es_state *st) {
             while (line[p] && line[p] != ' ') p++;
             while (line[p] == ' ') p++;
             uint32_t pgoff = parse_hex(line + p, &n3);
-            if (n3 <= 0 || pgoff != 0u) continue;
-            if (path_ends_with(line, cur_len, "/libtestcmd.so")) {
+            if (n3 <= 0 || pgoff != 0u || lo < 0x00100000u || (lo & 3u) != 0u) continue;
+            if (libtestcmd_base == 0u && path_ends_with(line, cur_len, "/libtestcmd.so")) {
                 libtestcmd_base = lo;
+            } else if (st->view_base == 0u && path_ends_with(line, cur_len, "/viewUnified2.so")) {
+                st->view_base = lo;
+            } else if (st->libobj_base == 0u && path_ends_with(line, cur_len, "/libObj.so")) {
+                st->libobj_base = lo;
             }
         }
     }
     sc3(6 /* close */, fd, 0, 0);
 
+    if (cached) return cached;
     if (libtestcmd_base < 0x00100000u || (libtestcmd_base & 3u) != 0u) return (es_bus_api_t *)0;
     uint32_t shim_va = *(const volatile uint32_t *)(uintptr_t)(libtestcmd_base + MLV2_SHIM_SLOT_OFF);
     if (shim_va < 0x00100000u || (shim_va & 3u) != 0u) return (es_bus_api_t *)0;
@@ -413,6 +506,237 @@ static es_bus_api_t *es_discover_bus(volatile struct es_state *st) {
     if (bus->magic != MLV2_BUS_API_MAGIC || bus->version < 1u || !bus->ev_subscribe) return (es_bus_api_t *)0;
     st->bus_api_va = bus_va;
     return bus;
+}
+
+static int es_read_liro_silent(void) {
+    long fd = sc3(5 /* open */, (long)"/dev/mem", 0 | 04010000 /* O_RDONLY | O_SYNC */, 0);
+    if (fd < 0) return -1;
+    volatile uint32_t *pg = map_pa_page_ro(fd, LIROSEQ_PA_PAGE);
+    int val = -1;
+    if (pg) {
+        val = (int)(pg[LIRO_OFF_SILENT >> 2] != 0u);
+        unmap_pa_page(pg);
+    }
+    sc3(6 /* close */, fd, 0, 0);
+    return val;
+}
+
+static int es_set_silent_ui(volatile struct es_state *st, int on) {
+    if (st->view_base < 0x00100000u || (st->view_base & 3u) != 0u) return -1;
+    typedef int (*set_silent_fn_t)(void *, int);
+    set_silent_fn_t fn = (set_silent_fn_t)(uintptr_t)(st->view_base + VIEW_SET_SILENT_UI_OFF);
+    (void)fn((void *)0, on ? 2 : 1);
+    return 0;
+}
+
+static int es_hybrid_step(
+    volatile struct es_state *st,
+    uint32_t silent,
+    uint32_t ss_num,
+    uint32_t ss_den,
+    uint32_t ss_valid,
+    int32_t mm_ev,
+    uint32_t flash_active,
+    uint32_t cwb,
+    uint32_t live_view_ok,
+    uint32_t now_ms
+) {
+    if (silent == 0u && st->hybrid_owns_silent) {
+        st->hybrid_owns_silent = 0u;
+    }
+
+    int cooldown_ok = (!st->hybrid_on_count && !st->hybrid_off_count) ||
+                      ((now_ms - st->last_switch_ms) >= ES_HYBRID_COOLDOWN_MS);
+
+    if (!live_view_ok || st->s1_held) {
+        st->over_ticks = 0u;
+        st->low_ticks = 0u;
+        return 0;
+    }
+
+    if (silent == 0u) {
+        st->low_ticks = 0u;
+        if (flash_active || cwb || !ss_valid || ss_num == 0xFFFFu) {
+            st->over_ticks = 0u;
+            return 0;
+        }
+        uint32_t dp = st->dial_pulse_ms;
+        int dial_recent = (dp != 0u && (now_ms - dp) < ES_HYBRID_DIAL_WIN_MS);
+        if (ss_num == 1u && ss_den >= 4000u && mm_ev > 0) {
+            st->over_ticks++;
+        } else {
+            st->over_ticks = 0u;
+        }
+        if (cooldown_ok &&
+            (st->over_ticks >= ES_HYBRID_OVER_TICKS || (ss_num == 1u && ss_den == 4000u && dial_recent))) {
+            st->over_ticks = 0u;
+            st->dial_pulse_ms = 0u;
+            return 1;
+        }
+        return 0;
+    }
+
+    st->over_ticks = 0u;
+    if (!st->hybrid_owns_silent) {
+        st->low_ticks = 0u;
+        return 0;
+    }
+
+    if (flash_active) {
+        st->low_ticks = 0u;
+        return -1;
+    }
+
+    int is_slow = (ss_valid && (ss_num == 0xFFFFu || ss_num > 1u || (ss_num == 1u && ss_den <= 2000u)));
+    if (is_slow) {
+        st->low_ticks++;
+    } else {
+        st->low_ticks = 0u;
+    }
+    if (cooldown_ok && st->low_ticks >= ES_HYBRID_LOW_TICKS) {
+        st->low_ticks = 0u;
+        return -1;
+    }
+    return 0;
+}
+
+static void *es_hybrid_worker(void *arg) {
+    (void)arg;
+    volatile struct es_state *st = ST;
+    st->worker_alive = 1u;
+
+    if (st->libobj_base < 0x00100000u || st->view_base < 0x00100000u) {
+        st->worker_alive = 0u;
+        return (void *)0;
+    }
+
+    long mem_fd = sc3(5 /* open */, (long)"/dev/mem", 0 | 04010000 /* O_RDONLY | O_SYNC */, 0);
+    if (mem_fd < 0) {
+        st->worker_alive = 0u;
+        return (void *)0;
+    }
+    volatile uint32_t *liro = map_pa_page_ro(mem_fd, LIROSEQ_PA_PAGE);
+    if (!liro) {
+        sc3(6 /* close */, mem_fd, 0, 0);
+        st->worker_alive = 0u;
+        return (void *)0;
+    }
+
+    typedef void (*ds_read_fn_t)(int, void *);
+    typedef int (*usleep_fn_t)(uint32_t);
+    ds_read_fn_t ds_read = (ds_read_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_DS_READ_OFF);
+    usleep_fn_t usleep_fn = (usleep_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_USLEEP_OFF);
+
+    while (st->worker_run && st->active) {
+        (void)usleep_fn(ES_HYBRID_POLL_US);
+        if (!st->worker_run || !st->active) break;
+
+        uint32_t silent = (liro[LIRO_OFF_SILENT >> 2] != 0u) ? 1u : 0u;
+        uint32_t flash_active = (liro[LIRO_OFF_HOTSHOE >> 2] != 0u || liro[LIRO_OFF_EXTSTROBE >> 2] != 0u) ? 1u : 0u;
+        uint32_t cwb = (liro[LIRO_OFF_CWB >> 2] != 0u) ? 1u : 0u;
+
+        uint16_t ss[16];
+        for (uint32_t i = 0u; i < 16u; i++) ss[i] = 0u;
+        uint8_t mm[32];
+        for (uint32_t i = 0u; i < 32u; i++) mm[i] = 0u;
+
+        ds_read(DM_DATAID_SHUTTER, ss);
+        ds_read(DM_DATAID_MM, mm);
+
+        uint32_t live_view_ok = 1u;
+        if (st->bus_api_va >= 0x00100000u && (st->bus_api_va & 3u) == 0u) {
+            es_bus_api_t *bus = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
+            if (bus->magic == MLV2_BUS_API_MAGIC && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
+                int lv = bus->query_live_view();
+                live_view_ok = (lv != 0) ? 1u : 0u;
+            }
+        }
+
+        uint32_t now_ms = es_now_ms();
+        int act = es_hybrid_step(
+            st, silent, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u),
+            (int32_t)(int8_t)mm[7], flash_active, cwb, live_view_ok, now_ms);
+
+        if (act == 1) {
+            if (es_set_silent_ui(st, 1) == 0) {
+                st->hybrid_owns_silent = 1u;
+                st->last_switch_ms = es_now_ms();
+                st->hybrid_on_count++;
+                write_log("es_hyb_on", st->tv_max, 0u, st->active);
+            }
+        } else if (act == -1) {
+            if (es_set_silent_ui(st, 0) == 0) {
+                st->hybrid_owns_silent = 0u;
+                st->last_switch_ms = es_now_ms();
+                st->hybrid_off_count++;
+                write_log("es_hyb_off", st->tv_max, 0u, st->active);
+            }
+        }
+    }
+
+    unmap_pa_page(liro);
+    sc3(6 /* close */, mem_fd, 0, 0);
+    st->worker_alive = 0u;
+    return (void *)0;
+}
+
+static void es_stop_silent_mode(volatile struct es_state *st) {
+    if (st->worker_run || st->worker_alive) {
+        st->worker_run = 0u;
+        for (uint32_t i = 0u; i < 25u && st->worker_alive; i++) {
+            sleep_10ms();
+        }
+    }
+    if (st->hybrid_owns_silent) {
+        if (es_set_silent_ui(st, 0) == 0) {
+            st->hybrid_off_count++;
+            write_log("es_hyb_rst", st->tv_max, 0u, st->active);
+        }
+        st->hybrid_owns_silent = 0u;
+    }
+    if (st->saved_silent_off) {
+        if (es_set_silent_ui(st, 0) == 0) {
+            st->auto_off_count++;
+            write_log("es_auto_off", st->tv_max, 0u, st->active);
+        }
+        st->saved_silent_off = 0u;
+    }
+}
+
+static void es_apply_silent_mode(volatile struct es_state *st, uint8_t mode) {
+    st->last_silent_mode = mode;
+    if (mode == ES_SILENT_AUTO_ON) {
+        int cur = es_read_liro_silent();
+        if (cur == 0) {
+            if (es_set_silent_ui(st, 1) == 0) {
+                st->saved_silent_off = 1u;
+                st->auto_on_count++;
+                write_log("es_auto_on", st->tv_max, 0u, st->active);
+            }
+        }
+    } else if (mode == ES_SILENT_HYBRID) {
+        st->over_ticks = 0u;
+        st->low_ticks = 0u;
+        st->hybrid_owns_silent = 0u;
+        st->last_switch_ms = 0u;
+        st->s1_held = 0u;
+        st->dial_pulse_ms = 0u;
+        if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u && !st->worker_alive) {
+            typedef int (*pthread_create_fn_t)(uint32_t *, void *, void *(*)(void *), void *);
+            typedef int (*pthread_detach_fn_t)(uint32_t);
+            pthread_create_fn_t pt_create =
+                (pthread_create_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_CREATE_OFF);
+            pthread_detach_fn_t pt_detach =
+                (pthread_detach_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_DETACH_OFF);
+            uint32_t tid = 0u;
+            st->worker_run = 1u;
+            if (pt_create(&tid, (void *)0, es_hybrid_worker, (void *)0) == 0) {
+                (void)pt_detach(tid);
+            } else {
+                st->worker_run = 0u;
+            }
+        }
+    }
 }
 
 static uint32_t do_restore_with_devmem(volatile struct es_state *st) {
@@ -432,13 +756,21 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
     (void)ev;
     (void)notify;
     (void)user;
+    volatile struct es_state *st = ST;
     if (event_id == MLV2_KEY_POWER_OFF) {
-        volatile struct es_state *st = ST;
+        st->worker_run = 0u;
         if (st->active) {
             uint32_t err = do_restore_with_devmem(st);
             st->poweroff_count++;
             write_log("es_pwroff", st->tv_max, err, st->active);
         }
+    } else if (event_id == ES_KEY_S1_PRESS || event_id == ES_KEY_S2_PRESS) {
+        st->s1_held = 1u;
+    } else if (event_id == ES_KEY_S1_REL || event_id == ES_KEY_S2_REL) {
+        st->s1_held = 0u;
+    } else if (event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_DIAL_CCW ||
+               event_id == ES_KEY_WHEEL_CW || event_id == ES_KEY_WHEEL_CCW) {
+        st->dial_pulse_ms = es_now_ms();
     }
     return MLV2_EVT_PASS;
 }
@@ -467,13 +799,15 @@ int es_on(void) {
 
     st->active = 1u;
     st->apply_count++;
-    if (st->bus_ev_handle <= 0) {
-        es_bus_api_t *bus = es_discover_bus(st);
-        if (bus && (bus->caps & MLV2_BUS_CAP_EV)) {
-            int h = bus->ev_subscribe(ES_BUS_OWNER, -100, es_bus_ev_cb, (void *)0);
-            if (h > 0) st->bus_ev_handle = h;
-        }
+    es_bus_api_t *bus = es_discover_runtime(st);
+    if (bus && st->bus_ev_handle <= 0 && (bus->caps & MLV2_BUS_CAP_EV)) {
+        int h = bus->ev_subscribe(ES_BUS_OWNER, -100, es_bus_ev_cb, (void *)0);
+        if (h > 0) st->bus_ev_handle = h;
     }
+    if (bus && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
+        (void)bus->query_live_view();
+    }
+    es_apply_silent_mode(st, st->cfg[1]);
     write_log("es_on", tv, err, st->active);
     return 0;
 }
@@ -515,6 +849,11 @@ int es_cfg(int reason) {
     }
     sc3(6 /* close */, fd, 0, 0);
     st->last_err = err;
+    if (err == ES_ERR_NONE && st->cfg[1] != (uint8_t)st->last_silent_mode) {
+        (void)es_discover_runtime(st);
+        es_stop_silent_mode(st);
+        es_apply_silent_mode(st, st->cfg[1]);
+    }
     write_log("es_cfg", tv, err, st->active);
     return (err == ES_ERR_NONE) ? 0 : -1;
 }
@@ -522,8 +861,9 @@ int es_cfg(int reason) {
 __attribute__((visibility("default")))
 int es_off(void) {
     volatile struct es_state *st = ST;
+    es_stop_silent_mode(st);
     if (st->bus_ev_handle > 0) {
-        es_bus_api_t *bus = es_discover_bus(st);
+        es_bus_api_t *bus = es_discover_runtime(st);
         if (bus && bus->cleanup_owner) {
             bus->cleanup_owner(ES_BUS_OWNER);
         }

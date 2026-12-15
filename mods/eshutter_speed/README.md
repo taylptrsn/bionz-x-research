@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Status** | **Hardware-verified on `ILCE-7C` FW 2.03 up to `1/25600 s` (`1/25000` dial)** via linear `.ARW` receipts (`Section 10`) |
 | **Target** | `ILCE-7C` FW 2.03 (`a7c_203`, `ORIL` `0x64588400`, size `0x000CA5C4`) |
-| **Submenu (`SMNU`)** | `Max Speed`: `1/8000 s` (`0x1D00`, default) \| `1/16000 s` (`0x1E00`) \| `1/25000 s` (`0x1EAA`, EXIF `1/25600`, verified `IMX410` physical limit) |
+| **Submenu (`SMNU`)** | `Max Speed`: `1/8000 s` (`0x1D00`, default) \| `1/16000 s` (`0x1E00`) \| `1/25000 s` (`0x1EAA`, EXIF `1/25600`, verified `IMX410` physical limit)<br>`Silent Mode`: `Manual` \| `Auto On` (default: enables Silent Shooting on ON, restores Off on OFF if originally Off) \| `Hybrid M+E` (auto-switches Mechanical/EFCS <= `1/4000 s` <-> Silent > `1/4000 s` with Flash/BULB/CWB/S1/LiveView guards & 1.05 s hysteresis) |
 | **Coexistence** | Zero `libObj.so` / `viewUnified2.so` hooks; coexists cleanly with `SilentShutterUnlock`, `FilmSimulations` v3, and `MenuTouchFull` |
 | **How to revert** | Toggle `OFF` in `MENU -> Mods`, or power off (`MlBusApi` `KEY_POWER_OFF` H01 listener restores stock bytes; cold boot always reloads clean `av-cam.bin`) |
 | **Diagnostics** | `/tmp_bt/mods/eshutter_speed.log` |
