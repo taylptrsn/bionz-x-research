@@ -71,6 +71,8 @@ HOOK_SITES_PA_OFF = [
 KEY_POWER_OFF = 0x15010012
 KEY_S1_PRESS = 0x15010022
 KEY_S1_REL = 0x15010021
+KEY_S2_PRESS = 0x15010032
+KEY_S2_REL = 0x15010031
 KEY_DIAL_CW = 0x1507003A
 
 
@@ -722,27 +724,46 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
                 self.assertEqual(h.silent_ui_calls, [])
                 h.live_view = 1
                 h.set_mm(0)
-                h.uc.mem_write(h.bss_base + 68, struct.pack("<I", h.mono_ms))  # dial_pulse_ms
+                # Dial DOWN at 1/4000 -> 1/3200: stamp dial_pulse_ms at t=9 (age 0 < 100ms),
+                # then shutter drops to 1/3200 on t=10 -> must NOT trigger Silent=On!
+                h.uc.mem_write(h.bss_base + 68, struct.pack("<I", h.mono_ms))
             elif t == 10:
+                self.assertEqual(h.silent_ui_calls, [])
+                h.set_shutter(1, 3200)
+            elif t == 11:
+                self.assertEqual(h.silent_ui_calls, [])
+                # Dial UP against 1/4000 stop: stays 1/4000 for 150ms (>= 100ms settle) -> triggers ON!
+                h.set_shutter(1, 4000)
+                h.uc.mem_write(h.bss_base + 68, struct.pack("<I", h.mono_ms - 150))
+            elif t == 12:
                 self.assertEqual(h.silent_ui_calls, [2])
+                # Regression: async lag (silent still 0 during cooldown) must NOT clear hybrid_owns_silent!
+                h.set_liro(silent=0)
+            elif t == 13:
+                self.assertEqual(h.read_state_u32(52), 1)  # hybrid_owns_silent preserved!
+                h.set_liro(silent=1)
                 # Attaching flash reverts immediately
                 h.set_liro(hotshoe=1)
-            elif t == 11:
+            elif t == 14:
                 self.assertEqual(h.silent_ui_calls, [2, 1])
                 h.set_liro(hotshoe=0)
                 # Manual user Silent=On must NEVER be reverted by Hybrid
                 h.set_liro(silent=1)
                 h.set_shutter(1, 60)
-            elif t == 22:
+            elif t == 25:
                 self.assertEqual(h.silent_ui_calls, [2, 1])
                 h.stop_worker()
 
         sim.run_worker(drive_guards_and_dial)
         self.assertEqual(sim.silent_ui_calls, [2, 1])
 
-        # Verify MlBusApi event callback sets s1_held and dial_pulse_ms
+        # Verify MlBusApi event callback tracks S1 (bit 0) and S2 (bit 1) independently
         self.assertEqual(sim.send_bus_event(KEY_S1_PRESS), 0)
         self.assertEqual(sim.read_state_u32(64), 1)
+        self.assertEqual(sim.send_bus_event(KEY_S2_PRESS), 0)
+        self.assertEqual(sim.read_state_u32(64), 3)
+        self.assertEqual(sim.send_bus_event(KEY_S2_REL), 0)
+        self.assertEqual(sim.read_state_u32(64), 1)  # S1 still held!
         self.assertEqual(sim.send_bus_event(KEY_S1_REL), 0)
         self.assertEqual(sim.read_state_u32(64), 0)
         self.assertEqual(sim.send_bus_event(KEY_DIAL_CW), 0)

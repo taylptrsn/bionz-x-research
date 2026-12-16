@@ -19,9 +19,9 @@
  *   - 256-byte executable code cave at PA 0x035c6600 (VA 0x635c6600)
  *   - 5 aligned 32-bit branch hooks at GetTvMax and the 4 BK4 ceiling readers
  *   - Zero BK4 RAM words mutated (Mechanical / EFCS / CWB stay strictly 0x1C00)
- *   - MlBusApi ("BUS1") H01 KEY_POWER_OFF (0x15010012) listener restores stock
- *     bytes on shutdown; es_off() stops worker/restores Silent, restores all 5
- *     sites, waits 10 ms, and zeroes the cave.
+ *   - es_off() stops the Hybrid Auto worker, restores Silent Shooting if owned,
+ *     restores all 5 hook sites, waits 10 ms, and zeroes the cave. Cold boot
+ *     always reloads stock av-cam.bin from flash.
  *
  * Log: /tmp_bt/mods/eshutter_speed.log
  */
@@ -70,11 +70,11 @@
 #define DM_DATAID_SHUTTER   1
 #define DM_DATAID_MM        2
 
-#define ES_HYBRID_AUTO_ON   0u
-#define ES_HYBRID_AUTO_OFF  1u
+#define ES_HYBRID_AUTO_ON     0u
 
 #define ES_HYBRID_POLL_US     150000u
 #define ES_HYBRID_COOLDOWN_MS 1500u
+#define ES_HYBRID_DIAL_MIN_MS 100u
 #define ES_HYBRID_DIAL_WIN_MS 500u
 #define ES_HYBRID_OVER_TICKS  2u
 #define ES_HYBRID_LOW_TICKS   7u
@@ -151,7 +151,7 @@ struct es_state {
     uint32_t apply_count;
     uint32_t off_count;
     uint32_t poweroff_count;
-    uint32_t saved_silent_off;
+    uint32_t reserved_pad0;
     uint32_t hybrid_owns_silent;
     volatile uint32_t worker_run;
     volatile uint32_t worker_alive;
@@ -162,10 +162,7 @@ struct es_state {
     uint32_t low_ticks;
     uint32_t hybrid_on_count;
     uint32_t hybrid_off_count;
-    uint32_t auto_on_count;
-    uint32_t auto_off_count;
-    uint32_t last_silent_mode;
-    uint32_t reserved[6];
+    uint32_t reserved[9];
 };
 
 _Static_assert(sizeof(struct es_state) == 128u, "state size must match --bss 128");
@@ -529,12 +526,14 @@ static int es_hybrid_step(
     uint32_t live_view_ok,
     uint32_t now_ms
 ) {
-    if (silent == 0u && st->hybrid_owns_silent) {
-        st->hybrid_owns_silent = 0u;
-    }
-
     int cooldown_ok = (!st->hybrid_on_count && !st->hybrid_off_count) ||
                       ((now_ms - st->last_switch_ms) >= ES_HYBRID_COOLDOWN_MS);
+
+    /* Only treat silent==0 as a manual user turn-off after cooldown, so async
+     * requestModelExecute propagation (>150 ms) cannot clear hybrid_owns_silent. */
+    if (silent == 0u && st->hybrid_owns_silent && cooldown_ok) {
+        st->hybrid_owns_silent = 0u;
+    }
 
     if (!live_view_ok || st->s1_held) {
         st->over_ticks = 0u;
@@ -548,15 +547,19 @@ static int es_hybrid_step(
             st->over_ticks = 0u;
             return 0;
         }
+        if (ss_num > 1u || (ss_num == 1u && ss_den < 4000u)) {
+            st->dial_pulse_ms = 0u;
+        }
         uint32_t dp = st->dial_pulse_ms;
-        int dial_recent = (dp != 0u && (now_ms - dp) < ES_HYBRID_DIAL_WIN_MS);
+        uint32_t dp_age = dp ? (now_ms - dp) : 0u;
+        int dial_settled = (dp != 0u && dp_age >= ES_HYBRID_DIAL_MIN_MS && dp_age < ES_HYBRID_DIAL_WIN_MS);
         if (ss_num == 1u && ss_den >= 4000u && mm_ev > 0) {
             st->over_ticks++;
         } else {
             st->over_ticks = 0u;
         }
         if (cooldown_ok &&
-            (st->over_ticks >= ES_HYBRID_OVER_TICKS || (ss_num == 1u && ss_den == 4000u && dial_recent))) {
+            (st->over_ticks >= ES_HYBRID_OVER_TICKS || (ss_num == 1u && ss_den == 4000u && dial_settled))) {
             st->over_ticks = 0u;
             st->dial_pulse_ms = 0u;
             return 1;
@@ -671,7 +674,7 @@ static void *es_hybrid_worker(void *arg) {
 static void es_stop_silent_mode(volatile struct es_state *st) {
     if (st->worker_run || st->worker_alive) {
         st->worker_run = 0u;
-        for (uint32_t i = 0u; i < 25u && st->worker_alive; i++) {
+        for (uint32_t i = 0u; i < 40u && st->worker_alive; i++) {
             sleep_10ms();
         }
     }
@@ -682,17 +685,9 @@ static void es_stop_silent_mode(volatile struct es_state *st) {
         }
         st->hybrid_owns_silent = 0u;
     }
-    if (st->saved_silent_off) {
-        if (es_set_silent_ui(st, 0) == 0) {
-            st->auto_off_count++;
-            write_log("es_auto_off", st->tv_max, 0u, st->active);
-        }
-        st->saved_silent_off = 0u;
-    }
 }
 
 static void es_apply_silent_mode(volatile struct es_state *st, uint8_t mode) {
-    st->last_silent_mode = mode;
     if (mode == ES_HYBRID_AUTO_ON) {
         st->over_ticks = 0u;
         st->low_ticks = 0u;
@@ -709,10 +704,12 @@ static void es_apply_silent_mode(volatile struct es_state *st, uint8_t mode) {
                 (pthread_detach_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_DETACH_OFF);
             uint32_t tid = 0u;
             st->worker_run = 1u;
+            st->worker_alive = 1u;
             if (pt_create(&tid, (void *)0, es_hybrid_worker, (void *)0) == 0) {
                 (void)pt_detach(tid);
             } else {
                 st->worker_run = 0u;
+                st->worker_alive = 0u;
             }
         }
     }
@@ -740,10 +737,14 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         /* Never swallow H01; do not unpatch mid-session (0x15010012 can fire
          * during live camera operation on a7c_203; cold boot reloads stock av-cam.bin). */
         st->poweroff_count++;
-    } else if (event_id == ES_KEY_S1_PRESS || event_id == ES_KEY_S2_PRESS) {
-        st->s1_held = 1u;
-    } else if (event_id == ES_KEY_S1_REL || event_id == ES_KEY_S2_REL) {
-        st->s1_held = 0u;
+    } else if (event_id == ES_KEY_S1_PRESS) {
+        st->s1_held |= 1u;
+    } else if (event_id == ES_KEY_S1_REL) {
+        st->s1_held &= ~1u;
+    } else if (event_id == ES_KEY_S2_PRESS) {
+        st->s1_held |= 2u;
+    } else if (event_id == ES_KEY_S2_REL) {
+        st->s1_held &= ~2u;
     } else if (event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_DIAL_CCW ||
                event_id == ES_KEY_WHEEL_CW || event_id == ES_KEY_WHEEL_CCW) {
         st->dial_pulse_ms = es_now_ms();
