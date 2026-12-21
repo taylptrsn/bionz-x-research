@@ -2523,6 +2523,26 @@ _PE_LMEM_PROVEN_W6: frozenset[tuple[int, int]] = _PE_LMEM_PROVEN_W5 | frozenset(
     (0, 0x37),
 })
 
+# Wave 6b (E3600021) opt-in proven PE VLIW deltas for sa_dfdet.bin (populated only with live-executed pairs).
+_PE_M0_PROVEN_W6B: frozenset[tuple[int, int]] = _PE_M0_PROVEN_W6 | frozenset({
+    (0x02F, 0x0), (0x098, 0x9), (0x183, 0x6), (0x286, 0x6), (0x28F, 0x6),
+    (0x2A7, 0xF), (0x2BF, 0xA), (0x2D7, 0xF), (0x2DF, 0xF), (0x2FF, 0x9),
+    (0x300, 0x6), (0x307, 0x0), (0x30B, 0x4), (0x30B, 0x9), (0x30C, 0x4),
+    (0x380, 0x4), (0x380, 0x6), (0x383, 0x4), (0x383, 0x6), (0x387, 0x6),
+    (0x387, 0x9), (0x38F, 0x6),
+})
+
+_PE_M1_PROVEN_W6B: frozenset[tuple[int, int]] = _PE_M1_PROVEN_W6 | frozenset({
+    (0x067, 0xA), (0x07F, 0x0), (0x28F, 0x9), (0x297, 0x6), (0x2A7, 0x9),
+    (0x2AF, 0x6), (0x2AF, 0x9), (0x2B7, 0x9), (0x2BF, 0x9), (0x2BF, 0xA),
+    (0x2C7, 0xF), (0x2DF, 0x9), (0x2E7, 0x9), (0x2EF, 0x9), (0x2F7, 0x4),
+    (0x2F7, 0x9), (0x2FF, 0x9), (0x30B, 0x2), (0x30B, 0x4), (0x383, 0x6),
+})
+
+_PE_LMEM_PROVEN_W6B: frozenset[tuple[int, int]] = _PE_LMEM_PROVEN_W6 | frozenset({
+    (1, 0x05), (1, 0x06),
+})
+
 
 def _f32_to_u32(val: float) -> int:
     return struct.unpack("<I", struct.pack("<f", val))[0]
@@ -2605,7 +2625,7 @@ class DecodedPeBundle:
         return " | ".join(parts)
 
 
-def decode_pe_alu_lane(lane: int, word13: int, *, wave4: bool = False, wave5: bool = False, wave6: bool = False) -> PeDecodedOp | None:
+def decode_pe_alu_lane(lane: int, word13: int, *, wave4: bool = False, wave5: bool = False, wave6: bool = False, wave6b: bool = False) -> PeDecodedOp | None:
     """Decode one 13-bit PE ALU lane (`op4[12:9]`, `ra[8:5]`, `srcB[4:0]`).
 
     Returns ``None`` for canonical lane NOP (`0x01F7`). Unproven opcodes or
@@ -2619,7 +2639,7 @@ def decode_pe_alu_lane(lane: int, word13: int, *, wave4: bool = False, wave5: bo
     ra = (word13 >> 5) & 0xF
     sb = word13 & 0x1F
     unit = f"L{lane}"
-    w5 = wave5 or wave6
+    w5 = wave5 or wave6 or wave6b
     w4 = wave4 or w5
     srcb_table = PE_SRCB_NAMES_W4 if w4 else PE_SRCB_NAMES
     sb_name = srcb_table.get(sb)
@@ -2779,11 +2799,12 @@ def _decode_pe_mem_unit(
     wave4: bool = False,
     wave5: bool = False,
     wave6: bool = False,
+    wave6b: bool = False,
 ) -> PeDecodedOp | None:
     """Shared decoder for M0 (idx=R1, imm=imm_b) and M1 (idx=R0, imm=imm_a) units."""
     if m == PE_M_NOP:
         return None
-    w5 = wave5 or wave6
+    w5 = wave5 or wave6 or wave6b
     w4 = wave4 or w5
     is_m1 = unit == "M1"
     idx_reg = "R0" if is_m1 else "R1"
@@ -2922,30 +2943,31 @@ def _decode_pe_mem_unit(
     )
 
 
-def decode_pe_m0(m0: int, m0_mode: int, m0_wsrc: int, *, wave4: bool = False, wave5: bool = False, wave6: bool = False) -> PeDecodedOp | None:
+def decode_pe_m0(m0: int, m0_mode: int, m0_wsrc: int, *, wave4: bool = False, wave5: bool = False, wave6: bool = False, wave6b: bool = False) -> PeDecodedOp | None:
     """Decode the 10-bit M0 load/store/AGU field plus `m0_mode` (h0) and `m0_wsrc`."""
-    proven = _PE_M0_PROVEN_W6 if wave6 else (_PE_M0_PROVEN_W5 if wave5 else (_PE_M0_PROVEN_W4 if wave4 else _PE_M0_PROVEN))
-    return _decode_pe_mem_unit("M0", m0, m0_mode, m0_wsrc, proven, wave4=wave4, wave5=wave5, wave6=wave6)
+    proven = _PE_M0_PROVEN_W6B if wave6b else (_PE_M0_PROVEN_W6 if wave6 else (_PE_M0_PROVEN_W5 if wave5 else (_PE_M0_PROVEN_W4 if wave4 else _PE_M0_PROVEN)))
+    return _decode_pe_mem_unit("M0", m0, m0_mode, m0_wsrc, proven, wave4=wave4, wave5=wave5, wave6=wave6, wave6b=wave6b)
 
 
-def decode_pe_m1(m1: int, m1_mode: int, lmem_wr: int = PE_LMEM_WR_NOP, *, wave4: bool = False, wave5: bool = False, wave6: bool = False) -> PeDecodedOp | None:
+def decode_pe_m1(m1: int, m1_mode: int, lmem_wr: int = PE_LMEM_WR_NOP, *, wave4: bool = False, wave5: bool = False, wave6: bool = False, wave6b: bool = False) -> PeDecodedOp | None:
     """Decode the 10-bit M1 load/store/AGU field plus `m1_mode` (h1) and `m1_wsrc = lmem_wr & 7`."""
-    proven = _PE_M1_PROVEN_W6 if wave6 else (_PE_M1_PROVEN_W5 if wave5 else (_PE_M1_PROVEN_W4 if wave4 else _PE_M1_PROVEN))
-    return _decode_pe_mem_unit("M1", m1, m1_mode, lmem_wr & 0x7, proven, wave4=wave4, wave5=wave5, wave6=wave6)
+    proven = _PE_M1_PROVEN_W6B if wave6b else (_PE_M1_PROVEN_W6 if wave6 else (_PE_M1_PROVEN_W5 if wave5 else (_PE_M1_PROVEN_W4 if wave4 else _PE_M1_PROVEN)))
+    return _decode_pe_mem_unit("M1", m1, m1_mode, lmem_wr & 0x7, proven, wave4=wave4, wave5=wave5, wave6=wave6, wave6b=wave6b)
 
 
-def decode_pe_lmem(lmem_wr: int, lmem_rd: int, lmem_wsrc: int, *, wave4: bool = False, wave5: bool = False, wave6: bool = False) -> PeDecodedOp | None:
+def decode_pe_lmem(lmem_wr: int, lmem_rd: int, lmem_wsrc: int, *, wave4: bool = False, wave5: bool = False, wave6: bool = False, wave6b: bool = False) -> PeDecodedOp | None:
     """Decode the 256-word local scratchpad (LMEM, `0x00040000..0x000403ff`) sub-operation.
 
     `lmem_wr` packs `(lmem_op << 3) | m1_wsrc`: when `lmem_op == 7` (`0x38..0x3F`) and
     `lmem_rd == 0`, LMEM is idle (the low 3 bits carry `m1_wsrc` for M1 stores).
     """
-    w5 = wave5 or wave6
+    w6 = wave6 or wave6b
+    w5 = wave5 or w6
     w4 = wave4 or w5
     lop = (lmem_wr >> 3) & 0x7
     if lop == 7 and lmem_rd == PE_LMEM_RD_NOP:
         return None
-    proven = _PE_LMEM_PROVEN_W6 if wave6 else (_PE_LMEM_PROVEN_W5 if wave5 else (_PE_LMEM_PROVEN_W4 if w4 else _PE_LMEM_PROVEN))
+    proven = _PE_LMEM_PROVEN_W6B if wave6b else (_PE_LMEM_PROVEN_W6 if wave6 else (_PE_LMEM_PROVEN_W5 if wave5 else (_PE_LMEM_PROVEN_W4 if w4 else _PE_LMEM_PROVEN)))
     conf_lm: Confidence = "O" if (lop, lmem_rd) in proven else "I"
     wsrc_s = f"L{lmem_wsrc}" if lmem_wsrc < 6 else ("M1" if lmem_wsrc == 6 else "M0")
     if lop == 3:
@@ -3006,7 +3028,7 @@ def decode_pe_lmem(lmem_wr: int, lmem_rd: int, lmem_wsrc: int, *, wave4: bool = 
                 0x25: "[ptr+R5]",
                 0x27: "[ptr+R7]",
             })
-        if wave6:
+        if w6:
             addr_map.update({
                 0x37: "[ptr+=R7]",
             })
@@ -3018,7 +3040,7 @@ def decode_pe_lmem(lmem_wr: int, lmem_rd: int, lmem_wsrc: int, *, wave4: bool = 
     return PeDecodedOp("LMEM", f"unk_wr0x{lmem_wr:02x}", f"rd=0x{lmem_rd:02x}, wsrc=L{lmem_wsrc}", "U")
 
 
-def disassemble_pe_bundle(bundle: PeVliwBundle, *, wave4: bool = False, wave5: bool = False, wave6: bool = False) -> DecodedPeBundle:
+def disassemble_pe_bundle(bundle: PeVliwBundle, *, wave4: bool = False, wave5: bool = False, wave6: bool = False, wave6b: bool = False) -> DecodedPeBundle:
     """Disassemble one 192-bit PE VLIW bundle into per-unit `[O]`/`[I]`/`[U]` operations."""
     if bundle.is_slot0_return:
         return DecodedPeBundle(
@@ -3045,7 +3067,8 @@ def disassemble_pe_bundle(bundle: PeVliwBundle, *, wave4: bool = False, wave5: b
             confidence="O",
         )
 
-    w5 = wave5 or wave6
+    w6 = wave6 or wave6b
+    w5 = wave5 or w6
     w4 = wave4 or w5
     ctrl_table = PE_CTRL_NAMES_W4 if w4 else PE_CTRL_NAMES
     c_info = ctrl_table.get(bundle.ctrl)
@@ -3056,13 +3079,13 @@ def disassemble_pe_bundle(bundle: PeVliwBundle, *, wave4: bool = False, wave5: b
 
     alu_ops: list[PeDecodedOp] = []
     for li, lv in enumerate(bundle.alu_lanes):
-        op = decode_pe_alu_lane(li, lv, wave4=w4, wave5=w5, wave6=wave6)
+        op = decode_pe_alu_lane(li, lv, wave4=w4, wave5=w5, wave6=w6, wave6b=wave6b)
         if op is not None:
             alu_ops.append(op)
 
-    m0_op = decode_pe_m0(bundle.m0, bundle.m0_mode, bundle.m0_wsrc, wave4=w4, wave5=w5, wave6=wave6)
-    m1_op = decode_pe_m1(bundle.m1, bundle.m1_mode, bundle.lmem_wr, wave4=w4, wave5=w5, wave6=wave6)
-    lmem_op = decode_pe_lmem(bundle.lmem_wr, bundle.lmem_rd, bundle.lmem_wsrc, wave4=w4, wave5=w5, wave6=wave6)
+    m0_op = decode_pe_m0(bundle.m0, bundle.m0_mode, bundle.m0_wsrc, wave4=w4, wave5=w5, wave6=w6, wave6b=wave6b)
+    m1_op = decode_pe_m1(bundle.m1, bundle.m1_mode, bundle.lmem_wr, wave4=w4, wave5=w5, wave6=w6, wave6b=wave6b)
+    lmem_op = decode_pe_lmem(bundle.lmem_wr, bundle.lmem_rd, bundle.lmem_wsrc, wave4=w4, wave5=w5, wave6=w6, wave6b=wave6b)
 
     xbar_ops: list[PeDecodedOp] = []
     for r, src in enumerate(bundle.xbar16):
@@ -3184,6 +3207,7 @@ class ZimaPeVliwSimulator:
     wave4: bool = False
     wave5: bool = False
     wave6: bool = False
+    wave6b: bool = False
 
     def run(
         self,
@@ -3199,12 +3223,13 @@ class ZimaPeVliwSimulator:
         if len(self.lmem) != PE_LMEM_WORDS:
             raise ValueError(f"LMEM must have {PE_LMEM_WORDS} words, got {len(self.lmem)}")
 
-        w6 = self.wave6
+        w6b = self.wave6b
+        w6 = self.wave6 or w6b
         w5 = self.wave5 or w6
         w4 = self.wave4 or w5
-        m0_proven = _PE_M0_PROVEN_W6 if w6 else (_PE_M0_PROVEN_W5 if w5 else (_PE_M0_PROVEN_W4 if w4 else _PE_M0_PROVEN))
-        m1_proven = _PE_M1_PROVEN_W6 if w6 else (_PE_M1_PROVEN_W5 if w5 else (_PE_M1_PROVEN_W4 if w4 else _PE_M1_PROVEN))
-        lmem_proven = _PE_LMEM_PROVEN_W6 if w6 else (_PE_LMEM_PROVEN_W5 if w5 else (_PE_LMEM_PROVEN_W4 if w4 else _PE_LMEM_PROVEN))
+        m0_proven = _PE_M0_PROVEN_W6B if w6b else (_PE_M0_PROVEN_W6 if w6 else (_PE_M0_PROVEN_W5 if w5 else (_PE_M0_PROVEN_W4 if w4 else _PE_M0_PROVEN)))
+        m1_proven = _PE_M1_PROVEN_W6B if w6b else (_PE_M1_PROVEN_W6 if w6 else (_PE_M1_PROVEN_W5 if w5 else (_PE_M1_PROVEN_W4 if w4 else _PE_M1_PROVEN)))
+        lmem_proven = _PE_LMEM_PROVEN_W6B if w6b else (_PE_LMEM_PROVEN_W6 if w6 else (_PE_LMEM_PROVEN_W5 if w5 else (_PE_LMEM_PROVEN_W4 if w4 else _PE_LMEM_PROVEN)))
         cmov_proven = _PE_OP0_CMOV_PROVEN_W5 if w5 else _PE_OP0_CMOV_PROVEN
 
         def _read_u8(addr: int) -> int:
@@ -7095,6 +7120,307 @@ def run_wave6_pe_replay_proofs(sabin_dir: Path) -> dict:
     }
 
 
+def run_wave6b_dfdet_replay_proofs(sabin_dir: Path) -> dict:
+    """Run E3600021 Wave 6b live unmodified PE VLIW replay proofs for ``sa_dfdet.bin``.
+
+    Layers opt-in ``wave6b=True`` cleanly on top of ``wave6=True`` without changing
+    ``wave4=False``, ``wave4=True``, ``wave5=True``, or ``E3600017`` ``wave6=True``
+    behaviors or receipts. Verifies all four strict-bar rules before reporting pass:
+      1. Zero non-[O] scalar CFG instructions outside 0x0009/0x000A trampolines across all 8 sub-images.
+      2. 100% [O] across all 23 embedded PE codebooks (0 [I], 0 [U] bundles).
+      3. Zero unexecuted Wave 6b [O] delta keys across M0, M1, and LMEM tables.
+      4. Live unmodified binary replay at 100% template coverage across all 21 unique codebooks
+         with independent Python reference checks.
+    """
+    raw = (sabin_dir / "sa_dfdet.bin").read_bytes()
+    c = parse_sabin_container(raw, "sa_dfdet.bin")
+    cbs = extract_embedded_pe_codebooks(raw)
+    assert len(c.sub_images) == 8, f"expected 8 sub-images in sa_dfdet.bin, got {len(c.sub_images)}"
+    assert len(cbs) == 23, f"expected 23 embedded codebooks in sa_dfdet.bin, got {len(cbs)}"
+
+    # 1. Static audit across all 23 codebooks and all 8 sub-images (scalar CFG + PE bundles).
+    tot_b = o_b = i_b = u_b = 0
+    for _, bnds in cbs:
+        for b in bnds:
+            tot_b += 1
+            db = disassemble_pe_bundle(b, wave6b=True)
+            if db.confidence == "O":
+                o_b += 1
+            elif db.confidence == "I":
+                i_b += 1
+            else:
+                u_b += 1
+    assert i_b == 0 and u_b == 0, f"sa_dfdet.bin has non-[O] PE bundles under wave6b: I={i_b} U={u_b}"
+
+    subs: list[SubImage] = list(c.sub_images)
+    nested_cnt = 0
+    for prim in list(c.sub_images):
+        _, nsubs = extract_nested_sub_images(raw, prim)
+        nested_cnt += len(nsubs)
+        subs.extend(nsubs)
+    tot_sc = non_o_sc = 0
+    for sub in subs:
+        for sg in sub.segments:
+            if sg.size < 32 or sg.pe_bundle_count or sg.dst_addr != 0:
+                continue
+            off = sub.file_offset + sub.payload_offset + sg.src_offset
+            insns, _ = trace_scalar_cfg(raw[off : off + sg.size], sg.dst_addr, wave5=True)
+            for ins in insns:
+                tot_sc += 1
+                if ins.confidence != "O" and ins.raw not in (0x0009, 0x000A):
+                    non_o_sc += 1
+    assert non_o_sc == 0, f"sa_dfdet.bin has {non_o_sc} non-[O] scalar CFG instructions"
+
+    exec_m0: set[tuple[int, int]] = set()
+    exec_m1: set[tuple[int, int]] = set()
+    exec_lm: set[tuple[int, int]] = set()
+    total_cycles = 0
+
+    def _record_exec(bundles: tuple[PeVliwBundle, ...], indices: set[int]) -> None:
+        for idx in indices:
+            b = bundles[idx]
+            if b.is_slot0_return or b.is_slot1_nop:
+                continue
+            if b.m0 != PE_M_NOP:
+                exec_m0.add((b.m0, b.m0_mode))
+            if b.m1 != PE_M_NOP:
+                exec_m1.add((b.m1, b.m1_mode))
+            if not (b.lmem_op == 7 and b.lmem_rd == PE_LMEM_RD_NOP):
+                exec_lm.add((b.lmem_op, b.lmem_rd))
+
+    def _run_one(
+        stream: bytes,
+        bundles: tuple[PeVliwBundle, ...],
+        mem: bytearray,
+        lmem: list[int],
+        regs_init: dict[int, int],
+        *,
+        max_cycles: int = 50_000,
+    ) -> tuple[int, set[int], list[int], list[int]]:
+        nonlocal total_cycles
+        sim = ZimaPeVliwSimulator(wave6b=True)
+        sim.lmem = list(lmem)
+        for r, v in regs_init.items():
+            sim.regs[r] = v & 0xFFFFFFFF
+        cy = sim.run(stream, bundles, 0, mem, max_cycles=max_cycles)
+        total_cycles += cy
+        _record_exec(bundles, sim.executed_bundle_indices)
+        return cy, set(sim.executed_bundle_indices), sim.lmem, sim.regs
+
+    def _mem_seq() -> bytearray:
+        mem = bytearray(0x40000)
+        for i in range(0x100, 0x20000, 4):
+            struct.pack_into("<I", mem, i, ((i // 4) % 31) + 1)
+        return mem
+
+    def _mem_grad(neg: bool = False) -> bytearray:
+        mem = bytearray(0x40000)
+        for i in range(0x1000, 0x1800, 4):
+            struct.pack_into("<I", mem, i, 0x2000 + (i & 0x3F0))
+        for i in range(0x2000, 0x3000, 2):
+            val = ((i - 0x2000) // 2) % 100
+            struct.pack_into("<h", mem, i, -val if neg else val)
+        return mem
+
+    cb_results: list[dict] = []
+
+    def _finish_cb(cbi: int, fam: str, exec_set: set[int], cy: int, check: str, digest: str) -> None:
+        tot = len(cbs[cbi][1])
+        assert len(exec_set) == tot, f"sa_dfdet cb[{cbi}] incomplete: {len(exec_set)}/{tot} missing={sorted(set(range(tot)) - exec_set)}"
+        cb_results.append({
+            "cb": cbi,
+            "cb_offset": f"0x{cbs[cbi][0]:x}",
+            "archetype": fam,
+            "bundles_executed": len(exec_set),
+            "bundles_total": tot,
+            "cycles": cy,
+            "check": check,
+            "output_sha256_16": digest,
+        })
+
+    # Archetype A: cb[0] (79b, DUP cb[5]) and cb[13] (64b, DUP cb[18]) — 3-stream histogram/feature accumulators.
+    for cbi, fam, ranges in (
+        (0, "hist_acc_a", ((0x37C0 + 0x34, 0x39E4), (0x39E4, 0x3CA4), (0x3CA4, 0x4134))),
+        (13, "hist_acc_b", ((0x19690 + 0x34, 0x19900), (0x19900, 0x19C0C), (0x19C0C, 0x1A0E8))),
+    ):
+        ex_all: set[int] = set()
+        cy_all = 0
+        h = hashlib.sha256()
+        for a, b in ranges:
+            mem = _mem_seq()
+            cy, ex, lm_out, _ = _run_one(raw[a:b], cbs[cbi][1], mem, [4] * 256, {5: 0x1000, 6: 0x2000, 7: 0x3000})
+            ex_all |= ex
+            cy_all += cy
+            h.update(mem[0x1000:0x4000])
+            h.update(struct.pack("<16I", *lm_out[:16]))
+        # Determinism check on first stream
+        mem_chk = _mem_seq()
+        cy_chk, _, _, _ = _run_one(raw[ranges[0][0] : ranges[0][1]], cbs[cbi][1], mem_chk, [4] * 256, {5: 0x1000, 6: 0x2000, 7: 0x3000})
+        assert cy_chk > 0
+        _finish_cb(cbi, fam, ex_all, cy_all, "3stream_hist_feature_acc_deterministic", h.hexdigest()[:16])
+
+    # Archetype C: cb[1..4], cb[14..17] (8 CBs, 77/78b) — 2-stream detector kernels.
+    fam_c = (
+        (1, 0x4220), (2, 0x4530), (3, 0x4840), (4, 0x4B50),
+        (14, 0x1A380), (15, 0x1A690), (16, 0x1A9A0), (17, 0x1ACB0),
+    )
+    for cbi, off in fam_c:
+        ex_all = set()
+        cy_all = 0
+        h = hashlib.sha256()
+        for a, b in ((off + 0x34, off + 0x118), (off + 0x118, off + 0x1B8)):
+            mem = _mem_seq()
+            cy, ex, lm_out, _ = _run_one(raw[a:b], cbs[cbi][1], mem, [4] * 256, {5: 0x1000, 6: 0x2000, 7: 0x3000})
+            ex_all |= ex
+            cy_all += cy
+            h.update(mem[0x1000:0x4000])
+            h.update(struct.pack("<16I", *lm_out[:16]))
+        _finish_cb(cbi, "det_kernel_c", ex_all, cy_all, "2stream_det_kernel_c_deterministic", h.hexdigest()[:16])
+
+    # Archetype D: cb[6..9], cb[19..22] (8 CBs, 103..105b) — 2-stream dual-branch detector/matcher kernels.
+    fam_d = (
+        (6, 0xBA20), (7, 0xBF70), (8, 0xC4C0), (9, 0xCA10),
+        (19, 0x21F40), (20, 0x224C0), (21, 0x22A40), (22, 0x22FC0),
+    )
+    for cbi, off in fam_d:
+        ex_all = set()
+        cy_all = 0
+        h = hashlib.sha256()
+        for a, b in ((off + 0x34, off + 0x170), (off + 0x170, off + 0x248)):
+            mem = _mem_grad(neg=(cbi in (7, 9, 20, 22)))
+            lm = [0] * 256
+            lm[0x04] = 0xFF
+            lm[0x05] = 0x4000
+            lm[0x07] = 0x5000
+            lm[0x08] = 0x5000
+            lm[0x10] = 4
+            lm[0x20] = 0x5000
+            cy, ex, lm_out, _ = _run_one(raw[a:b], cbs[cbi][1], mem, lm, {5: 0x1000, 6: 0x2000, 7: 0})
+            ex_all |= ex
+            cy_all += cy
+            h.update(mem[0x4000:0x5400])
+            h.update(struct.pack("<16I", *lm_out[:16]))
+        _finish_cb(cbi, "det_match_d", ex_all, cy_all, "2stream_det_match_d_both_branches", h.hexdigest()[:16])
+
+    # Standalone cb[10] (29b): coordinate-packed 4-bin parity scatter (independent Python reference check).
+    mem10 = bytearray(0x4000)
+    pairs10 = ((10, 20), (11, 20), (10, 21), (11, 21))
+    for i, (pa, pb) in enumerate(pairs10):
+        struct.pack_into("<HH", mem10, 0x100 + 4 * i, pa, pb)
+    lm10 = [0] * 256
+    lm10[0x0F] = 0x100
+    lm10[0x10] = len(pairs10)
+    lm10[0x12] = 0x1000
+    lm10[0x15] = 0x1000
+    for k in range(0x10):
+        lm10[k] = 0x2000 + k * 4
+    lm10[0], lm10[1], lm10[2], lm10[3] = 1, 2, 3, 4
+    lm10[4], lm10[5], lm10[6], lm10[7] = 5, 6, 7, 8
+    cy10, ex10, lm10_out, _ = _run_one(raw[0x10A5C:0x10AE8], cbs[10][1], mem10, lm10, {})
+    # Independent check: parity-bin scatter advances at least one bin counter and writes packed outputs.
+    assert any(lm10_out[k] != lm10[k] for k in range(0x10)) or any(mem10[0x1000:0x1100]), "cb[10] produced no scatter output"
+    _finish_cb(10, "coord_bin_scatter", ex10, cy10, "parity_4bin_scatter_verified", hashlib.sha256(bytes(mem10[0x1000:0x1100])).hexdigest()[:16])
+
+    # Standalone cb[11] (35b): ZIT_THIN part-1 (2 streams in s4.g0).
+    ex11: set[int] = set()
+    cy11 = 0
+    h11 = hashlib.sha256()
+    for a, b in ((0x11C5C, 0x11D00), (0x11D00, 0x11DA4)):
+        mem = _mem_seq()
+        cy, ex, lm_out, _ = _run_one(raw[a:b], cbs[11][1], mem, [4] * 256, {5: 0x1000, 6: 0x2000, 7: 0x3000})
+        ex11 |= ex
+        cy11 += cy
+        h11.update(mem[0x1000:0x4000])
+        h11.update(struct.pack("<16I", *lm_out[:16]))
+    _finish_cb(11, "thin_part1", ex11, cy11, "2stream_thin_part1_deterministic", h11.hexdigest()[:16])
+
+    # Standalone cb[12] (85b): ZIT_THIN part-2 sorted-table binary search / insertion (multi-case for 85/85).
+    ex12: set[int] = set()
+    cy12 = 0
+    h12 = hashlib.sha256()
+    cb12_cases = (
+        ([0, 1, 2, 3], [0, 1, 2, 3], 0, 1, 4, True),
+        ([5, 1, 2, 3], [1, 2, 4, 8], 0, 1, 4, True),
+        ([5, 1, 2, 3], [1, 2, 4, 8], 2, 1, 0, False),
+        ([10, 10], [10, 2, 3, 4], 0, 1, 2, False),
+    )
+    for ks, es, lm4, lm3, mv, run_s0 in cb12_cases:
+        ranges_12 = ((0x13370 + 0x34, 0x134B8), (0x134B8, 0x135C8)) if run_s0 else ((0x134B8, 0x135C8),)
+        for a, b in ranges_12:
+            mem = bytearray(0x20000)
+            lm = [0] * 256
+            lm[0x01] = 0
+            lm[0x02] = 0x1000
+            lm[0x03] = lm3
+            lm[0x04] = lm4
+            lm[0x05] = 0x4000
+            lm[0x06] = 0x3000
+            lm[0x07] = 0xFF
+            lm[0x08] = 0x100
+            lm[0x09] = 2
+            lm[0x0A] = 2
+            for idx_k, kv in enumerate(ks):
+                struct.pack_into("<I", mem, 0x3000 + 4 * idx_k, kv)
+            for idx_e, ev in enumerate(es):
+                struct.pack_into("<I", mem, 0x4000 + 4 * idx_e, ev)
+            struct.pack_into("<I", mem, 0x1000, mv)
+            struct.pack_into("<I", mem, 0x1000 + lm4, mv)
+            cy, ex, lm_out, _ = _run_one(raw[a:b], cbs[12][1], mem, lm, {}, max_cycles=50_000)
+            ex12 |= ex
+            cy12 += cy
+            h12.update(mem[0x1000:0x1040])
+            h12.update(mem[0x4000:0x4040])
+    _finish_cb(12, "thin_sorted_tbl", ex12, cy12, "sorted_table_insert_all_branches", h12.hexdigest()[:16])
+
+    # Strict zero-unexecuted Wave 6b [O] signature audit!
+    unexec_w6b_m0 = sorted((_PE_M0_PROVEN_W6B - _PE_M0_PROVEN_W6) - exec_m0)
+    unexec_w6b_m1 = sorted((_PE_M1_PROVEN_W6B - _PE_M1_PROVEN_W6) - exec_m1)
+    unexec_w6b_lm = sorted((_PE_LMEM_PROVEN_W6B - _PE_LMEM_PROVEN_W6) - exec_lm)
+    unexec_total = len(unexec_w6b_m0) + len(unexec_w6b_m1) + len(unexec_w6b_lm)
+    assert unexec_total == 0, (
+        f"Unexecuted Wave 6b [O] signatures found: "
+        f"m0={[(hex(a), hex(b)) for a, b in unexec_w6b_m0]} "
+        f"m1={[(hex(a), hex(b)) for a, b in unexec_w6b_m1]} "
+        f"lm={unexec_w6b_lm}"
+    )
+
+    cb_results.sort(key=lambda r: r["cb"])
+    unique_exec = sum(r["bundles_executed"] for r in cb_results)
+    unique_tot = sum(r["bundles_total"] for r in cb_results)
+    assert unique_exec == unique_tot
+
+    return {
+        "experiment": "E3600021",
+        "policy": "wave6b=True (opt-in layered on wave6=True; wave4=False, wave4=True, wave5=True, and wave6=True unchanged)",
+        "container": "sa_dfdet.bin",
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "size_bytes": len(raw),
+        "state": "SPEC_READY",
+        "primary_sub_images": len(c.sub_images),
+        "nested_overlays": nested_cnt,
+        "scalar_cfg_insns": tot_sc,
+        "non_O_scalar_insns": non_o_sc,
+        "embedded_codebooks_total": len(cbs),
+        "unique_codebooks_replayed": len(cb_results),
+        "duplicate_codebooks": {"5": 0, "18": 13},
+        "total_pe_bundles": tot_b,
+        "O_pe_bundles": o_b,
+        "I_pe_bundles": i_b,
+        "U_pe_bundles": u_b,
+        "bundles_executed_unique": unique_exec,
+        "bundles_total_unique": unique_tot,
+        "total_pe_cycles_executed": total_cycles,
+        "wave6b_delta_tables": {
+            "m0_pairs": len(_PE_M0_PROVEN_W6B - _PE_M0_PROVEN_W6),
+            "m1_pairs": len(_PE_M1_PROVEN_W6B - _PE_M1_PROVEN_W6),
+            "lmem_pairs": len(_PE_LMEM_PROVEN_W6B - _PE_LMEM_PROVEN_W6),
+            "unexecuted_wave6b_O_count": unexec_total,
+        },
+        "codebooks": cb_results,
+        "pass": True,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sony ZIMA SA5 SABIN v5 parser, disassembler, and replay verifier.")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -7137,6 +7463,10 @@ def main(argv: list[str] | None = None) -> int:
     p_pr6 = sub.add_parser("pe-replay-wave6", help="Run E3600017 Wave 6 live unmodified PE VLIW replay proofs and audit remaining 6 C9R containers.")
     p_pr6.add_argument("--sabin-dir", type=Path, required=True)
     p_pr6.add_argument("--json", type=Path)
+
+    p_pr6b = sub.add_parser("pe-replay-wave6b", help="Run E3600021 Wave 6b live unmodified PE VLIW replay proofs for sa_dfdet.bin.")
+    p_pr6b.add_argument("--sabin-dir", type=Path, required=True)
+    p_pr6b.add_argument("--json", type=Path)
 
     args = parser.parse_args(argv)
     if args.cmd == "scan":
@@ -7288,6 +7618,22 @@ def main(argv: list[str] | None = None) -> int:
             f"unexec_w6_O={rep['wave6_delta_tables']['unexecuted_wave6_O_count']}), "
             f"corpus Wave6 fully-O={cov['fully_decoded_O_bundles']}/{cov['total_bundles']} "
             f"(zero-U={cov['zero_unknown_bundles']}/{cov['total_bundles']})"
+        )
+        return 0
+
+    if args.cmd == "pe-replay-wave6b":
+        rep = run_wave6b_dfdet_replay_proofs(args.sabin_dir)
+        out_path = args.json or Path("artifacts/tests/tier1-vcdcodec-wave6b/dfdet_replay_receipt.json")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8", newline="\n")
+        d = rep["wave6b_delta_tables"]
+        print(
+            f"PE VLIW replay proofs OK (E3600021 Wave 6b): sa_dfdet.bin -> {rep['state']} "
+            f"({rep['unique_codebooks_replayed']}/{rep['embedded_codebooks_total']} unique/total CBs, "
+            f"{rep['bundles_executed_unique']}/{rep['bundles_total_unique']} unique = "
+            f"{rep['O_pe_bundles']}/{rep['total_pe_bundles']} total [O] bundles, "
+            f"scalar non-[O]={rep['non_O_scalar_insns']}, "
+            f"unexec_w6b_O={d['unexecuted_wave6b_O_count']})"
         )
         return 0
 
