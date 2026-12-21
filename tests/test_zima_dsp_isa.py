@@ -47,9 +47,12 @@ from tools.research.zima_dsp_isa import (
     run_e9667_pe_replay_proofs,
     extract_nested_sub_images,
     E9901_TARGET_CONTAINERS,
+    WAVE6_TARGET_CONTAINERS,
     run_e9890_pe_replay_proofs,
     run_e9894_pe_replay_proofs,
     run_e9901_pe_replay_proofs,
+    run_wave6_pe_replay_proofs,
+    run_wave6b_dfdet_replay_proofs,
     scan_sabin_corpus,
 )
 
@@ -1099,6 +1102,111 @@ class TestZimaWave5OptInAndFailClosed(unittest.TestCase):
         self.assertEqual(decode_pe_lmem(3 << 3, 0x00, 0, wave5=True).mnemonic, "ptr_nop")
         self.assertEqual(decode_pe_lmem(4 << 3, 0x00, 0, wave4=True).confidence, "U")
         self.assertEqual(decode_pe_lmem(4 << 3, 0x00, 0, wave5=True).mnemonic, "ld.w_delay")
+
+
+class TestZimaWave6OptInAndFailClosed(unittest.TestCase):
+    """Verify opt-in wave6=True PE VLIW deltas, fail-closed defaults, and live replay receipt."""
+
+    def test_pe_wave6_decoders_strict_opt_in_and_fail_closed(self) -> None:
+        # LMEM ld.w [ptr+=R7] (op=0, rd=0x37): [U] under wave4/wave5, [O] under wave6
+        self.assertEqual(decode_pe_lmem(0, 0x37, 0).confidence, "U")
+        self.assertEqual(decode_pe_lmem(0, 0x37, 0, wave4=True).confidence, "U")
+        self.assertEqual(decode_pe_lmem(0, 0x37, 0, wave5=True).confidence, "U")
+        op_lm = decode_pe_lmem(0, 0x37, 0, wave6=True)
+        self.assertEqual(op_lm.confidence, "O")
+        self.assertEqual(op_lm.mnemonic, "ld.w")
+        self.assertEqual(op_lm.operands, "[ptr+=R7]")
+
+        # M0/M1 Wave-6 pairs stay [I] under wave5=True and promote to [O] only under wave6=True
+        self.assertEqual(decode_pe_m0(0x192, 0x0, 0, wave5=True).confidence, "I")
+        self.assertEqual(decode_pe_m0(0x192, 0x0, 0, wave6=True).confidence, "O")
+        self.assertEqual(decode_pe_m1(0x208, 0x0, PE_LMEM_WR_NOP, wave5=True).confidence, "I")
+        self.assertEqual(decode_pe_m1(0x208, 0x0, PE_LMEM_WR_NOP, wave6=True).confidence, "O")
+
+    def test_wave6_pe_vliw_replays_and_receipt(self) -> None:
+        sabin_dir = _locate_canonical_sabin_dir()
+        if sabin_dir is None:
+            self.skipTest("canonical SABIN directory not present")
+        rep = run_wave6_pe_replay_proofs(sabin_dir)
+        self.assertEqual(rep["experiment"], "E3600017")
+        self.assertEqual(tuple(rep["target_containers"]), WAVE6_TARGET_CONTAINERS)
+        self.assertEqual(rep["promoted_spec_ready_containers"], ["sa_zoom_nr.bin"])
+        self.assertEqual(
+            rep["retained_decompiled_containers"],
+            ["sa_aed.bin", "sa_dfdet.bin", "sa_dtcf.bin", "sa_motionshot.bin", "sa_staple.bin"],
+        )
+        self.assertEqual(rep["wave6_delta_tables"]["unexecuted_wave6_O_count"], 0)
+        self.assertEqual(rep["total_bundles_executed_unique"], 543)
+        self.assertEqual(rep["total_bundles_covered_all_codebooks"], 545)
+        self.assertEqual(rep["promoted"]["sa_zoom_nr.bin"]["non_O_pe_bundles"], 0)
+        self.assertEqual(rep["promoted"]["sa_zoom_nr.bin"]["non_O_scalar_insns"], 0)
+
+        cov = rep["corpus_pe_vliw_decode_coverage_wave6"]
+        self.assertEqual(cov["total_bundles"], 13204)
+        self.assertEqual(cov["fully_decoded_O_bundles"], 11898)
+        self.assertEqual(cov["zero_unknown_bundles"], 13194)
+
+        receipt = REPO_ROOT / "artifacts/tests/tier1-vcdcodec-wave6/pe_vliw_replay_receipt.json"
+        if receipt.is_file():
+            raw = receipt.read_bytes()
+            self.assertNotIn(b"\r", raw)
+            expected_raw = (json.dumps(rep, indent=2) + "\n").encode("utf-8")
+            self.assertEqual(raw, expected_raw)
+
+
+class TestZimaWave6bDfdet(unittest.TestCase):
+    """Verify opt-in wave6b=True PE VLIW deltas, fail-closed defaults, and sa_dfdet.bin live replay receipt."""
+
+    def test_pe_wave6b_decoders_strict_opt_in_and_fail_closed(self) -> None:
+        # M0 (0x300, 0x6) ld.2sh [ptr0+R1]: [U] under default, [I] under wave5/wave6, [O] only under wave6b=True
+        self.assertEqual(decode_pe_m0(0x300, 0x6, 0).confidence, "U")
+        self.assertEqual(decode_pe_m0(0x300, 0x6, 0, wave5=True).confidence, "I")
+        self.assertEqual(decode_pe_m0(0x300, 0x6, 0, wave6=True).confidence, "I")
+        self.assertEqual(decode_pe_m0(0x300, 0x6, 0, wave6b=True).confidence, "O")
+
+        # M1 (0x2bf, 0xa) st.w_init [ptr0=R7]: [I] under wave6=True, [O] only under wave6b=True
+        self.assertEqual(decode_pe_m1(0x2BF, 0xA, PE_LMEM_WR_NOP, wave6=True).confidence, "I")
+        self.assertEqual(decode_pe_m1(0x2BF, 0xA, PE_LMEM_WR_NOP, wave6b=True).confidence, "O")
+
+        # LMEM (1, 0x05) st.w [R5] and (1, 0x06) st.w [R6]: [I] under wave6=True, [O] only under wave6b=True
+        self.assertEqual(decode_pe_lmem(1 << 3, 0x05, 3, wave6=True).confidence, "I")
+        self.assertEqual(decode_pe_lmem(1 << 3, 0x05, 3, wave6b=True).confidence, "O")
+        self.assertEqual(decode_pe_lmem(1 << 3, 0x06, 3, wave6=True).confidence, "I")
+        self.assertEqual(decode_pe_lmem(1 << 3, 0x06, 3, wave6b=True).confidence, "O")
+
+    def test_wave6b_dfdet_live_replays_and_receipt(self) -> None:
+        sabin_dir = _locate_canonical_sabin_dir()
+        if sabin_dir is None:
+            self.skipTest("canonical SABIN directory not present")
+        rep = run_wave6b_dfdet_replay_proofs(sabin_dir)
+        self.assertEqual(rep["experiment"], "E3600021")
+        self.assertEqual(rep["container"], "sa_dfdet.bin")
+        self.assertEqual(rep["state"], "SPEC_READY")
+        self.assertEqual(rep["primary_sub_images"], 8)
+        self.assertEqual(rep["nested_overlays"], 0)
+        self.assertEqual(rep["non_O_scalar_insns"], 0)
+        self.assertEqual(rep["embedded_codebooks_total"], 23)
+        self.assertEqual(rep["unique_codebooks_replayed"], 21)
+        self.assertEqual(rep["O_pe_bundles"], 1889)
+        self.assertEqual(rep["I_pe_bundles"], 0)
+        self.assertEqual(rep["U_pe_bundles"], 0)
+        self.assertEqual(rep["bundles_executed_unique"], 1746)
+        self.assertEqual(rep["bundles_total_unique"], 1746)
+        self.assertEqual(rep["wave6b_delta_tables"]["m0_pairs"], 22)
+        self.assertEqual(rep["wave6b_delta_tables"]["m1_pairs"], 20)
+        self.assertEqual(rep["wave6b_delta_tables"]["lmem_pairs"], 2)
+        self.assertEqual(rep["wave6b_delta_tables"]["unexecuted_wave6b_O_count"], 0)
+        self.assertEqual(len(rep["codebooks"]), 21)
+        for cb in rep["codebooks"]:
+            self.assertEqual(cb["bundles_executed"], cb["bundles_total"])
+
+        receipt = REPO_ROOT / "artifacts/tests/tier1-vcdcodec-wave6b/dfdet_replay_receipt.json"
+        if receipt.is_file():
+            raw = receipt.read_bytes()
+            self.assertNotIn(b"\r", raw)
+            expected_raw = (json.dumps(rep, indent=2) + "\n").encode("utf-8")
+            self.assertEqual(raw, expected_raw)
+
 
 if __name__ == "__main__":
     unittest.main()

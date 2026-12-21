@@ -24,10 +24,10 @@ map_area = "vcdcodec"
 backlog_area = "#vcdcodec"
 backlog_phrase = "10-bit/4:2:2/bitrate/VBV/GOP limits"
 verdict = "partial"
-evidence = ["E0815", "E9566:f01-bitrate-vbv-gop", "E0862", "E0868", "E0873", "E0877", "E0879", "E0881"]
-claims = ["VCD03", "VCD06", "VCD07", "VCD10", "VCD11", "VCD12", "VCD13", "VCD14", "VCD15", "VCD16", "VCD17", "VCD22", "VCD25", "VCD27", "VCD28", "VCD30", "VCD32", "VCD33", "VCD34", "VCD35", "VCD36", "VCD37", "VCD38", "VCD39"]
+evidence = ["E0815", "E9566:f01-bitrate-vbv-gop", "E0862", "E0868", "E0873", "E0877", "E0879", "E0881", "E3600017", "E3600018", "E3600019", "E3600020", "E3600021", "E3600022", "E3600023"]
+claims = ["VCD03", "VCD06", "VCD07", "VCD10", "VCD11", "VCD12", "VCD13", "VCD14", "VCD15", "VCD16", "VCD17", "VCD22", "VCD25", "VCD27", "VCD28", "VCD30", "VCD32", "VCD33", "VCD34", "VCD35", "VCD36", "VCD37", "VCD38", "VCD39", "VCD61", "VCD62", "VCD63", "VCD64", "VCD65", "VCD66", "C3600001"]
 frontiers = ["F01"]
-gap = "E9566, E0862, E0868, E0873, E0877, E0879, E0881, E0886, and E0887 prove 7/7 anchors + 12/12 questions + 2,614 pure-DAG fns in Unicorn 2.1.4 MIPS32LE, 660 DECOMPILED fns, 711 DECOMPILED string consumers, and 58/58 SABIN sub-image headers (vcdcodec 60.21% strict-bar), leaving the +5 selector range (F01) and 10-bit InputFormat producer (VCD10) open."
+gap = "vcdcodec reaches 80.03% raw / 91.12% curated active (7/7 anchors, 12/12 questions, 45/58 SABIN containers, 4,046/6,786 active fns, 1,509/1,533 active strings SPEC_READY) plus physical ILCE-7C FW 2.03 JPEG/XAVC S bitstreams and 45/49 MD5 / 5/5 core SHA-256 parity (E3600022-E3600023), leaving the +5 selector range (F01) and 10-bit InputFormat=4/5 silicon producer (F02/VCD10) open."
 
 [[outcome]]
 id = "U-02"
@@ -38,7 +38,7 @@ verdict = "partial"
 evidence = ["E0850", "E0862", "E0868", "E0873", "E0877", "E0879", "E0881"]
 claims = ["VCD06", "VCD18", "VCD23", "VCD26", "VCD28", "VCD32", "VCD33", "VCD35", "VCD37", "VCD38", "VCD39"]
 frontiers = ["F03"]
-gap = "E0850, E0862, E0868, E0873, E0877, E0879, E0881, E0886, and E0887 prove start-param 0x80118c98 (3240x2160 stride 3240->0x3008 vs 3264->0x0) in Unicorn 2.1.4 MIPS32LE, 58/58 SABIN sub-image headers, and 2,614 SPEC_READY + 660 DECOMPILED fns (vcdcodec 60.21% strict-bar), leaving ARM stride on ILCE-6100 dump open (F03)."
+gap = "vcdcodec reaches 80.03% raw / 91.12% curated active with start-param 0x80118c98 (3240x2160 stride 3240->0x3008 vs 3264->0x0) proven in Unicorn 2.1.4 MIPS32LE, leaving ARM enc_start_param stride on an ILCE-6100 dump/hardware open (F03)."
 
 [[outcome]]
 id = "U-03"
@@ -46,10 +46,10 @@ map_area = "vcdcodec"
 backlog_area = "#vcdcodec"
 backlog_phrase = "non-stub video encoding"
 verdict = "partial"
-evidence = ["E0853", "E0862", "E0868", "E0873", "E0877", "E0879", "E0881"]
-claims = ["VCD20", "VCD21", "VCD24", "VCD25", "VCD27", "VCD28", "VCD29", "VCD30", "VCD31", "VCD32", "VCD33", "VCD34", "VCD35", "VCD36", "VCD37", "VCD38", "VCD39"]
+evidence = ["E0853", "E0862", "E0868", "E0873", "E0877", "E0879", "E0881", "E3600017", "E3600018", "E3600019", "E3600020", "E3600021", "E3600022", "E3600023"]
+claims = ["VCD20", "VCD21", "VCD24", "VCD25", "VCD27", "VCD28", "VCD29", "VCD30", "VCD31", "VCD32", "VCD33", "VCD34", "VCD35", "VCD36", "VCD37", "VCD38", "VCD39", "VCD61", "VCD62", "VCD63", "VCD64", "VCD65", "VCD66", "C3600001"]
 frontiers = ["F04"]
-gap = "E0853, E0862, E0868, E0873, E0877, E0879, E0881, E0886, and E0887 prove 7/7 anchors, 12/12 questions, 2,614 SPEC_READY + 660 DECOMPILED fns in Unicorn 2.1.4 MIPS32LE, 711 DECOMPILED strings, and 58/58 SABIN sub-image headers (vcdcodec 60.21% strict-bar), while live QEMU MIPS32 execution and ZIMA DSP microcode remain unmodelled (F04)."
+gap = "vcdcodec reaches 80.03% raw / 91.12% curated active with 45/58 ZIMA SABIN containers SPEC_READY and physical ILCE-7C FW 2.03 bitstreams + 45/49 MD5 parity (E3600022-E3600023), while live QEMU MIPS32 execution, 5 sa_avc*_zma / 4 sa_jpeg_* containers, and Tier 3 active-capture ARM<->VCD/ZIMA descriptors remain open (F04)."
 
 [[outcome]]
 id = "U-04"

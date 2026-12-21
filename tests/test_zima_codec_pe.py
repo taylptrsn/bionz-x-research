@@ -177,25 +177,29 @@ class TestZimaCodecPeDecoderAndFailClosed(unittest.TestCase):
 class TestZimaCodecPeShardIsolation(unittest.TestCase):
     def test_shards_promote_only_3_strict_bar_decoders_and_retain_10_decompiled(self) -> None:
         shards_dir = REPO_ROOT / "docs" / "vcdcodec-map" / "shards"
-        e9897_annotated: set[str] = set()
+        e3600014_annotated: set[str] = set()
         codec_states: dict[str, tuple[str, list[str]]] = {}
         for p in sorted(shards_dir.glob("*.json")):
             data = json.loads(p.read_text(encoding="utf-8"))
             for item in data.get("items", {}).get("containers", []):
                 cid = item["id"]
                 ev = item.get("evidence", [])
-                if "E9897" in ev:
+                if "E3600014" in ev:
                     self.assertIn(p.name, ("C2A_avce_encoder_limits.json", "C2D_codec_containers_adaptors.json"))
                     self.assertIn(cid, zcp.CODEC_13_CONTAINERS)
-                    e9897_annotated.add(cid)
+                    e3600014_annotated.add(cid)
                 if cid in zcp.CODEC_13_CONTAINERS:
                     codec_states[cid] = (item["state"], list(ev))
 
-        self.assertEqual(e9897_annotated, set(zcp.CODEC_13_CONTAINERS))
+        self.assertEqual(e3600014_annotated, set(zcp.CODEC_13_CONTAINERS))
         promoted = {cid for cid, (st, _) in codec_states.items() if st == "SPEC_READY"}
         retained = {cid for cid, (st, _) in codec_states.items() if st == "DECOMPILED"}
-        self.assertEqual(promoted, set(zcp.PROMOTED_3_SPEC_READY_CONTAINERS))
-        self.assertEqual(retained, set(zcp.CODEC_13_CONTAINERS) - set(zcp.PROMOTED_3_SPEC_READY_CONTAINERS))
+        self.assertTrue(set(zcp.PROMOTED_3_SPEC_READY_CONTAINERS).issubset(promoted))
+        self.assertEqual(promoted | retained, set(zcp.CODEC_13_CONTAINERS))
+        # Any Wave-2/2b promotion beyond E3600014's 3 decoders must cite E3600018 or E3600020.
+        for cid in promoted - set(zcp.PROMOTED_3_SPEC_READY_CONTAINERS):
+            ev = set(codec_states[cid][1])
+            self.assertTrue(ev & {"E3600018", "E3600020"}, f"{cid} promoted without E3600018/E3600020")
 
 
 @unittest.skipUnless(HAS_CANONICAL_SABIN, "canonical ILCE-6400 2.00 sabin/ binaries not present")

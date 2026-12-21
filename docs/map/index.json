@@ -172,7 +172,7 @@
     "vcdcodec": {
       "title": "vcd_firmware.bin: IMOLA codec CPU firmware (MIPS32LE)",
       "doc": "docs/map/vcdcodec.md",
-      "reviewed": "2026-12-07",
+      "reviewed": "2026-12-20",
       "evidence_span": "see record index"
     },
     "viewunified2": {
@@ -10921,7 +10921,14 @@
         "VCD58",
         "VCD57",
         "VCD59",
-        "VCD60"
+        "VCD60",
+        "VCD61",
+        "VCD62",
+        "VCD63",
+        "VCD64",
+        "VCD65",
+        "VCD66",
+        "C3600001"
       ],
       "inactive_claims": [
         "VCD35",
@@ -10973,7 +10980,8 @@
         "VCD51",
         "VCD54",
         "VCD57",
-        "VCD59"
+        "VCD59",
+        "VCD63"
       ],
       "inactive_claims": [
         "VCD35",
@@ -42116,6 +42124,69 @@
         "status": "verified-offline"
       }
     ],
+    "E3600017": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD61",
+        "file": "3600017-vcdcodec-zima-pe-vliw-wave6-c9r-replays.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600018": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD62",
+        "file": "3600018-vcdcodec-zima-codec-pe-wave2-encoders-avc.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600019": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD63",
+        "file": "3600019-vcdcodec-mips-wave5-concolic-v6-rec-dag-v5-strings.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600020": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD64",
+        "file": "3600020-vcdcodec-zima-audio-encoder-full-pe-replays.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600021": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD65",
+        "file": "3600021-vcdcodec-zima-wave6b-dfdet-replays.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600022": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD66",
+        "file": "3600022-vcdcodec-ilce-7c-silicon-jpeg-xavcs-and-sajpeg-audit.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E3600023": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "C3600001",
+        "file": "3600023-vcdcodec-ilce-7c-203-live-tier2-vcd-zima-telemetry.md",
+        "status": "verified-physical"
+      }
+    ],
     "E3700001": [
       {
         "area": "viewunified2",
@@ -71073,6 +71144,27 @@
       "vcdcodec"
     ],
     "3600016-vcdcodec-zima-pe-vliw-wave5-replays.md": [
+      "vcdcodec"
+    ],
+    "3600017-vcdcodec-zima-pe-vliw-wave6-c9r-replays.md": [
+      "vcdcodec"
+    ],
+    "3600018-vcdcodec-zima-codec-pe-wave2-encoders-avc.md": [
+      "vcdcodec"
+    ],
+    "3600019-vcdcodec-mips-wave5-concolic-v6-rec-dag-v5-strings.md": [
+      "vcdcodec"
+    ],
+    "3600020-vcdcodec-zima-audio-encoder-full-pe-replays.md": [
+      "vcdcodec"
+    ],
+    "3600021-vcdcodec-zima-wave6b-dfdet-replays.md": [
+      "vcdcodec"
+    ],
+    "3600022-vcdcodec-ilce-7c-silicon-jpeg-xavcs-and-sajpeg-audit.md": [
+      "vcdcodec"
+    ],
+    "3600023-vcdcodec-ilce-7c-203-live-tier2-vcd-zima-telemetry.md": [
       "vcdcodec"
     ],
     "3700001-viewunified2-live-snapshot-vtable-and-rec-dag-promotion.md": [

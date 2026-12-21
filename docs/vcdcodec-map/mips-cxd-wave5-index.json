@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "evidence": "WAVE5",
+  "delta_by_shard": {
+    "C9R": {
+      "located": -7,
+      "decompiled": 1,
+      "spec_ready": 6
+    }
+  },
+  "vcd_sha256": "18b06ba859d7849c702b3d77c9e86c9141f29b70c0989aa036758dc8f1c09cb2",
+  "rows": 13,
+  "new_spec_ready_from_located": 0,
+  "new_spec_ready_from_decompiled": 6,
+  "new_decompiled_from_located": 7,
+  "unicorn_mismatches": 0,
+  "unicorn_mismatches_rejected": 6,
+  "new_ready_ucp_regs": {
+    "0x3db": "0x80507810",
+    "0x400": "0x804e39b4",
+    "0x700": "0x804e7ce8",
+    "0x740": "0x804eb010"
+  },
+  "observed_mmio_poll_sites": {
+    "0xbe000010": "0x804e2c94",
+    "0xbe000030": "0x804e2cfc",
+    "0xbe000050": "0x804e2d64",
+    "0xbf072010": "0x8010b204"
+  },
+  "rodata_vtables_discovered": 287,
+  "method_counts": {
+    "CONCOLIC_V6_CP0": 1,
+    "CONCOLIC_V6_MMIO": 3,
+    "CONCOLIC_V6_UCP": 3,
+    "REC_DAG_V5_CFG_PURE": 1,
+    "REC_DAG_V5_LIVE_ASSERT": 1,
+    "REC_DAG_V5_SWITCH_PURE": 4
+  },
+  "parts": [
+    {
+      "file": "mips-cxd-wave5-01.jsonl",
+      "rows": 13,
+      "bytes": 2483,
+      "sha256": "2b177005bd75fc2ad90a10dd78c40f2bcac4f0b3fb8a5793e4caac09c2ec8555"
+    }
+  ]
+}
