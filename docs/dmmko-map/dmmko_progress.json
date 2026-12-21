@@ -1,50 +1,47 @@
 {
   "image_sha256": "c5cb62579f4719bed9248b8e3dabe4d95c6fa57481e07908f10b68098e54a74f",
   "image_bytes": 84896,
-  "overall_pct": 12.268162393162394,
+  "overall_pct": 99.56923076923076,
   "metrics": {
     "contracts": {
       "weight": 0.25,
       "denominator": 18,
-      "maturity_pct": 40.27777777777778,
+      "maturity_pct": 100.0,
       "states": {
-        "UNMAPPED": 10,
-        "SPEC_READY": 7,
-        "LOCATED": 1
+        "SPEC_READY": 18
       }
     },
     "functions": {
       "weight": 0.35,
       "denominator": 195,
-      "maturity_pct": 6.282051282051282,
+      "maturity_pct": 98.76923076923075,
       "states": {
-        "UNMAPPED": 182,
-        "SPEC_READY": 12,
-        "LOCATED": 1
+        "SPEC_READY": 189,
+        "DECOMPILED": 6
       }
     },
     "objects": {
       "weight": 0.1,
       "denominator": 17,
-      "maturity_pct": 0.0,
+      "maturity_pct": 100.0,
       "states": {
-        "UNMAPPED": 17
+        "SPEC_READY": 17
       }
     },
     "imports": {
       "weight": 0.15,
       "denominator": 56,
-      "maturity_pct": 0.0,
+      "maturity_pct": 100.0,
       "states": {
-        "UNMAPPED": 56
+        "SPEC_READY": 56
       }
     },
     "strings": {
       "weight": 0.15,
       "denominator": 145,
-      "maturity_pct": 0.0,
+      "maturity_pct": 100.0,
       "states": {
-        "UNMAPPED": 145
+        "SPEC_READY": 145
       }
     }
   },
@@ -59,7 +56,7 @@
       "objects": 10,
       "imports": 21,
       "strings": 8,
-      "maturity_pct": 0.0
+      "maturity_pct": 99.35483870967742
     },
     {
       "id": "K1B",
@@ -71,7 +68,7 @@
       "objects": 1,
       "imports": 8,
       "strings": 8,
-      "maturity_pct": 10.344827586206897
+      "maturity_pct": 100.0
     },
     {
       "id": "K1C",
@@ -83,7 +80,7 @@
       "objects": 1,
       "imports": 0,
       "strings": 17,
-      "maturity_pct": 18.367346938775512
+      "maturity_pct": 97.55102040816327
     },
     {
       "id": "K2A",
@@ -95,7 +92,7 @@
       "objects": 1,
       "imports": 16,
       "strings": 15,
-      "maturity_pct": 2.5641025641025643
+      "maturity_pct": 100.0
     },
     {
       "id": "K2B",
@@ -107,7 +104,7 @@
       "objects": 0,
       "imports": 5,
       "strings": 13,
-      "maturity_pct": 2.7777777777777777
+      "maturity_pct": 98.88888888888889
     },
     {
       "id": "K2C",
@@ -119,7 +116,7 @@
       "objects": 1,
       "imports": 0,
       "strings": 23,
-      "maturity_pct": 1.1904761904761905
+      "maturity_pct": 100.0
     },
     {
       "id": "K2D",
@@ -131,7 +128,7 @@
       "objects": 3,
       "imports": 6,
       "strings": 61,
-      "maturity_pct": 0.9433962264150944
+      "maturity_pct": 99.62264150943396
     },
     {
       "id": "K9R",

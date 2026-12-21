@@ -1,0 +1,80 @@
+{
+  "schema": "dmmko-replay-index-v1",
+  "image_sha256": "c5cb62579f4719bed9248b8e3dabe4d95c6fa57481e07908f10b68098e54a74f",
+  "rows": 431,
+  "states": {
+    "DECOMPILED": 6,
+    "SPEC_READY": 425
+  },
+  "by_domain": {
+    "K1A": {
+      "total": 62,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 1,
+      "SPEC_READY": 61
+    },
+    "K1B": {
+      "total": 58,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 0,
+      "SPEC_READY": 58
+    },
+    "K1C": {
+      "total": 49,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 3,
+      "SPEC_READY": 46
+    },
+    "K2A": {
+      "total": 78,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 0,
+      "SPEC_READY": 78
+    },
+    "K2B": {
+      "total": 36,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 1,
+      "SPEC_READY": 35
+    },
+    "K2C": {
+      "total": 42,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 0,
+      "SPEC_READY": 42
+    },
+    "K2D": {
+      "total": 106,
+      "UNMAPPED": 0,
+      "LOCATED": 0,
+      "DECOMPILED": 1,
+      "SPEC_READY": 105
+    }
+  },
+  "parts": [
+    {
+      "file": "dmmko-replay-01.jsonl",
+      "sha256": "34967f4cade9adccdd9e5dcae6a370c67280ae22fa44c006123a910343a8926e",
+      "bytes": 95954,
+      "rows": 431
+    }
+  ],
+  "meta": {
+    "evidence": [
+      "E1600003",
+      "E1600004",
+      "E1600005",
+      "E1600006",
+      "E1600007",
+      "E1600008",
+      "E1600009"
+    ],
+    "note": "Original-code ARMv7 ET_REL Unicorn replay ledger for ILCE-6400 dmm.ko (LF-normalized SHA-256)."
+  }
+}

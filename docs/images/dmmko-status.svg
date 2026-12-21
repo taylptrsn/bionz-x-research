@@ -1,61 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="750" viewBox="0 0 920 750" role="img" aria-label="dmm.ko kernel module research progress: 12.27%">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="750" viewBox="0 0 920 750" role="img" aria-label="dmm.ko kernel module research progress: 99.57%">
 <style>.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.sans{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif}</style>
 <rect width="920" height="750" rx="10" fill="#0d1117" stroke="#30363d"/>
 <text x="24" y="42" fill="#f0f6fc" font-size="18" font-weight="700" class="sans">ILCE-6400 dmm.ko Kernel Module Deep-Analysis</text>
 <text x="24" y="64" fill="#8b949e" font-size="12" class="mono">ELF32 ARM ET_REL | 84,896 B | sha256:c5cb62579f47...</text>
-<text x="876" y="66" text-anchor="end" fill="#79c0ff" font-size="28" font-weight="700" class="mono">12.27%</text>
+<text x="876" y="66" text-anchor="end" fill="#79c0ff" font-size="28" font-weight="700" class="mono">99.57%</text>
 <rect x="24" y="88" width="872" height="224" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="114" fill="#f0f6fc" font-size="14" font-weight="600" class="sans">Weighted Maturity Metrics</text>
 <text x="44" y="148" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">Research contracts</text>
 <text x="220" y="148" fill="#8b949e" font-size="11" class="mono">w=25%</text>
-<rect x="270" y="137" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="137" width="189.3" height="12" rx="4" fill="#79c0ff"/>
-<text x="876" y="148" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 40.28%  (n=18)</text>
+<rect x="270" y="137" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="137" width="470.0" height="12" rx="4" fill="#79c0ff"/>
+<text x="876" y="148" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%  (n=18)</text>
 <text x="44" y="180" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">Named .symtab functions</text>
 <text x="220" y="180" fill="#8b949e" font-size="11" class="mono">w=35%</text>
-<rect x="270" y="169" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="169" width="29.5" height="12" rx="4" fill="#79c0ff"/>
-<text x="876" y="180" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  6.28%  (n=195)</text>
+<rect x="270" y="169" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="169" width="464.2" height="12" rx="4" fill="#79c0ff"/>
+<text x="876" y="180" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 98.77%  (n=195)</text>
 <text x="44" y="212" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">Globals &amp; __ksymtab exports</text>
 <text x="220" y="212" fill="#8b949e" font-size="11" class="mono">w=10%</text>
-<rect x="270" y="201" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="201" width="0.0" height="12" rx="4" fill="#79c0ff"/>
-<text x="876" y="212" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  0.00%  (n=17)</text>
+<rect x="270" y="201" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="201" width="470.0" height="12" rx="4" fill="#79c0ff"/>
+<text x="876" y="212" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%  (n=17)</text>
 <text x="44" y="244" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">Kernel / OSAL UND imports</text>
 <text x="220" y="244" fill="#8b949e" font-size="11" class="mono">w=15%</text>
-<rect x="270" y="233" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="233" width="0.0" height="12" rx="4" fill="#79c0ff"/>
-<text x="876" y="244" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  0.00%  (n=56)</text>
+<rect x="270" y="233" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="233" width="470.0" height="12" rx="4" fill="#79c0ff"/>
+<text x="876" y="244" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%  (n=56)</text>
 <text x="44" y="276" fill="#c9d1d9" font-size="12" font-weight="600" class="sans">.rodata diagnostic strings</text>
 <text x="220" y="276" fill="#8b949e" font-size="11" class="mono">w=15%</text>
-<rect x="270" y="265" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="265" width="0.0" height="12" rx="4" fill="#79c0ff"/>
-<text x="876" y="276" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  0.00%  (n=145)</text>
+<rect x="270" y="265" width="470" height="12" rx="4" fill="#21262d"/><rect x="270" y="265" width="470.0" height="12" rx="4" fill="#79c0ff"/>
+<text x="876" y="276" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%  (n=145)</text>
 <rect x="24" y="330" width="872" height="350" rx="8" fill="#161b22" stroke="#30363d"/>
 <text x="44" y="358" fill="#f0f6fc" font-size="14" font-weight="600" class="sans">Domain Shards (8)</text>
 <text x="44" y="394" fill="#c9d1d9" font-size="12" class="sans">K1A  Module lifecycle, config load &amp; dire...</text>
 <text x="370" y="394" fill="#8b949e" font-size="11" class="mono">fn=19 imp=21 q=4</text>
-<rect x="560" y="384" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="384" width="0.0" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="394" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  0.00%</text>
+<rect x="560" y="384" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="384" width="218.6" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="394" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 99.35%</text>
 <text x="44" y="429" fill="#c9d1d9" font-size="12" class="sans">K1B  Extent table &amp; DRAM pool allocator (...</text>
 <text x="370" y="429" fill="#8b949e" font-size="11" class="mono">fn=38 imp=8 q=3</text>
-<rect x="560" y="419" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="419" width="22.8" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="429" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 10.34%</text>
+<rect x="560" y="419" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="419" width="220.0" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="429" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%</text>
 <text x="44" y="464" fill="#c9d1d9" font-size="12" class="sans">K1C  Unit table &amp; pipeline unit mapping (...</text>
 <text x="370" y="464" fill="#8b949e" font-size="11" class="mono">fn=29 imp=0 q=2</text>
-<rect x="560" y="454" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="454" width="40.4" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="464" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 18.37%</text>
+<rect x="560" y="454" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="454" width="214.6" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="464" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 97.55%</text>
 <text x="44" y="499" fill="#c9d1d9" font-size="12" class="sans">K2A  Core DMM controller &amp; reservation FS...</text>
 <text x="370" y="499" fill="#8b949e" font-size="11" class="mono">fn=43 imp=16 q=3</text>
-<rect x="560" y="489" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="489" width="5.6" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="499" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  2.56%</text>
+<rect x="560" y="489" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="489" width="220.0" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="499" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%</text>
 <text x="44" y="534" fill="#c9d1d9" font-size="12" class="sans">K2B  UIPC &amp; Senser IPC command bridge (dm...</text>
 <text x="370" y="534" fill="#8b949e" font-size="11" class="mono">fn=16 imp=5 q=2</text>
-<rect x="560" y="524" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="524" width="6.1" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="534" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  2.78%</text>
+<rect x="560" y="524" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="524" width="217.6" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="534" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 98.89%</text>
 <text x="44" y="569" fill="#c9d1d9" font-size="12" class="sans">K2C  Memplug, power management &amp; timers (...</text>
 <text x="370" y="569" fill="#8b949e" font-size="11" class="mono">fn=16 imp=0 q=2</text>
-<rect x="560" y="559" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="559" width="2.6" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="569" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  1.19%</text>
+<rect x="560" y="559" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="559" width="220.0" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="569" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">100.00%</text>
 <text x="44" y="604" fill="#c9d1d9" font-size="12" class="sans">K2D  Procfs diagnostics &amp; ring logging (d...</text>
 <text x="370" y="604" fill="#8b949e" font-size="11" class="mono">fn=34 imp=6 q=2</text>
-<rect x="560" y="594" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="594" width="2.1" height="10" rx="4" fill="#58a6ff"/>
-<text x="876" y="604" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono">  0.94%</text>
+<rect x="560" y="594" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="594" width="219.2" height="10" rx="4" fill="#58a6ff"/>
+<text x="876" y="604" text-anchor="end" fill="#f0f6fc" font-size="12" class="mono"> 99.62%</text>
 <text x="44" y="639" fill="#c9d1d9" font-size="12" class="sans">K9R  Residue: unclassified dmm.ko symbols...</text>
 <text x="370" y="639" fill="#8b949e" font-size="11" class="mono">fn=0 imp=0 q=0</text>
 <rect x="560" y="629" width="220" height="10" rx="4" fill="#21262d"/><rect x="560" y="629" width="0.0" height="10" rx="4" fill="#58a6ff"/>

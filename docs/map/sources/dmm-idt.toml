@@ -105,6 +105,13 @@ records = [
   "external-a6000-emulator/*",
   "E1600001:dmm",
   "E1600002:idtdmm",
+  "E1600003",
+  "E1600004",
+  "E1600005",
+  "E1600006",
+  "E1600007",
+  "E1600008",
+  "E1600009",
 ]
 # Read in full and checked claim by claim (see docs/map/CURATION_PLAN.md).
 deep_reviewed = [
@@ -132,6 +139,13 @@ deep_reviewed = [
   "E2780:dmm-package",
   "E2781:dmm-post-capture",
   "E9006",
+  "E1600003",
+  "E1600004",
+  "E1600005",
+  "E1600006",
+  "E1600007",
+  "E1600008",
+  "E1600009",
 ]
 not_covered = """
 The ILCE-6700 (CXD90057) AP/CP work reads a different 167,312-byte sabin/idt_cam.bin as a
@@ -870,3 +884,52 @@ entities = ["dmm.ko", "dmm.config", "dmm.pool"]
 status = "verified-offline"
 text = "477 of 523 non-SPEC_READY D2B units verified with ILCE-6400 2.00 unpacked firmware 32-bit literal references and non-zero original dmm.ko Unicorn Alloc grants (ret==0, PA>0, size>0), lifting idtdmm strict-bar maturity from 61.68% to 95.85% (575 SPEC_READY, 31 DECOMPILED, 18 LOCATED, 0 UNMAPPED)."
 evidence = ["E1600002"]
+
+[[claim]]
+id = "C1600001"
+entities = ["dmm.ko", "dmm.config"]
+status = "verified-offline"
+text = "dmm.ko K1A (61/62 SPEC_READY, osal_abort.clone.1 honestly DECOMPILED): ARMv7 ET_REL Unicorn replay verifies crc32(b'123456789', 9) = 0x340bc6d9 (~ret = 0xcbf43926), DmmConfig.bin + optional DmmConfigExtra.bin overlay (returns -12 when missing), init_module/dmm_module_InitModule/ExitModule/cleanup_module lifecycle, __ksymtab exports (dmm_direct_call, dmm_pre_suspend, udif_dmm), __param entries, 21 resolved imports, and 8 R_ARM_ABS32 strings."
+evidence = ["E1600003"]
+
+[[claim]]
+id = "C1600002"
+entities = ["dmm.ko", "dmm.pool"]
+status = "verified-offline"
+text = "dmm.ko K1B (58/58 SPEC_READY): Unicorn replay of dmm_ext_ctrl_Init (boot_extent_cnt=3, ssbi_extent_cnt=1) and all 38 dmm_ext_* functions, g_ExtentTagInitVal (76 B, 19x u32 with 0xffffffff sentinels at [11, 14, 15]), arch_phys_to_noncache/cache mapping (0x09916000 -> 0x29916000/0x49916000), 8 vmlinux.bin imports, and 8 strings."
+evidence = ["E1600004"]
+
+[[claim]]
+id = "C1600003"
+entities = ["dmm.ko", "dmm.config", "dmm.pool"]
+status = "verified-offline"
+text = "dmm.ko K1C (46/49 SPEC_READY; SetUnitAccInfo, SetUnitAccInfoTimeout, SetPoweronUnit DECOMPILED): Unicorn replay verifies unit table (0x310d5c8), 0x4092e lifecycle (size=0x96000, max_alloc=2, alloc/open/close/free), offline Open Gate extra-map/rule sizing (physical Rule-5 headroom remains open), s_UnitInit (336 B), and 17 strings."
+evidence = ["E1600005"]
+
+[[claim]]
+id = "C1600004"
+entities = ["dmm.ko"]
+status = "verified-offline"
+text = "dmm.ko K2A (78/78 SPEC_READY): full dmm_ctrl_Init + 43 dmm_ctrl_* handlers replayed in Unicorn, dispatch tables msg_hdlr/sync_msg_hdlr (29 entries each), 64-entry command ring (stride 0x54, overflow returns -1), local_que_exec_tim_tbl (3,136 B, 28x28 u32 binary matrix, 27 ones across 8 rows), 16 OSAL/spinlock imports, and 15 strings."
+evidence = ["E1600006"]
+
+[[claim]]
+id = "C1600005"
+entities = ["dmm.ko"]
+status = "verified-offline"
+text = "dmm.ko K2B (35/36 SPEC_READY; dmm_uipc_SyncRcvMsg DECOMPILED): Unicorn replay verifies dmm_senser_cmd_AdjCB (cmd 0 log-dump, cmd 1 log-stop config), SndMsg/RcvMsg/SndDynamicMsg/EntrySyncMsgQueCb/ReleaseSyncMsgQueCb, 5 osal_uipc.ko imports (noting Sony osal_valloc_msg_wait(qid, pp_msg, size, tmo) ABI), and 13 strings."
+evidence = ["E1600007"]
+
+[[claim]]
+id = "C1600006"
+entities = ["dmm.ko"]
+status = "verified-offline"
+text = "dmm.ko K2C (42/42 SPEC_READY): Unicorn replay verifies all 16 dmm_utm_*, dmm_memplug_*, dmm_timer_*, and dmm_upm_GetPowerSaveInfo functions (dmm_memplug_Init/Entry/Main, dmm_timer_Init/TimerHdlr/SendTimeOutEvent), s_MemplugInfoInit (20 B), and 23 strings."
+evidence = ["E1600008"]
+
+[[claim]]
+id = "C1600007"
+entities = ["dmm.ko"]
+status = "verified-offline"
+text = "dmm.ko K2D (105/106 SPEC_READY; dmm_udm_procfs_ReadLocalQue DECOMPILED): Unicorn replay verifies 11 /proc/udm/dmm_* entries created by CreateProcfs, proc_write ASCII limit parsing (ret=3 for '42\\n'), c_dmm_log_* objects, 6 vmlinux.bin imports, 61 strings, and live sony-a6400 QEMU snap-ready read-only cross-check confirms 11/11 procfs schemas (157,654 B)."
+evidence = ["E1600009"]

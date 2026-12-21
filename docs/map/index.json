@@ -999,7 +999,14 @@
         "DMM2807",
         "DMM2808",
         "DMM2782",
-        "DMM2809"
+        "DMM2809",
+        "C1600001",
+        "C1600002",
+        "C1600003",
+        "C1600004",
+        "C1600005",
+        "C1600006",
+        "C1600007"
       ],
       "inactive_claims": [
         "DMM05",
@@ -1041,7 +1048,9 @@
         "DMM2780A",
         "DMM2783",
         "DMM2782",
-        "DMM2809"
+        "DMM2809",
+        "C1600001",
+        "C1600003"
       ],
       "inactive_claims": [
         "DMM05",
@@ -1107,7 +1116,9 @@
         "DMM2807",
         "DMM2808",
         "DMM2782",
-        "DMM2809"
+        "DMM2809",
+        "C1600002",
+        "C1600003"
       ],
       "inactive_claims": []
     },
@@ -25427,6 +25438,69 @@
         "kind": "claim",
         "id": "DMM2809",
         "file": "1600002-idtdmm-d2b-mass-dmm-ko-grant-verification.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600003": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600001",
+        "file": "1600003-dmmko-k1a-module-config-and-ksym-abi.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600004": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600002",
+        "file": "1600004-dmmko-k1b-extent-allocator-unicorn-replay.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600005": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600003",
+        "file": "1600005-dmmko-k1c-unit-table-and-opengate-override.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600006": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600004",
+        "file": "1600006-dmmko-k2a-ctrl-fsm-and-queue-arbitration.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600007": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600005",
+        "file": "1600007-dmmko-k2b-uipc-and-senser-ipc-bridge.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600008": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600006",
+        "file": "1600008-dmmko-k2c-memplug-pm-and-timer-watchdog.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E1600009": [
+      {
+        "area": "dmm-idt",
+        "kind": "claim",
+        "id": "C1600007",
+        "file": "1600009-dmmko-k2d-procfs-and-ring-logging.md",
         "status": "verified-offline"
       }
     ],
@@ -66964,6 +67038,27 @@
       "dmm-idt"
     ],
     "1600002-idtdmm-d2b-mass-dmm-ko-grant-verification.md": [
+      "dmm-idt"
+    ],
+    "1600003-dmmko-k1a-module-config-and-ksym-abi.md": [
+      "dmm-idt"
+    ],
+    "1600004-dmmko-k1b-extent-allocator-unicorn-replay.md": [
+      "dmm-idt"
+    ],
+    "1600005-dmmko-k1c-unit-table-and-opengate-override.md": [
+      "dmm-idt"
+    ],
+    "1600006-dmmko-k2a-ctrl-fsm-and-queue-arbitration.md": [
+      "dmm-idt"
+    ],
+    "1600007-dmmko-k2b-uipc-and-senser-ipc-bridge.md": [
+      "dmm-idt"
+    ],
+    "1600008-dmmko-k2c-memplug-pm-and-timer-watchdog.md": [
+      "dmm-idt"
+    ],
+    "1600009-dmmko-k2d-procfs-and-ring-logging.md": [
       "dmm-idt"
     ],
     "1777-avcam-compound-imaging-and-lens-correction.md": [

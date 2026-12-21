@@ -270,6 +270,7 @@ class DmmKoHarness:
             self.mu.mem_write(ms_va + i * 8 + 4, bytes(b))
         self._alloc_stub_data("param_ops_charp", 64)
         self._alloc_stub_data("param_ops_string", 64)
+        self._alloc_stub_data("udif_km_debug", 64)
 
         # Patch all relocations
         self.imports_by_callsite: dict[int, str] = {}
@@ -374,7 +375,7 @@ class DmmKoHarness:
                     if rtype == 28 and (target_sec["sh_flags"] & 4):
                         self.imports_by_callsite[addr] = sym.name
                     elif rtype == 2:
-                        if sym.name in ("malloc_sizes", "param_ops_charp", "param_ops_string"):
+                        if sym.name in ("malloc_sizes", "param_ops_charp", "param_ops_string", "udif_km_debug"):
                             addend = struct.unpack("<I", self.mu.mem_read(addr, 4))[0]
                             self.mu.mem_write(addr, struct.pack("<I", self._alloc_stub_data(sym.name, 256) + addend))
                         else:
@@ -561,8 +562,11 @@ class DmmKoHarness:
             mu.reg_write(arm.UC_ARM_REG_R1, (q >> 32) & 0xFFFFFFFF)
             mu.reg_write(arm.UC_ARM_REG_R2, rem & 0xFFFFFFFF)
             mu.reg_write(arm.UC_ARM_REG_R3, (rem >> 32) & 0xFFFFFFFF)
-        elif name in ("__kmalloc", "vmalloc", "__udif_kmalloc"):
+        elif name in ("__kmalloc", "vmalloc"):
             mu.reg_write(arm.UC_ARM_REG_R0, self.malloc(r0))
+        elif name == "__udif_kmalloc":
+            # __udif_kmalloc(name, size, flags) -> size is in r1
+            mu.reg_write(arm.UC_ARM_REG_R0, self.malloc(r1))
         elif name == "kmem_cache_alloc":
             mu.reg_write(arm.UC_ARM_REG_R0, self.malloc(128))
         elif name in ("kfree", "vfree", "__udif_kfree", "kmalloc_add_trace"):
@@ -669,11 +673,12 @@ class DmmKoHarness:
             mu.reg_write(arm.UC_ARM_REG_R0, 0)
         # --- OSAL IPC, semaphores & threads ---
         elif name == "osal_valloc_msg_wait":
-            # r0=qid, r1=size, r2=pp_msg, r3=tmo
-            msg_va = self.malloc(max(r1, 64))
-            if r2:
-                self.write_u32(r2, msg_va)
-            self._allocs[msg_va] = r1
+            # Sony OSAL ABI: osal_valloc_msg_wait(qid, pp_msg, size, tmo)
+            sz = max(r2, 64)
+            msg_va = self.malloc(sz)
+            if r1:
+                self.write_u32(r1, msg_va)
+            self._allocs[msg_va] = r2
             mu.reg_write(arm.UC_ARM_REG_R0, 0)
         elif name == "osal_free_msg":
             self._allocs.pop(r1, None)
@@ -965,14 +970,54 @@ def _smoke() -> int:
     return 0 if (r_crc["status"] == "ok" and r_ext["status"] == "ok" and r_unit["status"] == "ok") else 1
 
 
+def build_ledger(map_dir: Path = DEFAULT_MAP_DIR) -> dict[str, Any]:
+    """Run all 7 shard verifiers and emit the SHA-256-pinned replay ledger."""
+    from tools.research import dmmko_verify_k1ab as vk1ab
+    from tools.research import dmmko_verify_k1c_k2b as vk1c2b
+    from tools.research import dmmko_verify_k2a as vk2a
+    from tools.research import dmmko_verify_k2cd as vk2cd
+
+    rows: list[dict[str, Any]] = []
+    for fn in (
+        vk1ab.verify_k1a,
+        vk1ab.verify_k1b,
+        vk1c2b.verify_k1c,
+        vk2a.verify_k2a,
+        vk1c2b.verify_k2b,
+        vk2cd.verify_k2c,
+        vk2cd.verify_k2d,
+    ):
+        rows.extend(fn())
+    rows.sort(key=lambda r: (r["domain"], r["category"], r["key"]))
+    index_doc = write_ledger(
+        map_dir,
+        rows,
+        meta={
+            "evidence": [
+                "E1600003", "E1600004", "E1600005", "E1600006",
+                "E1600007", "E1600008", "E1600009",
+            ],
+            "note": "Original-code ARMv7 ET_REL Unicorn replay ledger for ILCE-6400 dmm.ko (LF-normalized SHA-256).",
+        },
+    )
+    return index_doc
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="dmm.ko Unicorn ET_REL harness & replay ledger tool.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("smoke")
+    sub.add_parser("build-ledger")
     sub.add_parser("verify")
     args = ap.parse_args(argv)
     if args.cmd == "smoke":
         return _smoke()
+    if args.cmd == "build-ledger":
+        idx = build_ledger(DEFAULT_MAP_DIR)
+        print(f"built {DEFAULT_MAP_DIR / INDEX_NAME}: rows={idx['rows']} states={idx['states']}")
+        res = verify_shards_agree(DEFAULT_MAP_DIR)
+        print(f"dmmko replay ledger OK: {res}")
+        return 0
     if args.cmd == "verify":
         res = verify_shards_agree(DEFAULT_MAP_DIR)
         print(f"dmmko replay ledger OK: {res}")
