@@ -10,15 +10,18 @@
     {
       "id": "dmm-memplug-and-powersave",
       "description": "dmm_memplug_Main and dmm_upm_* DRAM bank power-gating and resume behavior",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": "dmm-timer-watchdog-contract",
       "description": "dmm_timer_* timeout intervals, tick source, and expiration callbacks",
-      "state": "LOCATED",
+      "state": "SPEC_READY",
       "evidence": [
-        "E0035"
+        "E0035",
+        "E1600008"
       ]
     }
   ],
@@ -29,8 +32,10 @@
       "offset": "0x038ec",
       "size": 104,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_utm_ExitThread",
@@ -38,8 +43,10 @@
       "offset": "0x03954",
       "size": 24,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_memplug_Main",
@@ -47,8 +54,10 @@
       "offset": "0x03ec8",
       "size": 576,
       "global": false,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_memplug_Init",
@@ -56,8 +65,10 @@
       "offset": "0x04108",
       "size": 72,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_memplug_Entry",
@@ -65,8 +76,10 @@
       "offset": "0x04150",
       "size": 412,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_Init",
@@ -74,8 +87,10 @@
       "offset": "0x04ca0",
       "size": 20,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_SendTimeOutEvent",
@@ -83,8 +98,10 @@
       "offset": "0x04cb4",
       "size": 92,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_TimerHdlr",
@@ -92,8 +109,10 @@
       "offset": "0x04d10",
       "size": 24,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_CreateTimer",
@@ -101,8 +120,10 @@
       "offset": "0x04d28",
       "size": 256,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_DeleteTimer",
@@ -110,8 +131,10 @@
       "offset": "0x04e28",
       "size": 280,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_ClearTimer",
@@ -119,8 +142,10 @@
       "offset": "0x04f40",
       "size": 344,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_GetUseTimerTop",
@@ -128,8 +153,10 @@
       "offset": "0x05098",
       "size": 24,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_timer_GetSyscnt",
@@ -137,9 +164,10 @@
       "offset": "0x050b0",
       "size": 144,
       "global": true,
-      "state": "LOCATED",
+      "state": "SPEC_READY",
       "evidence": [
-        "E0035"
+        "E0035",
+        "E1600008"
       ]
     },
     {
@@ -148,8 +176,10 @@
       "offset": "0x0c618",
       "size": 32,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_upm_SetCodecDdrPowerSave",
@@ -157,8 +187,10 @@
       "offset": "0x0c638",
       "size": 252,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "name": "dmm_upm_GetPowerSaveInfo",
@@ -166,8 +198,10 @@
       "offset": "0x0c734",
       "size": 104,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     }
   ],
   "objects": [
@@ -177,8 +211,10 @@
       "section": ".rodata",
       "offset": "0x0006c",
       "size": 20,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     }
   ],
   "imports": [],
@@ -188,184 +224,230 @@
       "section": ".rodata.str1.1",
       "offset": "0x00c8",
       "keyword": "HZ=",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x017a",
       "section": ".rodata.str1.1",
       "offset": "0x017a",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x019e",
       "section": ".rodata.str1.1",
       "offset": "0x019e",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0674",
       "section": ".rodata.str1.1",
       "offset": "0x0674",
       "keyword": "POWER",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x067d",
       "section": ".rodata.str1.1",
       "offset": "0x067d",
       "keyword": "POWER",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0687",
       "section": ".rodata.str1.1",
       "offset": "0x0687",
       "keyword": "POWER",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x069d",
       "section": ".rodata.str1.1",
       "offset": "0x069d",
       "keyword": "PowerSave",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x06b8",
       "section": ".rodata.str1.1",
       "offset": "0x06b8",
       "keyword": "Power",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x06dd",
       "section": ".rodata.str1.1",
       "offset": "0x06dd",
       "keyword": "Power",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x06f4",
       "section": ".rodata.str1.1",
       "offset": "0x06f4",
       "keyword": "UPM",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x071e",
       "section": ".rodata.str1.1",
       "offset": "0x071e",
       "keyword": "UPM",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0749",
       "section": ".rodata.str1.1",
       "offset": "0x0749",
       "keyword": "Power",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0761",
       "section": ".rodata.str1.1",
       "offset": "0x0761",
       "keyword": "UPM",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0b94",
       "section": ".rodata.str1.1",
       "offset": "0x0b94",
       "keyword": "powersave",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0be0",
       "section": ".rodata.str1.1",
       "offset": "0x0be0",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0c34",
       "section": ".rodata.str1.1",
       "offset": "0x0c34",
       "keyword": "utm",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0d56",
       "section": ".rodata.str1.1",
       "offset": "0x0d56",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0d6a",
       "section": ".rodata.str1.1",
       "offset": "0x0d6a",
       "keyword": "powersave",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0eb2",
       "section": ".rodata.str1.1",
       "offset": "0x0eb2",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0ed8",
       "section": ".rodata.str1.1",
       "offset": "0x0ed8",
       "keyword": "powersave",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0f41",
       "section": ".rodata.str1.1",
       "offset": "0x0f41",
       "keyword": "TIMER",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0f58",
       "section": ".rodata.str1.1",
       "offset": "0x0f58",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0f7f",
       "section": ".rodata.str1.1",
       "offset": "0x0f7f",
       "keyword": "timer",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600008"
+      ]
     }
   ]
 }
