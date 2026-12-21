@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "evidence": "WAVE5",
+  "vcd_sha256": "18b06ba859d7849c702b3d77c9e86c9141f29b70c0989aa036758dc8f1c09cb2",
+  "rows": 2,
+  "total_live_verified_cumulative": 1509,
+  "remaining_active_unmapped": 24,
+  "method_counts": {
+    "FN_ENTRY_ASSERT_V2": 2
+  },
+  "parts": [
+    {
+      "file": "strings-wave5-01.jsonl",
+      "rows": 2,
+      "bytes": 298,
+      "sha256": "aa55df165f4ecdef30caede959cdf601cfdd91f0af16a38033d5069e3aed0d51"
+    }
+  ]
+}

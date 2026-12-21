@@ -759,16 +759,16 @@
     "functions": {
       "total": 10177,
       "unmapped": 2071,
-      "located": 2672,
-      "decompiled": 1450,
-      "spec_ready": 3984
+      "located": 2665,
+      "decompiled": 1451,
+      "spec_ready": 3990
     },
     "strings": {
       "total": 1541,
-      "unmapped": 48,
+      "unmapped": 46,
       "located": 382,
       "decompiled": 0,
-      "spec_ready": 1111
+      "spec_ready": 1113
     }
   },
   "notes": [
