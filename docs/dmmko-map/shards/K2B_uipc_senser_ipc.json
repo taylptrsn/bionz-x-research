@@ -10,8 +10,10 @@
     {
       "id": "dmm-senser-adj-callback-abi",
       "description": "dmm_senser_cmd_AdjCB command dispatch and service-mode/factory contract",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": "dmm-uipc-message-wire-abi",
@@ -19,7 +21,8 @@
       "state": "SPEC_READY",
       "evidence": [
         "E0148",
-        "E0532:a6400a"
+        "E0532:a6400a",
+        "E1600007"
       ]
     }
   ],
@@ -30,8 +33,10 @@
       "offset": "0x04564",
       "size": 812,
       "global": false,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_senser_cmd_ReadyProcfs",
@@ -39,8 +44,10 @@
       "offset": "0x04890",
       "size": 56,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_senser_cmd_UnReadyProcfs",
@@ -48,8 +55,10 @@
       "offset": "0x048c8",
       "size": 64,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_senser_cmd_GetLogStopTrigUnitType",
@@ -57,8 +66,10 @@
       "offset": "0x04908",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_senser_cmd_GetLogStopMode",
@@ -66,8 +77,10 @@
       "offset": "0x04924",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_senser_cmd_GetLogStopTiming",
@@ -75,8 +88,10 @@
       "offset": "0x04940",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_SyncRcvMsg",
@@ -84,8 +99,10 @@
       "offset": "0x07cc0",
       "size": 120,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "DECOMPILED",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_RcvMsg",
@@ -93,8 +110,10 @@
       "offset": "0x07d38",
       "size": 284,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_RcvDynamicMsg",
@@ -102,8 +121,10 @@
       "offset": "0x07e54",
       "size": 268,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_EntrySyncMsgQueCb",
@@ -111,8 +132,10 @@
       "offset": "0x07f60",
       "size": 116,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_ReleaseSyncMsgQueCb",
@@ -120,8 +143,10 @@
       "offset": "0x07fd4",
       "size": 108,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_SndMsg",
@@ -129,8 +154,10 @@
       "offset": "0x08040",
       "size": 292,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_SndDynamicMsg",
@@ -138,8 +165,10 @@
       "offset": "0x08164",
       "size": 292,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_SndMsgPri",
@@ -147,8 +176,10 @@
       "offset": "0x08288",
       "size": 340,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_AllocSemaphore",
@@ -156,8 +187,10 @@
       "offset": "0x083dc",
       "size": 148,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "name": "dmm_uipc_FreeSemaphore",
@@ -165,36 +198,48 @@
       "offset": "0x08470",
       "size": 104,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     }
   ],
   "objects": [],
   "imports": [
     {
       "symbol": "osal_reg_msg_queue_cb",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "symbol": "osal_reg_sync_msg_queue_cb",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "symbol": "osal_snd_sync_direct",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "symbol": "osal_snd_sync_msg",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "symbol": "osal_unreg_msg_queue_cb",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     }
   ],
   "strings": [
@@ -203,104 +248,130 @@
       "section": ".rodata.str1.1",
       "offset": "0x078b",
       "keyword": "msg",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0b52",
       "section": ".rodata.str1.1",
       "offset": "0x0b52",
       "keyword": "senser",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0c10",
       "section": ".rodata.str1.1",
       "offset": "0x0c10",
       "keyword": "MSG",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0c16",
       "section": ".rodata.str1.1",
       "offset": "0x0c16",
       "keyword": "MSG",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0f13",
       "section": ".rodata.str1.1",
       "offset": "0x0f13",
       "keyword": "UIPC",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0fbc",
       "section": ".rodata.str1.1",
       "offset": "0x0fbc",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0fe6",
       "section": ".rodata.str1.1",
       "offset": "0x0fe6",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0ffa",
       "section": ".rodata.str1.1",
       "offset": "0x0ffa",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x1010",
       "section": ".rodata.str1.1",
       "offset": "0x1010",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x1028",
       "section": ".rodata.str1.1",
       "offset": "0x1028",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x105c",
       "section": ".rodata.str1.1",
       "offset": "0x105c",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x1074",
       "section": ".rodata.str1.1",
       "offset": "0x1074",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x1088",
       "section": ".rodata.str1.1",
       "offset": "0x1088",
       "keyword": "uipc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600007"
+      ]
     }
   ]
 }
