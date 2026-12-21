@@ -10915,7 +10915,8 @@
         "VCD62",
         "VCD63",
         "VCD64",
-        "VCD65"
+        "VCD65",
+        "VCD66"
       ],
       "inactive_claims": [
         "VCD35",
@@ -42093,6 +42094,15 @@
         "status": "verified-offline"
       }
     ],
+    "E3600022": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD66",
+        "file": "3600022-vcdcodec-ilce-7c-silicon-jpeg-xavcs-and-sajpeg-audit.md",
+        "status": "verified-physical"
+      }
+    ],
     "E3700001": [
       {
         "area": "viewunified2",
@@ -71044,6 +71054,9 @@
       "vcdcodec"
     ],
     "3600021-vcdcodec-zima-wave6b-dfdet-replays.md": [
+      "vcdcodec"
+    ],
+    "3600022-vcdcodec-ilce-7c-silicon-jpeg-xavcs-and-sajpeg-audit.md": [
       "vcdcodec"
     ],
     "3700001-viewunified2-live-snapshot-vtable-and-rec-dag-promotion.md": [
