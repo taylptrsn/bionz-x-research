@@ -172,7 +172,7 @@
     "vcdcodec": {
       "title": "vcd_firmware.bin: IMOLA codec CPU firmware (MIPS32LE)",
       "doc": "docs/map/vcdcodec.md",
-      "reviewed": "2026-12-07",
+      "reviewed": "2026-12-20",
       "evidence_span": "see record index"
     },
     "viewunified2": {

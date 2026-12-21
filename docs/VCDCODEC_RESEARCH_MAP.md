@@ -183,6 +183,21 @@ Curated active denominator (E9668 + E9895):
 
 ## 7. Next boundaries
 
+### 7.1 Current Hardware & Offline Boundaries (`E3600017`–`E3600023`)
+
+- **Maturity & honest raw ceiling:** `#vcdcodec` is at **`80.03 %` raw / `91.12 %` curated active** (`45/58` SABIN containers, `4,046/6,786` active MIPS32 functions, `1,509/1,533` active strings, `7/7` anchors, `12/12` questions `SPEC_READY`). Because `4,978` frozen Phase-0 function candidates are proven non-function delay slots (`E3600008`, `-10.84 %`) and `404` strings are unreferenced duplicate/coincidence literals (`E9895`, `-3.19 %`), the absolute honest raw ceiling is **`85.98 %`** (`85.43 %` keeping the 4 HW-JPEG containers at `DECOMPILED`).
+- **Remaining `13` `DECOMPILED` SABIN containers:**
+  - `4` HW-JPEG (`C2D`, hardware-capped on `pe_cfg[14]` VLE/VLD coprocessor): `sa_jpeg_dec_1core.bin`, `sa_jpeg_dec_1unit.bin`, `sa_jpeg_enc_1core.bin`, `sa_jpeg_enc_1unit.bin`.
+  - `5` ZMA AVC overlays (`C2A`/`C2D`, offline ISA work; absent on `ILCE-7C`): `sa_avce_performance_zma.bin`, `sa_avce_performance_plus_zma.bin`, `sa_avce_quality_zma.bin`, `sa_avcd_compatible_zma.bin`, `sa_avcd_performance_zma.bin`.
+  - `4` `C9R` imaging containers (offline ISA work): `sa_aed.bin`, `sa_dtcf.bin`, `sa_motionshot.bin`, `sa_staple.bin`.
+- **Physical `ILCE-7C` FW `2.03` verification (`E3600022`, `E3600023`):**
+  - Silicon bitstreams: `6000×4000` 4:2:2 `SOF0` standard ITU-T T.81 baseline Huffman JPEG (`DSC04103.JPG`/`DSC04102.JPG`) and High Profile L4.2/L5.1 CABAC XAVC S (`C0001..C0004.MP4`).
+  - Live Tier 2 digest parity (`macOS` `sudo` Senser `054C:0D29 -> 054C:0336` + volatile RAM collector, monotonic uptime, `/tmp_bt` cleaned): **`49/49` exact byte-size parity** and **`45/49` exact MD5 identity** vs `ILCE-6400 2.00` — including **100% SHA-256 bit-for-bit identity** for `/usr/codec/vcd_firmware.bin` (`18b06ba8...`) and all `4/4` `sa_jpeg_*.bin` containers — with `4` same-size audio SABINs differing in MD5 (`sa_bd_lpcmenc`, `sa_integdec`, `sa_integenc`, `sa_zma_lpcmdec`) and `10` `ILCE-6400` SABINs absent on `ILCE-7C`.
+  - Live `/proc/iomem` & `/proc/interrupts` confirm MIPS32 VCD MMIO and ZIMA PE registers/IRQs are isolated on the RTOS/LIRO domain (`325` live DMM extents, OSAL v4.2, `219` VCD/ZIMA/DMM `/proc/kallsyms` matches).
+- **Remaining hardware-dependent frontiers:** Tier 3 active-capture ARM↔VCD/ZIMA descriptor capture (`F01`/`F04`), 10-bit `InputFormat=4/5` silicon verification (`F02`), and `ILCE-6100` `3240×2160` 4K 24p abort verification (`F03`).
+
+### 7.2 Shard-Level Open Questions
+
 - **C2A:** whether `sa_avce_*` accepts a 3:2 Open Gate frame (HD 1996x1332 or
   6000x4000 into a 3840x2160 canvas) or clamps/rejects it.
 - **C2B:** the full `InputFormat` 0..6 dispatch beyond VBB_RX, including the
@@ -208,8 +223,17 @@ a shard item says `SPEC_READY` with a receipt.
   pre-IMOLA donor audit and the pinned addresses.
 - [E9566](evidence/9566-vcdcodec-f01-bitrate-vbv-gop.md) - the F01 rate,
   HRD/VBV and GOP setter decode and the documented string/symbol negative.
-- `docs/map/sources/vcdcodec.toml` - the committed VCD01-VCD17 claims and
-  frontiers F01/F02 (`map/vcdcodec` branch).
+- [E3600017](evidence/3600017-vcdcodec-zima-pe-vliw-wave6-c9r-replays.md),
+  [E3600018](evidence/3600018-vcdcodec-zima-codec-pe-wave2-encoders-avc.md),
+  [E3600019](evidence/3600019-vcdcodec-mips-wave5-concolic-v6-rec-dag-v5-strings.md),
+  [E3600020](evidence/3600020-vcdcodec-zima-audio-encoder-full-pe-replays.md),
+  [E3600021](evidence/3600021-vcdcodec-zima-wave6b-dfdet-replays.md) - Wave-5/6/6b
+  ZIMA PE VLIW and MIPS32 replay promotions (`91.12 %` curated active, `45/58` SABIN `SPEC_READY`, `L4:opA = sel_nt0` erratum).
+- [E3600022](evidence/3600022-vcdcodec-ilce-7c-silicon-jpeg-xavcs-and-sajpeg-audit.md) &
+  [E3600023](evidence/3600023-vcdcodec-ilce-7c-203-live-tier2-vcd-zima-telemetry.md) - physical
+  `ILCE-7C` FW `2.03` silicon JPEG/XAVC S bitstreams, `sa_jpeg_*` `pe_cfg[14]` audit, and live
+  Tier 2 `49`-file cryptographic parity + `/proc/iomem`/`interrupts`/`dmm`/`osal` telemetry.
+- `docs/map/sources/vcdcodec.toml` - committed `#vcdcodec` claims (`VCD01`–`VCD66`, `C3600001`) and frontiers `F01`–`F04`.
 - [OPEN_GATE_RESEARCH_HANDOFF.md](OPEN_GATE_RESEARCH_HANDOFF.md) - the 3:2
   Open Gate RAM-patch and MP4-dimension context.
 - `tools/research/vcdcodec_indexer.py`, `vcdcodec_dashboard.py`,
