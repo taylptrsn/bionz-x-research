@@ -420,6 +420,13 @@ def _ensure_pmca_path():
     """Ensure ``pmca`` is importable from a pinned, bundled, repo, or cached checkout."""
     if "pmca.apk" not in sys.modules:
         sys.modules["pmca.apk"] = types.ModuleType("pmca.apk")
+    if "tlslite" not in sys.modules:
+        try:
+            import tlslite as _tlslite  # noqa: F401
+        except ImportError:
+            _tl = types.ModuleType("tlslite")
+            _tl.TLSConnection = object
+            sys.modules["tlslite"] = _tl
     if _PINNED_PMCA is not None:
         return _PINNED_PMCA
     candidates = []
