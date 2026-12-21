@@ -14,14 +14,17 @@
       "evidence": [
         "E0147",
         "E0847",
-        "E1600001"
+        "E1600001",
+        "E1600004"
       ]
     },
     {
       "id": "dmm-ext-phys-noncache-map",
       "description": "Physical address calculation, alignment, and arch_phys_to_noncache mapping",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": "dmm-ext-tbl-init-parser",
@@ -29,7 +32,8 @@
       "state": "SPEC_READY",
       "evidence": [
         "E0035",
-        "E0847"
+        "E0847",
+        "E1600004"
       ]
     }
   ],
@@ -40,8 +44,10 @@
       "offset": "0x0af34",
       "size": 552,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_ReuseExtent",
@@ -49,8 +55,10 @@
       "offset": "0x0b15c",
       "size": 132,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_RendezvousExtent",
@@ -58,8 +66,10 @@
       "offset": "0x0b1e0",
       "size": 72,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_FreeExtent",
@@ -67,8 +77,10 @@
       "offset": "0x0b228",
       "size": 52,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_SetAllocRule",
@@ -76,8 +88,10 @@
       "offset": "0x0b25c",
       "size": 168,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_LoadExtraMap",
@@ -85,8 +99,10 @@
       "offset": "0x0b304",
       "size": 116,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_GetExtentSize",
@@ -94,8 +110,10 @@
       "offset": "0x0b378",
       "size": 96,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_GetExtentMaxAlloc",
@@ -103,8 +121,10 @@
       "offset": "0x0b3d8",
       "size": 276,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_SetPowersaveInfo",
@@ -112,8 +132,10 @@
       "offset": "0x0b4ec",
       "size": 168,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_CheckPowersaveState",
@@ -121,8 +143,10 @@
       "offset": "0x0b594",
       "size": 296,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_GetCurrentAllocRule",
@@ -130,8 +154,10 @@
       "offset": "0x0b6bc",
       "size": 64,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_ctrl_AllocExtent",
@@ -141,7 +167,8 @@
       "global": true,
       "state": "SPEC_READY",
       "evidence": [
-        "E0847"
+        "E0847",
+        "E1600004"
       ]
     },
     {
@@ -150,8 +177,10 @@
       "offset": "0x0b768",
       "size": 52,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_extent_ctrl_GetExtentTop",
@@ -159,8 +188,10 @@
       "offset": "0x0b79c",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_extent_ctrl_GetExtentArray",
@@ -168,8 +199,10 @@
       "offset": "0x0b7b8",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_extent_ctrl_GetCodecDDRRoot",
@@ -177,8 +210,10 @@
       "offset": "0x0b7d4",
       "size": 60,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_extent_ctrl_GetAllocRuleTop",
@@ -186,8 +221,10 @@
       "offset": "0x0b810",
       "size": 24,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_extent_ctrl_GetAllocRuleCurrentNum",
@@ -195,8 +232,10 @@
       "offset": "0x0b828",
       "size": 36,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_Init",
@@ -207,7 +246,8 @@
       "state": "SPEC_READY",
       "evidence": [
         "E0035",
-        "E0847"
+        "E0847",
+        "E1600004"
       ]
     },
     {
@@ -216,8 +256,10 @@
       "offset": "0x0bc60",
       "size": 456,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetRootExtentTbl",
@@ -225,8 +267,10 @@
       "offset": "0x0be28",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetExtentTbl",
@@ -234,8 +278,10 @@
       "offset": "0x0be44",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetExtentTblIndex",
@@ -243,8 +289,10 @@
       "offset": "0x0be60",
       "size": 60,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetExtentTblNameIndex",
@@ -254,7 +302,8 @@
       "global": true,
       "state": "SPEC_READY",
       "evidence": [
-        "E0847"
+        "E0847",
+        "E1600004"
       ]
     },
     {
@@ -263,8 +312,10 @@
       "offset": "0x0bec8",
       "size": 44,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetBootExtentCnt",
@@ -272,8 +323,10 @@
       "offset": "0x0bef4",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetSsbiExtentCnt",
@@ -281,8 +334,10 @@
       "offset": "0x0bf10",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetBootFreeExtentCnt",
@@ -290,8 +345,10 @@
       "offset": "0x0bf2c",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetBootSusResExtentCnt",
@@ -299,8 +356,10 @@
       "offset": "0x0bf48",
       "size": 28,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetExtentUnitType",
@@ -308,8 +367,10 @@
       "offset": "0x0bf64",
       "size": 88,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetSsbiExtentUnitType",
@@ -317,8 +378,10 @@
       "offset": "0x0bfbc",
       "size": 88,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetSsbiExtentUnitIndex",
@@ -326,8 +389,10 @@
       "offset": "0x0c014",
       "size": 32,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetFreeExtentUnitType",
@@ -335,8 +400,10 @@
       "offset": "0x0c034",
       "size": 88,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetSusFreeResAlcExtentUnitType",
@@ -344,8 +411,10 @@
       "offset": "0x0c08c",
       "size": 88,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_SetFreeExtentUnitType",
@@ -353,8 +422,10 @@
       "offset": "0x0c0e4",
       "size": 36,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_GetRuleAttribute",
@@ -364,7 +435,8 @@
       "global": true,
       "state": "SPEC_READY",
       "evidence": [
-        "E0847"
+        "E0847",
+        "E1600004"
       ]
     },
     {
@@ -373,8 +445,10 @@
       "offset": "0x0c130",
       "size": 72,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "name": "dmm_ext_tbl_RemoveExtra",
@@ -382,8 +456,10 @@
       "offset": "0x0c178",
       "size": 252,
       "global": true,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     }
   ],
   "objects": [
@@ -393,50 +469,68 @@
       "section": ".rodata",
       "offset": "0x00f08",
       "size": 76,
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     }
   ],
   "imports": [
     {
       "symbol": "__kmalloc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "__udif_kfree",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "__udif_kmalloc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "arch_phys_to_cache",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "arch_phys_to_noncache",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "kfree",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "kmalloc_add_trace",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "symbol": "vmalloc",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     }
   ],
   "strings": [
@@ -445,64 +539,80 @@
       "section": ".rodata.str1.1",
       "offset": "0x0218",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x04d3",
       "section": ".rodata.str1.1",
       "offset": "0x04d3",
       "keyword": "Extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x07c2",
       "section": ".rodata.str1.1",
       "offset": "0x07c2",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x07e1",
       "section": ".rodata.str1.1",
       "offset": "0x07e1",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0850",
       "section": ".rodata.str1.1",
       "offset": "0x0850",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0baa",
       "section": ".rodata.str1.1",
       "offset": "0x0baa",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0d17",
       "section": ".rodata.str1.1",
       "offset": "0x0d17",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     },
     {
       "id": ".rodata.str1.1:0x0e40",
       "section": ".rodata.str1.1",
       "offset": "0x0e40",
       "keyword": "extent",
-      "state": "UNMAPPED",
-      "evidence": []
+      "state": "SPEC_READY",
+      "evidence": [
+        "E1600004"
+      ]
     }
   ]
 }
