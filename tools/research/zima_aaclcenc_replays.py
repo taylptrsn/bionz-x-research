@@ -18,8 +18,9 @@ Scope and evidence discipline:
     * ``L3:mov_sb16`` (``cb[7]`` ``0x0ebc``): sign-extended 16-bit immediate
       ``s16((imm_b << 8) | imm_c)`` (``0xFEAC = -340`` -> ``pc_rel`` loop jump
       from ``0x0EC0`` to ``0x0D6C``).
-    * ``L4:opA`` / ``sel_t0`` (``cb[1]`` ``0x0464``/``0x0504``): ``vb if t0 else va``
-      (selects codebook 0 after ``cmpz_t0 R10`` when SFB bit-sum is zero).
+    * ``L4:opA`` / ``sel_nt0`` (``cb[1]`` ``0x0464``/``0x0504``): ``va if t0 else vb``
+      (unified with DD51 ``cb[0]`` ``b[18]/b[27]/b[38]`` and ``sa_apollo`` ``n[2] norm()``;
+      ``L5:opA`` / ``sel_t0`` remains ``vb if t0 else va``).
     * ``LMEM (0x20, 0x01)`` (``cb[0]`` ``0x00f0``/``0x01e4``): chained 1-cycle delayed
       ``ld.w`` with address word ``[imm_c]``.
     * ``LMEM (0x08, 0x22)`` / ``(0x08, 0x23)`` (``cb[7]`` ``0x0df0``/``0x0df8``):
@@ -75,7 +76,7 @@ SHARED_CONTAINER = "sa_integenc.bin"
 AACLCENC_WAVE2B_ALU_O_KEYS: frozenset[tuple[str, int, int, str]] = frozenset({
     ("ALU", 0, 0x0, "mov_sb1f"),  # cb[6] 0x0cc8: 0x0000FFFF (asr #1 -> 0x7FFF INT16_MAX)
     ("ALU", 3, 0x0, "mov_sb16"),  # cb[7] 0x0ebc: s16(imm_bc16) (-340 -> pc_rel to 0x0d6c)
-    ("ALU", 4, 0xA, "sel_t0"),    # cb[1] 0x0464/0x0504: vb if t0 else va
+    ("ALU", 4, 0xA, "sel_nt0"),   # unified: va if t0 else vb (matches DD51 cb[0] & apollo norm)
 })
 
 AACLCENC_WAVE2B_LMEM_O_KEYS: frozenset[tuple[str, int, int]] = frozenset({
@@ -146,7 +147,7 @@ def classify_aaclcenc_alu_lane(lane: int, word13: int) -> tuple[PeDecodedOp | No
         return PeDecodedOp(unit, "mov", "imm_bc16s", "O"), ("ALU", 3, 0x0, "mov_sb16")
     if lane == 4 and op4 == 0xA:
         sb_nm = zw2.WAVE2_SRCB_NAMES.get(sb, f"sb0x{sb:02x}")
-        return PeDecodedOp(unit, "sel_t0", f"R{ra}, {sb_nm}", "O"), ("ALU", 4, 0xA, "sel_t0")
+        return PeDecodedOp(unit, "sel_nt0", f"R{ra}, {sb_nm}", "O"), ("ALU", 4, 0xA, "sel_nt0")
     return zw2.classify_wave2_alu_lane(lane, word13)
 
 
@@ -542,7 +543,9 @@ class ZimaAacLcEncSimulator(zw2.ZimaCodecPeWave2Simulator):
                         lane_out[li] = (va | vb) & 0xFFFFFFFF
                     elif op4 == 0xA and li in (2, 3):
                         lane_out[li] = (va << (vb & 31)) & 0xFFFFFFFF
-                    elif op4 == 0xA and li in (4, 5):
+                    elif op4 == 0xA and li == 4:
+                        lane_out[li] = va if t0 else vb
+                    elif op4 == 0xA and li == 5:
                         lane_out[li] = vb if t0 else va
                     elif op4 == 0xB:
                         lane_out[li] = (zcp.s32(va) >> (vb & 31)) & 0xFFFFFFFF
@@ -918,7 +921,7 @@ def replay_cb1_sfb_dequant_and_huff_select(sabin_dir: Path, filename: str = "sa_
     exec_all = sim_a.executed_bundle_indices | sim_b.executed_bundle_indices | sim_c.executed_bundle_indices
     keys_all = sim_a.executed_wave2b_keys | sim_b.executed_wave2b_keys | sim_c.executed_wave2b_keys
     assert len(exec_all) == len(bundles) == 105, f"cb[1] missing={sorted(set(range(len(bundles))) - exec_all)}"
-    assert ("ALU", 4, 0xA, "sel_t0") in keys_all
+    assert ("ALU", 4, 0xA, "sel_nt0") in keys_all
 
     # Verify outputs written by both Huffman selector sub-streams (codebook choice in [0..11])
     out_a = struct.unpack_from("<4h", sram_a, 0x2400)
@@ -937,7 +940,7 @@ def replay_cb1_sfb_dequant_and_huff_select(sabin_dir: Path, filename: str = "sa_
         "bundles_total": len(bundles),
         "cycles": sim_a.cycles + sim_b.cycles + sim_c.cycles,
         "samples_checked": len(out_a) + len(out_b) + len(out_c),
-        "reference": "ISO/IEC 13818-7 SFB dequant energy + Huffman codebook selector (L4:sel_t0)",
+        "reference": "ISO/IEC 13818-7 SFB dequant energy + Huffman codebook selector (L4:sel_nt0)",
         "executed_wave2b_keys": keys_all,
         "pass": True,
     }
@@ -1290,7 +1293,7 @@ def run_all_aaclcenc_replays(sabin_dir: Path) -> dict:
         "derived_shared_encoder_semantics": {
             "L0:mov_sb1f": "0x0000FFFF (cb[6] 0x0cc8; asr #1 -> 0x7FFF INT16_MAX clamp before pack16)",
             "L3:mov_sb16": "s16((imm_b << 8) | imm_c) (cb[7] 0x0ebc; 0xFEAC = -340 -> pc_rel jump 0x0ec0 -> 0x0d6c)",
-            "L4:opA": "sel_t0: vb if t0 else va (cb[1] 0x0464/0x0504; selects codebook 0 on all-zero SFB)",
+            "L4:opA": "sel_nt0: va if t0 else vb (unified across AAC-LC cb[1], DD51 cb[0], and sa_apollo n[2] norm())",
             "LMEM(0x20,0x01)": "chained 1-cycle delayed ld.w [imm_c] (cb[0] 0x00f0/0x01e4)",
             "LMEM(0x08,0x22)": "st.w [lm_ptr] (cb[7] 0x0df0)",
             "LMEM(0x08,0x23)": "st.w [lm_ptr + 1] (cb[7] 0x0df8)",

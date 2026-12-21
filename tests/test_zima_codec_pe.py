@@ -196,9 +196,10 @@ class TestZimaCodecPeShardIsolation(unittest.TestCase):
         retained = {cid for cid, (st, _) in codec_states.items() if st == "DECOMPILED"}
         self.assertTrue(set(zcp.PROMOTED_3_SPEC_READY_CONTAINERS).issubset(promoted))
         self.assertEqual(promoted | retained, set(zcp.CODEC_13_CONTAINERS))
-        # Any Wave-2 promotion beyond E3600014's 3 decoders must cite E3600018.
+        # Any Wave-2/2b promotion beyond E3600014's 3 decoders must cite E3600018 or E3600020.
         for cid in promoted - set(zcp.PROMOTED_3_SPEC_READY_CONTAINERS):
-            self.assertIn("E3600018", codec_states[cid][1], f"{cid} promoted without E3600018")
+            ev = set(codec_states[cid][1])
+            self.assertTrue(ev & {"E3600018", "E3600020"}, f"{cid} promoted without E3600018/E3600020")
 
 
 @unittest.skipUnless(HAS_CANONICAL_SABIN, "canonical ILCE-6400 2.00 sabin/ binaries not present")

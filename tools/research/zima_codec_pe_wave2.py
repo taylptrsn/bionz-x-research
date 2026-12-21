@@ -391,7 +391,7 @@ class ZimaCodecPeWave2Simulator:
                 ptrs[slot] = (ptrs[slot] - delta) & 0xFFFFFFFF
                 addr = ptrs[slot]
             elif top3 == 4:
-                addr = (ptrs[slot] - delta) & 0xFFFFFFFF
+                addr = delta & 0xFFFFFFFF
             elif top3 == 5:
                 pslot = 7 - sel
                 ptrs[pslot] = regs[rn]
@@ -556,7 +556,9 @@ class ZimaCodecPeWave2Simulator:
                         lane_out[li] = (va | vb) & 0xFFFFFFFF
                     elif op4 == 0xA and li in (2, 3):
                         lane_out[li] = (va << (vb & 31)) & 0xFFFFFFFF
-                    elif op4 == 0xA and li in (4, 5):
+                    elif op4 == 0xA and li == 4:
+                        lane_out[li] = va if t0 else vb
+                    elif op4 == 0xA and li == 5:
                         lane_out[li] = vb if t0 else va
                     elif op4 == 0xB:
                         lane_out[li] = (zcp.s32(va) >> (vb & 31)) & 0xFFFFFFFF
@@ -580,7 +582,16 @@ class ZimaCodecPeWave2Simulator:
 
             next_m1, next_m1_2uh = (0, False)
             if not b.is_slot0_return and not b.is_slot1_nop and not (b.m1 == PE_M_NOP and b.m1_mode == 0xF):
-                next_m1, next_m1_2uh = exec_m_unit(b.m1, b.m1_mode, lane_out[b.lmem_wr & 0x7], m1_ptrs, regs[0], ia, lm_v, pc)
+                m1_wsrc = 0
+                if b.m1_mode in (0x8, 0x9, 0xA):
+                    ws = b.lmem_wr & 0x7
+                    if ws < 6:
+                        m1_wsrc = lane_out[ws]
+                    elif ws == 6:
+                        m1_wsrc = m1_v
+                    elif ws == 7:
+                        m1_wsrc = m0_v
+                next_m1, next_m1_2uh = exec_m_unit(b.m1, b.m1_mode, m1_wsrc, m1_ptrs, regs[0], ia, lm_v, pc)
 
             next_lm = 0
             next_lm_valid = False

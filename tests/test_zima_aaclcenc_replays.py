@@ -18,9 +18,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SABIN_DIR = zcp.discover_canonical_sabin_dir(REPO_ROOT)
 HAS_CANONICAL_SABIN = SABIN_DIR is not None and (SABIN_DIR / "sa_aaclcenc.bin").is_file()
 
-PINNED_AACLCENC_RECEIPT_SIZE = 8374
+PINNED_AACLCENC_RECEIPT_SIZE = 8387
 PINNED_AACLCENC_RECEIPT_SHA256 = (
-    "4e23b467aabdf065fcb132df5d26f06abaf334945461509d27c4a1a01719e787"
+    "617292c9f224223286304d05492324998ba1ccd8f26fb87f3bc18b24ccce474b"
 )
 
 
@@ -38,7 +38,7 @@ class TestZimaAacLcEncWave2bIsolation(unittest.TestCase):
         for lane, word13, expected_key in (
             (0, (0x0 << 9) | (0xF << 5) | 0x1F, ("ALU", 0, 0x0, "mov_sb1f")),
             (3, (0x0 << 9) | (0xF << 5) | 0x16, ("ALU", 3, 0x0, "mov_sb16")),
-            (4, (0xA << 9) | (8 << 5) | 0x11, ("ALU", 4, 0xA, "sel_t0")),
+            (4, (0xA << 9) | (8 << 5) | 0x11, ("ALU", 4, 0xA, "sel_nt0")),
         ):
             op, key = za.classify_aaclcenc_alu_lane(lane, word13)
             self.assertIsNotNone(op)

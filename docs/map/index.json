@@ -10913,7 +10913,9 @@
         "VCD60",
         "VCD61",
         "VCD62",
-        "VCD63"
+        "VCD63",
+        "VCD64",
+        "VCD65"
       ],
       "inactive_claims": [
         "VCD35",
@@ -42073,6 +42075,24 @@
         "status": "verified-offline"
       }
     ],
+    "E3600020": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD64",
+        "file": "3600020-vcdcodec-zima-audio-encoder-full-pe-replays.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600021": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD65",
+        "file": "3600021-vcdcodec-zima-wave6b-dfdet-replays.md",
+        "status": "verified-offline"
+      }
+    ],
     "E3700001": [
       {
         "area": "viewunified2",
@@ -71018,6 +71038,12 @@
       "vcdcodec"
     ],
     "3600019-vcdcodec-mips-wave5-concolic-v6-rec-dag-v5-strings.md": [
+      "vcdcodec"
+    ],
+    "3600020-vcdcodec-zima-audio-encoder-full-pe-replays.md": [
+      "vcdcodec"
+    ],
+    "3600021-vcdcodec-zima-wave6b-dfdet-replays.md": [
       "vcdcodec"
     ],
     "3700001-viewunified2-live-snapshot-vtable-and-rec-dag-promotion.md": [
