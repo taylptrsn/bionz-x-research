@@ -1157,6 +1157,37 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         default_enabled=False,
     ),
     BuiltinModSpec(
+        id="eshutter_speed",
+        title="E-Shutter Speed (1/8000 – 1/25000 s + Hybrid M+E)",
+        filename="EShutterSpeed.mod",
+        summary=(
+            "Lifts ILCE-7C electronic shutter ceiling to 1/8000, 1/16000, or 1/25000 s (EXIF 1/25600) "
+            "with automatic Hybrid Mechanical/EFCS <-> Silent switching."
+        ),
+        details=(
+            "Hardware-verified SMOD v2 + SMNU 1-tap radio mod for ILCE-7C FW 2.03 (E2600001): "
+            "uses a lock-free 256 B av-cam.bin code cave (PA 0x035c6600, zero BK4 mutation, zero im.elf hooks) "
+            "gated strictly to electronic/Silent shutter, plus a detached Hybrid M+E worker thread over MlBusApi "
+            "BUS1. Linear .ARW exposure verified indoors (ISO 8000) and outdoors (ISO 100) up to 1/25600 s; "
+            "1/32000 s is intentionally excluded at the ~1/25600 s (~41.6 us) IMX410 physical floor. "
+            "Coexists cleanly with SilentShutterUnlock, FilmSimulations, and MenuTouchFull."
+        ),
+        status="verified",
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600001)",
+        candidate_paths=(
+            "bundled_mods/ilce_7c_203/EShutterSpeed.mod",
+            "mods/ilce_7c_203/EShutterSpeed.mod",
+        ),
+        requires_ack=True,
+        warning=(
+            "Physics limitation: shorter electronic exposure does not shorten the ~36 ms IMX410 "
+            "rolling-shutter readout, so it does not remove rolling-shutter distortion or LED/PWM banding. "
+            "Mechanical/EFCS remains strictly capped at 1/4000 s; 1/32000 s is excluded at the ~1/25600 s "
+            "sensor floor."
+        ),
+        default_enabled=False,
+    ),
+    BuiltinModSpec(
         id="wifisync",
         title="WiFiSync (Auto 5 GHz Photo Transfer)",
         filename="WiFiSync.mod",

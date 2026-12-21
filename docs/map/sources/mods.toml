@@ -83,7 +83,16 @@ records = [
   "E0903:ilce-7rm4a",
   "E0904:ilce-7rm4a",
   "0904-filmsim-hardware/*",
+  "E2600001",
 ]
+
+[[entity]]
+id = "mod.eshutter-speed"
+kind = "module"
+name = "EShutterSpeed (ILCE-7C FW 2.03)"
+aliases = ["EShutterSpeed.mod", "eshutter_speed", "Hybrid M+E"]
+related = ["mod.loader-v2"]
+summary = "Hardware-verified SMOD v2 + SMNU mod lifting ILCE-7C FW 2.03 electronic shutter to 1/8000, 1/16000, or 1/25000 s (EXIF 1/25600) with Hybrid Mechanical/EFCS <-> Silent switching and zero BK4/im.elf hooks (1/32000 excluded at ~1/25600 s IMX410 floor)."
 
 [[entity]]
 id = "mod.loader-v2"
@@ -909,3 +918,10 @@ entities = ["mod.loader-v2", "mod.film-sims-live-picker"]
 status = "verified-physical"
 text = "On a physical ILCE-7C FW 2.03 (a7c_203), universal FilmSimulations.mod (mods/ilce_7c_203/FilmSimulations.mod, 97856 B, SHA-256 eea8854b1c44..., TGT1 flags=64, rebuilt alongside a6400/a6400_8257 11f68650... and a7m3_404 62e347d2...) passes automated single-cable PC Remote (054C:0D2B, libusbK) verification across Stills (6/6 PASS), Movie PP Off, and Movie PP8 (6/6 PASS), plus a touchless back-to-back Movie PP Off -> PP8 suite (30/30 frames in 52-54 s, zero USB Pipe errors via Interrupt-IN drain_events(), touchless 0x9205 0xD23F PP switching). Upgrades include opt-in 3-knock PC Remote lockstep (popup-free 0xD2D7/0xD2D9 focus-awbl, zero BSS growth at 96 B live_state / 320 B BSS), compact 260x48 calibration OSD banner, fail-closed topmost-view whitelist hiding pill/banner outside Live View (including USB Mass Storage and Connect-Device screens), automatic in-RAM SMOD_V2_FLAG_AUTO_ON in flash_a7c_fast.py, and Stage 2 .ARW + bionz-cli parity tooling (Unicorn 49/49 PASS, test_filmsim_auto_eval 10/10 PASS)."
 evidence = ["E0888:automated-filmsims"]
+
+[[claim]]
+id = "C2600001"
+entities = ["mod.loader-v2", "mod.eshutter-speed"]
+status = "verified-physical"
+text = "On a physical ILCE-7C FW 2.03 (a7c_203, ORIL 0x64588400), EShutterSpeed.mod (mods/ilce_7c_203/EShutterSpeed.mod, 7,924 B, sha256:df65a78873a7d6e1..., SMOD v2 + SMNU 1-tap radio, zero im.elf hooks, zero BK4 mutation, lock-free av-cam.bin cave at PA 0x035c6600) is verified physically via automated PC Remote .ARW linearity sweeps at ISO 8000 and outdoor daylight ISO 100 across 1/8000, 1/16000, 1/20000, and 1/25600 s (1/25000 dial, ~4.5-4.9 us pulse offset, sub-1 DN banding, zero daylight charge-leakage gradient), confirms Mechanical/EFCS stays strictly capped at 1/4000 s when Silent Shooting is Off, excludes 1/32000 s at the measured ~1/25600 s (~41.6 us) IMX410 physical floor, verifies live Auto On/Off and Hybrid M+E switching in A and M modes over MlBusApi BUS1, and is registered in the ILCE-7C FW 2.03 Mod Manager catalog (eshutter_speed) with release-combination coexistence tests alongside SilentShutterUnlock, FilmSimulations, and MenuTouchFull. Shorter electronic exposure does not reduce rolling-shutter distortion (~36 ms readout) or LED/PWM banding."
+evidence = ["E2600001"]

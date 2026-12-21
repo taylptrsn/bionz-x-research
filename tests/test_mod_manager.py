@@ -3264,3 +3264,54 @@ class TestFilmSimRequiresTouchRule(unittest.TestCase):
             self.assertIn(token, app_js)
         self.assertIn(".pill-dep-locked", styles_css)
         self.assertIn(".mod-dep-note", styles_css)
+
+
+class TestIlce7c203EShutterSpeedRelease(unittest.TestCase):
+    def test_eshutter_speed_registered_in_a7c_203_catalog_with_physics_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cat = build_catalog(root=PROJECT_ROOT, data_dir=Path(tmp), target_id="ilce_7c_203")
+            by_id = {m["id"]: m for m in cat["runtime_mods"]}
+            self.assertIn("eshutter_speed", by_id)
+            es = by_id["eshutter_speed"]
+            self.assertEqual(es["filename"], "EShutterSpeed.mod")
+            self.assertEqual(es["status"], "verified")
+            self.assertTrue(es["available"])
+            self.assertEqual(es["smod"]["version"], 2)
+            self.assertEqual(es["smod"]["hook_count"], 0)
+            warn = es["warning"].lower()
+            self.assertIn("rolling-shutter", warn)
+            self.assertIn("banding", warn)
+            self.assertIn("1/32000", warn)
+
+    def test_a7c_203_release_combination_coexistence_no_hook_or_excl_conflicts(self) -> None:
+        from src.a6400.mod_manager.smod import parse_smod
+
+        combo = (
+            "EShutterSpeed.mod",
+            "SilentShutterUnlock.mod",
+            "FilmSimulations.mod",
+            "MenuTouchFull.mod",
+        )
+        seen_hooks: dict[int, str] = {}
+        seen_excl: dict[int, str] = {}
+        for fname in combo:
+            path = PROJECT_ROOT / "mods" / "ilce_7c_203" / fname
+            self.assertTrue(path.is_file(), f"Missing release mod {path}")
+            meta = parse_smod(path.read_bytes())
+            self.assertEqual(meta.version, 2, fname)
+            excl = int(meta.excl_group or 0)
+            if excl:
+                self.assertNotIn(excl, seen_excl, f"EXC1 collision between {fname} and {seen_excl.get(excl)}")
+                seen_excl[excl] = fname
+            for hk in meta.hooks:
+                addr = int(hk["target"], 16)
+                self.assertNotIn(
+                    addr,
+                    seen_hooks,
+                    f"Hook collision at {hex(addr)} between {fname} and {seen_hooks.get(addr)}",
+                )
+                seen_hooks[addr] = fname
+        # EShutterSpeed installs zero im.elf hooks (av-cam.bin cave only).
+        es_meta = parse_smod((PROJECT_ROOT / "mods" / "ilce_7c_203" / "EShutterSpeed.mod").read_bytes())
+        self.assertEqual(es_meta.hook_count, 0)
+        self.assertEqual(es_meta.excl_group, 0)
