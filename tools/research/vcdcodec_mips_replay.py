@@ -1241,7 +1241,7 @@ def read_ledger(map_dir: Path) -> tuple[dict, list[list]]:
 def verify_shards_agree(map_dir: Path) -> None:
     index_doc, _rows = read_ledger(map_dir)
     additive_deltas: list[dict] = []
-    for extra_name in ("mips-deep-index.json", "mips-cxd-isa-index.json", "mips-cxd-dag-index.json", "mips-cxd-e9668-index.json", "mips-cxd-e9891-index.json", "mips-cxd-e9895-index.json", "mips-cxd-e9900-index.json"):
+    for extra_name in ("mips-deep-index.json", "mips-cxd-isa-index.json", "mips-cxd-dag-index.json", "mips-cxd-e9668-index.json", "mips-cxd-e9891-index.json", "mips-cxd-e9895-index.json", "mips-cxd-e9900-index.json", "mips-cxd-wave5-index.json"):
         extra_path = map_dir / extra_name
         if extra_path.exists():
             extra_doc = json.loads(extra_path.read_text(encoding="utf-8"))

@@ -50,6 +50,9 @@ records = [
   "E3600013:vcdcodec",
   "E3600015:vcdcodec",
   "E3600016:vcdcodec",
+  "E3600017:vcdcodec",
+  "E3600018:vcdcodec",
+  "E3600019:vcdcodec",
 ]
 deep_reviewed = [
   "E0815:pre-imola-donor-audit",
@@ -68,6 +71,9 @@ deep_reviewed = [
   "E3600013:vcdcodec",
   "E3600015:vcdcodec",
   "E3600016:vcdcodec",
+  "E3600017:vcdcodec",
+  "E3600018:vcdcodec",
+  "E3600019:vcdcodec",
 ]
 
 [[entity]]
@@ -670,3 +676,24 @@ entities = ["vcdcodec.bin"]
 status = "verified-offline"
 text = "Opt-in ZIMA SA5 Wave 5 ISA extensions (tools/research/zima_dsp_isa.py wave5=True; wave4=False and wave4=True preserved bit-for-bit) add scalar IEEE-754 FPU 0x34..0x39 (fadd/fsub/fmul/fdiv/ftoi/itof) and 0x006n rotcr [O], unified pe_cfg[14] FPU (bit 1) and 11-cycle PE fdiv (bit 3) pipelines, bilateral L4/L5:op4 range_acc, L0/L1:op6 tstz, L2/L4/L5:op6 sub_sat0, L0:op7 abs_diff, L2/L3:op7 pack16_hi, L3:op4 shift_t0t1, M0/M1 ld.sb (mode 0x1), M1 wsrc=6 bypass, [ptr-delta] 0x200..0x21F, unified 6-bit LMEM with 3-cycle delayed ld.w/st.w and wsrc=6/7, pe_cfg[4] XBAR polarity, and predicated XBAR 0xE (0 unexecuted Wave 5 [O] signatures across 227 M0 / 141 M1 / 17 LMEM / 6 CMOV delta pairs; 58-container DMA corpus Wave 5 coverage 11,760/13,204 = 89.06% fully [O] and 13,194/13,204 = 99.92% zero-[U]; LF receipt sha256:bb858a443c87d67e34b98f4cabef05a07a46680ca90c4d5668a659851febcdac). Live unmodified binary replays with bit-exact independent reference checks across 11 containers (7,815 PE bundles and 77,194 scalar CFG insns, 0 non-[O]) promote 11 containers to SPEC_READY (C2D: sa_seg; C9R: sa_apollo, sa_bayes_tracker, sa_bayes_tracker_edge, sa_spica, sa_kknr, sa_bdro2_bdex, sa_sweep_panorama, sa_star, sa_drt, sa_udrt; 27 -> 38/58 SPEC_READY = 86.21%), lifting #vcdcodec from 77.51% -> 79.03% raw and 88.59% -> 90.11% curated active while honestly retaining all 4 HW JPEG VLD/VLE containers (pe_cfg[14]=0x10/0x20), all 10 partial codec containers, and 6 remaining C9R containers at DECOMPILED."
 evidence = ["E3600016:vcdcodec"]
+
+[[claim]]
+id = "VCD61"
+entities = ["vcdcodec.bin"]
+status = "verified-offline"
+text = "Opt-in ZIMA SA5 Wave 6 PE VLIW extensions (tools/research/zima_dsp_isa.py wave6=True; wave4/wave5 preserved bit-for-bit; +11 M0 / +15 M1 / +1 LMEM (0,0x37) ld.w [ptr+=R7] pairs; 0 unexecuted Wave 6 [O] keys; 58-container DMA corpus 11,898/13,204 fully [O], 13,194/13,204 zero-[U]; receipt sha256:61bef91dee2cfca8142c64127551375bd685cbf9cf0c617327e1222133e4e2e9) verify sa_zoom_nr.bin (8/8 CBs, 545/545 PE bundles, 45/45 scalar CFG insns, streams 0..6 bit-exact FFT/Wiener/gain replays) and promote it to SPEC_READY (38 -> 39/58 containers = 86.90%), while honestly retaining sa_dfdet, sa_motionshot, sa_dtcf, sa_staple, and sa_aed at DECOMPILED with exact [I]/[U] boundaries."
+evidence = ["E3600017:vcdcodec"]
+
+[[claim]]
+id = "VCD62"
+entities = ["vcdcodec.bin"]
+status = "verified-offline"
+text = "ZIMA Codec PE Wave-2 module (tools/research/zima_codec_pe_wave2.py; E3600014 31-replay contract preserved; receipt sha256:0db3539b792d38202f532de9172283754a5fa7d98fa25a79372e3dfb89ece221) deduplicates all 5 single-sub-image audio encoders to 18 unique active codebooks, promotes 10/10 live-executed M1 [O] keys (unexecuted_wave2_O_keys == []), fixes CTRL=0xE conditional polarity and L2:op4=0x9 pack16, and proves 3 live bit-exact ISO/IEC 13818-7 forward-quantizer replays (sa_aaclcenc cb[3], sa_aaclcenc_aaclcdec cb[3], sa_integenc cb[15]; 49/49 bundles each). All 10 audio-encoder and 2-sub-image H.264/AVC containers are honestly retained at DECOMPILED pending remaining codebooks and multi-sub-image verification; 4 HW-JPEG containers remain untouched."
+evidence = ["E3600018:vcdcodec"]
+
+[[claim]]
+id = "VCD63"
+entities = ["vcdcodec.bin", "vcdcodec.mips32le"]
+status = "verified-offline"
+text = "MIPS32 Wave-5 pipeline (tools/research/vcdcodec_wave5_promote.py; LF-only pinned ledgers mips-cxd-wave5-01.jsonl sha256:2b177005bd75fc2ad90a10dd78c40f2bcac4f0b3fb8a5793e4caac09c2ec8555 and strings-wave5-01.jsonl sha256:aa55df165f4ecdef30caede959cdf601cfdd91f0af16a38033d5069e3aed0d51) discovers 4 [O]-proven UCP poll registers (0x400, 0x3db, 0x700, 0x740) and 4 MMIO status poll sites, promotes +13 C9R function rows (+6 SPEC_READY via REC_DAG_V5_SWITCH_PURE/LIVE_ASSERT/CFG_PURE, +7 L->D via CONCOLIC_V6_CP0/MMIO/UCP, 0 committed Unicorn mismatches, 6 rejected), and verifies +2 active strings (0x80189f60, 0x802eb698) live in fresh isolated Unicorn 2.1.4 instances (1,509/1,533 curated strings = 98.43%; 24 unverified active strings remain UNMAPPED), lifting #vcdcodec to 79.20% raw / 90.29% curated active."
+evidence = ["E3600019:vcdcodec"]

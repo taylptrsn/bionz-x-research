@@ -10910,7 +10910,10 @@
         "VCD58",
         "VCD57",
         "VCD59",
-        "VCD60"
+        "VCD60",
+        "VCD61",
+        "VCD62",
+        "VCD63"
       ],
       "inactive_claims": [
         "VCD35",
@@ -10962,7 +10965,8 @@
         "VCD51",
         "VCD54",
         "VCD57",
-        "VCD59"
+        "VCD59",
+        "VCD63"
       ],
       "inactive_claims": [
         "VCD35",
@@ -42042,6 +42046,33 @@
         "status": "verified-offline"
       }
     ],
+    "E3600017": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD61",
+        "file": "3600017-vcdcodec-zima-pe-vliw-wave6-c9r-replays.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600018": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD62",
+        "file": "3600018-vcdcodec-zima-codec-pe-wave2-encoders-avc.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E3600019": [
+      {
+        "area": "vcdcodec",
+        "kind": "claim",
+        "id": "VCD63",
+        "file": "3600019-vcdcodec-mips-wave5-concolic-v6-rec-dag-v5-strings.md",
+        "status": "verified-offline"
+      }
+    ],
     "E3700001": [
       {
         "area": "viewunified2",
@@ -70978,6 +71009,15 @@
       "vcdcodec"
     ],
     "3600016-vcdcodec-zima-pe-vliw-wave5-replays.md": [
+      "vcdcodec"
+    ],
+    "3600017-vcdcodec-zima-pe-vliw-wave6-c9r-replays.md": [
+      "vcdcodec"
+    ],
+    "3600018-vcdcodec-zima-codec-pe-wave2-encoders-avc.md": [
+      "vcdcodec"
+    ],
+    "3600019-vcdcodec-mips-wave5-concolic-v6-rec-dag-v5-strings.md": [
       "vcdcodec"
     ],
     "3700001-viewunified2-live-snapshot-vtable-and-rec-dag-promotion.md": [
