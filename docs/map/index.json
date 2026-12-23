@@ -100,7 +100,7 @@
     "mods": {
       "title": "Mod Loader and firmware mods",
       "doc": "docs/map/mods.md",
-      "reviewed": "2026-12-07",
+      "reviewed": "2026-12-21",
       "evidence_span": "see record index"
     },
     "native-debugger": {
@@ -617,7 +617,9 @@
       "active_claims": [
         "AVC06",
         "AVC07",
-        "AVC08"
+        "AVC08",
+        "C1300005",
+        "C1300006"
       ],
       "inactive_claims": []
     },
@@ -683,6 +685,22 @@
       "anchor": "avcam.md#avcam-a7m3-s1c-s2a",
       "active_claims": [
         "AVC07"
+      ],
+      "inactive_claims": []
+    },
+    "avcam.a7c_203": {
+      "area": "avcam",
+      "name": "ILCE-7C FW 2.03 av-cam.bin",
+      "kind": "source",
+      "address": null,
+      "aliases": [
+        "0c77df57",
+        "0c77df5708ce672306a431ec26f4bce41765598b487402fe32eb887f3169c3b9"
+      ],
+      "anchor": "avcam.md#avcam-a7c-203",
+      "active_claims": [
+        "C1300005",
+        "C1300006"
       ],
       "inactive_claims": []
     },
@@ -5900,7 +5918,15 @@
         "C9137",
         "C9138",
         "C_MODS_A7C_AUTO_EVAL",
-        "C2600001"
+        "C2600001",
+        "C2600002",
+        "C2600003",
+        "C2600004",
+        "C2600005",
+        "C2600006",
+        "C2600007",
+        "C2600008",
+        "C2600009"
       ],
       "inactive_claims": [
         "C18",
@@ -25448,6 +25474,24 @@
         "file": "1300004-avcam-concolic-v16-s9r-upgrades.md"
       }
     ],
+    "E1300005": [
+      {
+        "area": "avcam",
+        "kind": "claim",
+        "id": "C1300005",
+        "file": "1300005-ilce-7c-203-opengate-tier-a-and-imx410-vtotal.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E1300006": [
+      {
+        "area": "avcam",
+        "kind": "claim",
+        "id": "C1300006",
+        "file": "1300006-ilce-7c-203-imx410-tier-c-6k-spec.md",
+        "status": "verified-offline"
+      }
+    ],
     "E1600001": [
       {
         "area": "dmm-idt",
@@ -37724,6 +37768,78 @@
         "kind": "claim",
         "id": "C2600001",
         "file": "2600001-ilce-7c-203-eshutter-speed-and-hybrid-auto.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600002": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600002",
+        "file": "2600002-prism-link-dev-backplane.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E2600003": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600003",
+        "file": "2600003-prism-link-physical-a7c-203.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600004": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600004",
+        "file": "2600004-prism-link-phase2-busv2-and-targets.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E2600005": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600005",
+        "file": "2600005-prism-link-phase2-physical-a7c-203.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600006": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600006",
+        "file": "2600006-prism-link-bidirectional-pcremote-and-align8.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600007": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600007",
+        "file": "2600007-prism-link-streamlining-live-usb-silent-ui-hud-and-debugd-a7c.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600008": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600008",
+        "file": "2600008-prism-link-audit-hardening-and-physical-a7c-verification.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600009": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600009",
+        "file": "2600009-ilce-7c-203-mrpw-remote-keypad.md",
         "status": "verified-physical"
       }
     ],
@@ -67131,6 +67247,12 @@
     "1300004-avcam-concolic-v16-s9r-upgrades.md": [
       "avcam"
     ],
+    "1300005-ilce-7c-203-opengate-tier-a-and-imx410-vtotal.md": [
+      "avcam"
+    ],
+    "1300006-ilce-7c-203-imx410-tier-c-6k-spec.md": [
+      "avcam"
+    ],
     "1600001-dmm-f03-rule0-headroom-and-dynamic-pool-resizing.md": [
       "dmm-idt"
     ],
@@ -70210,6 +70332,30 @@
       "qemu-a6400"
     ],
     "2600001-ilce-7c-203-eshutter-speed-and-hybrid-auto.md": [
+      "mods"
+    ],
+    "2600002-prism-link-dev-backplane.md": [
+      "mods"
+    ],
+    "2600003-prism-link-physical-a7c-203.md": [
+      "mods"
+    ],
+    "2600004-prism-link-phase2-busv2-and-targets.md": [
+      "mods"
+    ],
+    "2600005-prism-link-phase2-physical-a7c-203.md": [
+      "mods"
+    ],
+    "2600006-prism-link-bidirectional-pcremote-and-align8.md": [
+      "mods"
+    ],
+    "2600007-prism-link-streamlining-live-usb-silent-ui-hud-and-debugd-a7c.md": [
+      "mods"
+    ],
+    "2600008-prism-link-audit-hardening-and-physical-a7c-verification.md": [
+      "mods"
+    ],
+    "2600009-ilce-7c-203-mrpw-remote-keypad.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

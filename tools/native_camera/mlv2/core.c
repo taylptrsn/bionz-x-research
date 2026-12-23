@@ -1110,6 +1110,7 @@ static void toggle(Mod *m);
 static void toggle_arg(Mod *m, int on_arg);
 static int process_reload(Ctx *c);
 static uint32_t bus_cleanup_owner(uint32_t owner);
+static void bus_ui_drain_run(void);
 
 static int sd_disabled(Ctx *c) {
     int fd = ml_open(MLV2_SD_DISABLED, ML_O_RDONLY);
@@ -1190,6 +1191,7 @@ static uint32_t core_before_set_root(uint32_t menu, uint32_t root_addr) {
     c->tab_node.parent = root;
     c->root_children[6] = &c->tab_node;
     root->child_count = 7;
+    bus_ui_drain_run();
     return root_addr;
 }
 
@@ -1439,6 +1441,7 @@ static void core_after_refresh(uint32_t menu) {
     if (!c) return;
     if (sd_disabled(c)) return;
     process_reload(c);   /* in place: a new file name waits for the next root setup */
+    bus_ui_drain_run();
     c->last_menu = menu;
     if (c->orig_root && c->orig_root->children == c->root_children) {
         c->root_children[6] = &c->tab_node;
@@ -1520,7 +1523,7 @@ static void patch_code_words(uint32_t addr, const uint8_t *src, uint32_t len) {
 
 static int hooks_revert(Mod *m, uint32_t upto) {
     int failed = 0;
-    for (uint32_t h = 0; h < upto; h++) {
+    for (uint32_t h = upto; h-- > 0; ) {
         Hook *hk = &m->hooks[h];
         void *target = (void *)hk->target;
         if (!ml_memcmp(target, hk->orig, hk->size)) continue;
@@ -1599,6 +1602,236 @@ static void sync_sub_config(const Mod *m) {
     ml_flush_all((uint32_t)dst, (uint32_t)dst + n);
 }
 
+/* Opt-in thread-frozen hook installer (activated only when MLV2_FREEZE_HOOKS_FLAG exists).
+ * Uses raw SYS_clone(SIGCHLD) + raw ptrace syscalls (zero libc, zero malloc locks), skipping
+ * at most one kernel-resident psm_dig_level_m thread with utime <= 256 (E0828 / E0902). */
+static inline int ml_sc4(int n, int a, int b, int c, int d) {
+    register int r0 __asm__("r0") = a, r1 __asm__("r1") = b, r2 __asm__("r2") = c, r3 __asm__("r3") = d;
+    register int r7 __asm__("r7") = n;
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r7) : "memory");
+    return r0;
+}
+static inline int ml_sc5(int n, int a, int b, int c, int d, int e) {
+    register int r0 __asm__("r0") = a, r1 __asm__("r1") = b, r2 __asm__("r2") = c, r3 __asm__("r3") = d, r4 __asm__("r4") = e;
+    register int r7 __asm__("r7") = n;
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r7) : "memory");
+    return r0;
+}
+static void ml_append_u32(char *dst, uint32_t *pos, uint32_t cap, uint32_t v) {
+    char tmp[12];
+    uint32_t n = 0;
+    if (!v) { tmp[n++] = '0'; }
+    while (v && n < sizeof(tmp)) {
+        uint32_t q = 0;
+        while (v >= 10u) { v -= 10u; q++; __asm__("" : "+r"(v), "+r"(q)); }
+        tmp[n++] = (char)('0' + v);
+        v = q;
+    }
+    while (n && *pos + 1u < cap) dst[(*pos)++] = tmp[--n];
+    if (*pos < cap) dst[*pos] = 0;
+}
+static void ml_append_str(char *dst, uint32_t *pos, uint32_t cap, const char *s) {
+    while (*s && *pos + 1u < cap) dst[(*pos)++] = *s++;
+    if (*pos < cap) dst[*pos] = 0;
+}
+static int ml_is_skip_thread(const char *proc_dir, const char *tid_str) {
+    char path[96], buf[256];
+    uint32_t p = 0;
+    ml_append_str(path, &p, sizeof(path), proc_dir);
+    ml_append_str(path, &p, sizeof(path), "/task/");
+    ml_append_str(path, &p, sizeof(path), tid_str);
+    ml_append_str(path, &p, sizeof(path), "/comm");
+    int fd = ml_open(path, ML_O_RDONLY);
+    if (fd < 0) return 0;
+    int n = ml_read(fd, buf, 63u);
+    ml_close(fd);
+    if (n <= 0) return 0;
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) n--;
+    buf[n] = 0;
+    if (ml_strcmp(buf, "psm_dig_level_m") != 0) return 0;
+    p = 0;
+    ml_append_str(path, &p, sizeof(path), proc_dir);
+    ml_append_str(path, &p, sizeof(path), "/task/");
+    ml_append_str(path, &p, sizeof(path), tid_str);
+    ml_append_str(path, &p, sizeof(path), "/stat");
+    fd = ml_open(path, ML_O_RDONLY);
+    if (fd < 0) return -1;
+    n = ml_read(fd, buf, sizeof(buf) - 1u);
+    ml_close(fd);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    int rp = -1;
+    for (int i = 0; i < n; i++) if (buf[i] == ')') rp = i;
+    if (rp < 0) return -1;
+    const char *q = buf + rp;
+    for (int field = 2; field < 14; field++) {
+        while (*++q == ' ') {}
+        if (!*q) return -1;
+        if (field < 13) while (q[1] && q[1] != ' ') q++;
+    }
+    uint32_t utime = 0;
+    int digits = 0;
+    while (*q >= '0' && *q <= '9') {
+        utime = (utime << 3) + (utime << 1) + (uint32_t)(*q++ - '0');
+        digits = 1;
+    }
+    if (!digits || (*q && *q != ' ')) return -1;
+    return utime <= 256u ? 1 : -1;
+}
+static int ml_enum_tids(const char *proc_dir, int *out, uint32_t max_n, uint32_t *count_out) {
+    char tdir[64];
+    uint32_t p = 0, n = 0, skipped = 0;
+    uint8_t dbuf[512];
+    ml_append_str(tdir, &p, sizeof(tdir), proc_dir);
+    ml_append_str(tdir, &p, sizeof(tdir), "/task");
+    int dfd = ml_open(tdir, ML_O_RDONLY | ML_O_DIRECTORY);
+    if (dfd < 0) return -90;
+    int rd;
+    while ((rd = ml_getdents64(dfd, dbuf, sizeof(dbuf))) > 0) {
+        for (int pos = 0; pos + 20 <= rd; ) {
+            struct dirent64 *d = (struct dirent64 *)(dbuf + pos);
+            if (d->reclen < 20u || pos + (int)d->reclen > rd) break;
+            d->name[d->reclen - 20u] = 0;
+            pos += d->reclen;
+            if (d->name[0] < '1' || d->name[0] > '9') continue;
+            int tid = 0, ok = 1;
+            for (const char *s = d->name; *s; s++) {
+                if (*s < '0' || *s > '9') { ok = 0; break; }
+                tid = (tid << 3) + (tid << 1) + (int)(*s - '0');
+            }
+            if (!ok || tid <= 0) continue;
+            int kr = ml_is_skip_thread(proc_dir, d->name);
+            if (kr < 0 || (kr > 0 && skipped)) { ml_close(dfd); return -96; }
+            if (kr > 0) { skipped++; continue; }
+            if (n >= max_n) { ml_close(dfd); return -91; }
+            out[n++] = tid;
+        }
+    }
+    ml_close(dfd);
+    *count_out = n;
+    return 0;
+}
+static int ml_ptrace_poke(int tid, uint32_t addr, const uint8_t *src, uint32_t len) {
+    uint32_t a = addr & ~3u;
+    uint32_t end = (addr + len + 3u) & ~3u;
+    for (uint32_t cur = a; cur < end; cur += 4u) {
+        uint32_t w = 0;
+        int rc = ml_sc4(26 /* ptrace */, 1 /* PTRACE_PEEKTEXT */, tid, (int)cur, (int)&w);
+        if (rc < 0) return -1;
+        uint8_t *wb = (uint8_t *)&w;
+        for (uint32_t i = 0; i < 4u; i++) {
+            uint32_t ba = cur + i;
+            if (ba >= addr && ba < addr + len) wb[i] = src[ba - addr];
+        }
+        if (ml_sc4(26 /* ptrace */, 4 /* PTRACE_POKETEXT */, tid, (int)cur, (int)w) < 0) return -1;
+    }
+    return 0;
+}
+static int ml_ptrace_peek(int tid, uint32_t addr, uint8_t *dst, uint32_t len) {
+    uint32_t a = addr & ~3u;
+    uint32_t end = (addr + len + 3u) & ~3u;
+    for (uint32_t cur = a; cur < end; cur += 4u) {
+        uint32_t w = 0;
+        if (ml_sc4(26 /* ptrace */, 1 /* PTRACE_PEEKTEXT */, tid, (int)cur, (int)&w) < 0) return -1;
+        uint8_t *wb = (uint8_t *)&w;
+        for (uint32_t i = 0; i < 4u; i++) {
+            uint32_t ba = cur + i;
+            if (ba >= addr && ba < addr + len) dst[ba - addr] = wb[i];
+        }
+    }
+    return 0;
+}
+static int ml_wait4_retry(int pid, int *st, int opts) {
+    int w;
+    do {
+        w = ml_sc4(114 /* wait4 */, pid, (int)st, opts, 0);
+    } while (w == -4 /* -EINTR */);
+    return w;
+}
+static int ml_freeze_child(const Mod *m, int ppid) {
+    char pdir[32];
+    uint32_t pp = 0;
+    ml_append_str(pdir, &pp, sizeof(pdir), "/proc/");
+    ml_append_u32(pdir, &pp, sizeof(pdir), (uint32_t)ppid);
+    int tids[256], after[256], stop_sig[256];
+    uint8_t owned[256];
+    uint32_t nt = 0, attached = 0, na = 0;
+    ml_memset(owned, 0, sizeof(owned));
+    ml_memset(stop_sig, 0, sizeof(stop_sig));
+    int rc = ml_enum_tids(pdir, tids, 256u, &nt);
+    if (rc < 0 || !nt) return rc < 0 ? -rc : 90;
+    for (uint32_t i = 0; i < nt; i++) {
+        if (ml_sc4(26, 16 /* PTRACE_ATTACH */, tids[i], 0, 0) < 0) { rc = 93; goto detach; }
+        owned[i] = 1u;
+        attached = i + 1u;
+        int st = 0, got = 0;
+        for (int tries = 0; tries < 16; tries++) {
+            if (ml_wait4_retry(tids[i], &st, 0x40000000 /* __WALL */) != tids[i] ||
+                (st & 0xff) != 0x7f) { rc = 94; goto detach; }
+            int sig = (st >> 8) & 0xff;
+            if (sig == 19 /* SIGSTOP */) { got = 1; break; }
+            if (!stop_sig[i]) stop_sig[i] = sig;
+            if (ml_sc4(26, 7 /* PTRACE_CONT */, tids[i], 0, 0) < 0) { rc = 94; goto detach; }
+        }
+        if (!got) { rc = 94; goto detach; }
+    }
+    if (ml_enum_tids(pdir, after, 256u, &na) < 0 || na != nt) { rc = 95; goto detach; }
+    for (uint32_t i = 0; i < nt; i++) if (after[i] != tids[i]) { rc = 95; goto detach; }
+    for (uint32_t i = 0; i < nt; i++) {
+        uint32_t regs[18];
+        if (ml_sc4(26, 12 /* PTRACE_GETREGS */, tids[i], 0, (int)regs) < 0) { rc = 17; goto detach; }
+        uint32_t pc = regs[15] & ~1u;
+        for (uint32_t h = 0; h < m->hook_count; h++) {
+            if (pc > m->hooks[h].target && pc < m->hooks[h].target + m->hooks[h].size) { rc = 17; goto detach; }
+        }
+    }
+    uint32_t applied = 0u;
+    for (uint32_t h = 0; h < m->hook_count; h++) {
+        uint8_t bytes[SMOD_MAX_PATCH], rd[SMOD_MAX_PATCH];
+        hook_bytes(m, &m->hooks[h], bytes);
+        if (ml_ptrace_poke(tids[0], m->hooks[h].target, bytes, m->hooks[h].size) < 0 ||
+            ml_ptrace_peek(tids[0], m->hooks[h].target, rd, m->hooks[h].size) < 0 ||
+            ml_memcmp(rd, bytes, m->hooks[h].size) != 0) {
+            for (uint32_t r = h + 1u; r-- > 0; ) {
+                ml_ptrace_poke(tids[0], m->hooks[r].target, m->hooks[r].orig, m->hooks[r].size);
+            }
+            rc = 15;
+            goto detach;
+        }
+        applied = h + 1u;
+    }
+    (void)applied;
+    rc = 0;
+detach:
+    for (uint32_t i = attached; i-- > 0; ) {
+        if (owned[i]) ml_sc4(26, 17 /* PTRACE_DETACH */, tids[i], 0, stop_sig[i]);
+    }
+    return rc;
+}
+static int hooks_apply_frozen(Mod *m) {
+    if (!m->hook_count) return 0;
+    for (uint32_t h = 0; h < m->hook_count; h++) {
+        if (ml_make_rwx(m->hooks[h].target, m->hooks[h].size) < 0) return 7;
+    }
+    int ppid = ml_sc3(20 /* getpid */, 0, 0, 0);
+    int child = ml_sc5(120 /* clone */, 17 /* SIGCHLD */, 0, 0, 0, 0);
+    if (child < 0) return 97;
+    if (child == 0) {
+        int crc = ml_freeze_child(m, ppid);
+        ml_sc3(1 /* exit */, crc, 0, 0);
+        for (;;) {}
+    }
+    int st = 0;
+    int w = ml_wait4_retry(child, &st, 0);
+    if (w != child || (st & 0x7f) != 0) return 98;
+    int code = (st >> 8) & 0xff;
+    if (code == 0) {
+        for (uint32_t h = 0; h < m->hook_count; h++)
+            ml_flush_all(m->hooks[h].target, m->hooks[h].target + m->hooks[h].size);
+    }
+    return code;
+}
+
 /* Apply the hooks of a mod whose code is loaded and verified, then run its on() entry.
  * The caller has checked that every target still holds its original bytes. */
 static void enable_loaded_arg(Mod *m, int on_arg) {
@@ -1608,18 +1841,32 @@ static void enable_loaded_arg(Mod *m, int on_arg) {
         *idx_dst = (uint32_t)m->tgt_idx;
         ml_flush_all((uint32_t)idx_dst, (uint32_t)idx_dst + 4u);
     }
-    for (uint32_t h = 0; h < m->hook_count; h++) {
-        Hook *hk = &m->hooks[h];
-        uint8_t bytes[SMOD_MAX_PATCH];
-        hook_bytes(m, hk, bytes);
-        if (ml_make_rwx(hk->target, hk->size) < 0) {
-            m->enabled = hooks_revert(m, h);
-            m->off_called = 1;  /* ON lifecycle never ran. */
-            ml_log("tgl_err", 7u);
+    int ffd = ml_open(MLV2_FREEZE_HOOKS_FLAG, ML_O_RDONLY);
+    if (ffd >= 0) {
+        ml_close(ffd);
+        int frc = hooks_apply_frozen(m);
+        if (frc != 0) {
+            m->enabled = 0;
+            m->off_called = 1;
+            ml_log("freeze_err", (uint32_t)frc);
             m->invalid = 1;
             return;
         }
-        patch_code_words(hk->target, bytes, hk->size);
+        ml_log("freeze_ok", m->hook_count);
+    } else {
+        for (uint32_t h = 0; h < m->hook_count; h++) {
+            Hook *hk = &m->hooks[h];
+            uint8_t bytes[SMOD_MAX_PATCH];
+            hook_bytes(m, hk, bytes);
+            if (ml_make_rwx(hk->target, hk->size) < 0) {
+                m->enabled = hooks_revert(m, h);
+                m->off_called = 1;  /* ON lifecycle never ran. */
+                ml_log("tgl_err", 7u);
+                m->invalid = 1;
+                return;
+            }
+            patch_code_words(hk->target, bytes, hk->size);
+        }
     }
     m->enabled = 1;
     m->off_called = 0;
@@ -1713,7 +1960,7 @@ static int reload_targets_ok(const Mod *old, const Mod *n) {
 }
 
 static void reload_result(const char *msg, uint32_t val) {
-    ml_log_to(MLV2_RELOAD_RESULT, ML_O_WR_CREAT_TRUNC, msg, val);
+    ml_log_to(MLV2_RELOAD_RESULT, ML_O_WR_CREAT_APP, msg, val);
     ml_log(msg, val);
 }
 
@@ -1764,6 +2011,19 @@ static void reload_mod(Ctx *c, const char *name) {
 }
 
 /* Consume pending reload request(s) (one .mod filename per line). Returns 1 if a file was present. */
+static void reload_result_named(const char *msg, const char *mod_name, uint32_t val) {
+    char line[128];
+    uint32_t pos = 0;
+    while (msg[pos] && pos < 36u) { line[pos] = msg[pos]; pos++; }
+    if (mod_name && mod_name[0] && pos + 2u < sizeof(line)) {
+        line[pos++] = ' ';
+        uint32_t k = 0;
+        while (mod_name[k] && pos + 1u < sizeof(line) && k < 48u) line[pos++] = mod_name[k++];
+    }
+    line[pos] = 0;
+    reload_result(line, val);
+}
+
 static int process_reload(Ctx *c) {
     int fd = ml_open(MLV2_RELOAD_REQ, ML_O_RDONLY);
     if (fd < 0) return 0;
@@ -1792,11 +2052,16 @@ static int process_reload(Ctx *c) {
         ml_memcpy(name, buf + start, (uint32_t)len);
         name[len] = 0;
         if (!ends_with_mod(name)) {
-            reload_result("reload_err_request", (uint32_t)len);
+            reload_result_named("reload_err_request", name, (uint32_t)len);
             any = 1;
             continue;
         }
+        uint32_t pre_i = 0;
+        while (pre_i < c->mod_count && ml_strcmp(base_name(c->mods[pre_i].path), name)) pre_i++;
         reload_mod(c, name);
+        if (pre_i < c->mod_count && c->mods[pre_i].enabled) {
+            reload_result_named("reload_mod_tag", name, c->mods[pre_i].addr);
+        }
         any = 1;
     }
     if (!any) reload_result("reload_err_request", (uint32_t)n);
@@ -2085,22 +2350,43 @@ typedef struct {
     uint32_t seq;
 } BusSnap;
 
+typedef struct {
+    uint32_t owner;
+    void    *cb;
+    void    *user;
+    uint16_t gen;
+    uint8_t  active;
+    uint8_t  pad;
+} BusUiDrainSub;
+
+typedef struct {
+    void    *cb;
+    void    *user;
+} BusUxcSnap;
+
 typedef struct MlBusState {
     MlBusApi pub;                                              /* offset 0: exposed as ShimState.bus_api */
     uint32_t ev_entry_stub[2]     __attribute__((aligned(4))); /* ldr.w pc, [pc, #0]; .word handler|1 */
     uint32_t render_entry_stub[2] __attribute__((aligned(4)));
     uint32_t ppf_entry_stub[2]    __attribute__((aligned(4)));
+    uint32_t uxc_entry_stub[2]    __attribute__((aligned(4)));
+    uint32_t ui_dispatch_entry_stub[2] __attribute__((aligned(4)));
     uint8_t  ev_orig_tramp[20]     __attribute__((aligned(4))); /* 12B orig + ldr.w pc,[pc,#0] + resume */
     uint8_t  render_orig_tramp[20] __attribute__((aligned(4)));
     uint8_t  ppf_orig_tramp[20]    __attribute__((aligned(4)));
+    uint8_t  uxc_orig_tramp[20]    __attribute__((aligned(4)));
+    uint8_t  ui_dispatch_orig_tramp[20] __attribute__((aligned(4)));
     BusHookSlot ev_hook;
     BusHookSlot render_hook;
     BusHookSlot ppf_hook;
+    BusHookSlot uxc_hook;
+    BusHookSlot ui_dispatch_hook;
     BusSub      ev_subs[MLV2_BUS_MAX_SUBS];
     BusSub      render_subs[MLV2_BUS_MAX_SUBS];
     BusSub      ppf_subs[MLV2_BUS_MAX_SUBS];
     BusSub      touch_subs[MLV2_BUS_MAX_SUBS];
     BusUxcSub   uxc_subs[MLV2_BUS_MAX_SUBS];
+    BusUiDrainSub ui_drain_subs[MLV2_BUS_MAX_UI_DRAIN];
     uint32_t    view_mgr_va;
     uint32_t    id_gen_get_va;
     uint32_t    wgt_lookup_va;
@@ -2278,6 +2564,87 @@ static uint32_t bus_ppf_handler(void *job) {
         ((MlBusPpfCb)snap[i].cb)(job, snap[i].user);
 
     return ((uint32_t (*)(void *))((uint32_t)b->ppf_orig_tramp | 1u))(job);
+}
+
+/* libra::getArchive(db_obj, name_obj, grp, arch, out_handle) detour:
+ * name_obj byte 0 bit 7 indicates valid inline C string at name_obj + 1 (E9905). */
+static void *bus_uxc_handler(void *db_obj, const uint8_t *name_obj, uint32_t grp, uint32_t arch, void **out_handle) {
+    MlBusState *b = bus_state_get();
+    if (!b) return 0;
+    const char *uxc_name = "";
+    if (name_obj && (uint32_t)name_obj >= 0x00100000u && (name_obj[0] & 0x80u)) {
+        uxc_name = (const char *)(name_obj + 1);
+    }
+    void *ret = ((void *(*)(void *, const uint8_t *, uint32_t, uint32_t, void **))((uint32_t)b->uxc_orig_tramp | 1u))(
+        db_obj, name_obj, grp, arch, out_handle);
+    BusUxcSnap snap[MLV2_BUS_MAX_SUBS];
+    uint32_t n = 0u;
+    bus_lock(b);
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_SUBS; i++) {
+        if (!b->uxc_subs[i].active) continue;
+        const char *pat = b->uxc_subs[i].name;
+        if ((pat[0] == '*' && pat[1] == 0) || (uxc_name[0] && !ml_strcmp(pat, uxc_name))) {
+            snap[n].cb = b->uxc_subs[i].cb;
+            snap[n].user = b->uxc_subs[i].user;
+            n++;
+        }
+    }
+    bus_unlock(b);
+    for (uint32_t i = 0; i < n; i++) {
+        ((MlBusUxcOverrideCb)snap[i].cb)(uxc_name, ret, 0, snap[i].user);
+    }
+    return ret;
+}
+
+static void bus_ui_drain_run(void) {
+    MlBusState *b = bus_state_get();
+    if (!b) return;
+    BusUxcSnap snap[MLV2_BUS_MAX_UI_DRAIN];
+    uint32_t n = 0u;
+    bus_lock(b);
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_UI_DRAIN; i++) {
+        if (!b->ui_drain_subs[i].active) continue;
+        snap[n].cb = b->ui_drain_subs[i].cb;
+        snap[n].user = b->ui_drain_subs[i].user;
+        n++;
+    }
+    bus_unlock(b);
+    for (uint32_t i = 0; i < n; i++) {
+        ((MlBusUiDrainCb)snap[i].cb)(snap[i].user);
+    }
+}
+
+/* ViewManager::dispatchEvent(vm, ev) detour: runs strictly on ui_tid even in Live View
+ * and MSC mode. Only MLV2_UI_DRAIN_EVENT triggers ui_drain + widget-free process_reload(). */
+static void bus_ui_dispatch_handler(void *vm, void *ev) {
+    MlBusState *b = bus_state_get();
+    if (!b) return;
+    uint32_t event_id = (ev && (uint32_t)ev >= 0x00100000u)
+        ? *(const volatile uint32_t *)((uint32_t)ev + 4u)
+        : 0u;
+    if (event_id == MLV2_UI_DRAIN_EVENT) {
+        bus_ui_drain_run();
+        Ctx *c = ctx_get();
+        if (c && !sd_disabled(c)) {
+            int rfd = ml_open(MLV2_RELOAD_REQ, ML_O_RDONLY);
+            if (rfd >= 0) {
+                ml_close(rfd);
+                rescan(c);
+                process_reload(c);
+                for (uint32_t i = 0; i < c->mod_count; i++) {
+                    Mod *m = &c->mods[i];
+                    if (m->present != 3) continue;
+                    m->present = 1;
+                    if (!m->enabled && !m->invalid) {
+                        toggle_arg(m, is_action(m) ? 2 : 1);
+                        ml_log("auto_on", m->enabled ? m->addr : 0u);
+                    }
+                }
+                ui_api_sync(c);
+            }
+        }
+    }
+    ((void (*)(void *, void *))((uint32_t)b->ui_dispatch_orig_tramp | 1u))(vm, ev);
 }
 
 /* ---- MlBusApi exported methods ---- */
@@ -2499,7 +2866,7 @@ static int bus_set_widget_mode(void *widget, int mode) {
 
 static int bus_uxc_register_override(uint32_t owner, const char *uxc_name, MlBusUxcOverrideCb cb, void *user) {
     MlBusState *b = bus_state_get();
-    if (!b || !owner || !uxc_name || !uxc_name[0] || !bus_valid_cb((void *)cb)) return -1;
+    if (!b || !(b->pub.caps & MLV2_BUS_CAP_UXC) || !owner || !uxc_name || !uxc_name[0] || !bus_valid_cb((void *)cb)) return -1;
     uint32_t nlen = 0u;
     while (uxc_name[nlen] && nlen < 32u) nlen++;
     if (nlen >= 32u) return -1;
@@ -2508,6 +2875,10 @@ static int bus_uxc_register_override(uint32_t owner, const char *uxc_name, MlBus
     for (uint32_t i = 0; i < MLV2_BUS_MAX_SUBS; i++)
         if (!b->uxc_subs[i].active) { free_idx = i; break; }
     if (free_idx >= MLV2_BUS_MAX_SUBS) { bus_unlock(b); return -4; }
+    if (b->uxc_hook.target) {
+        int hrc = bus_hook_acquire(&b->uxc_hook, b->uxc_orig_tramp, b->uxc_entry_stub);
+        if (hrc < 0) { bus_unlock(b); return hrc; }
+    }
     BusUxcSub *u = &b->uxc_subs[free_idx];
     u->owner = owner;
     u->cb = (void *)cb;
@@ -2535,6 +2906,48 @@ static int bus_uxc_unregister_override(int handle) {
     u->cb = 0;
     u->user = 0;
     ml_memset(u->name, 0, sizeof(u->name));
+    if (b->uxc_hook.target) bus_hook_release(&b->uxc_hook);
+    bus_unlock(b);
+    return 0;
+}
+
+static int bus_ui_drain_register(uint32_t owner, MlBusUiDrainCb cb, void *user) {
+    MlBusState *b = bus_state_get();
+    if (!b || !owner || !bus_valid_cb((void *)cb)) return -1;
+    bus_lock(b);
+    uint32_t free_idx = MLV2_BUS_MAX_UI_DRAIN;
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_UI_DRAIN; i++)
+        if (!b->ui_drain_subs[i].active) { free_idx = i; break; }
+    if (free_idx >= MLV2_BUS_MAX_UI_DRAIN) { bus_unlock(b); return -4; }
+    if (b->ui_dispatch_hook.target) {
+        int hrc = bus_hook_acquire(&b->ui_dispatch_hook, b->ui_dispatch_orig_tramp, b->ui_dispatch_entry_stub);
+        if (hrc < 0) b->pub.caps &= ~MLV2_BUS_CAP_UI_DISPATCH;
+    }
+    BusUiDrainSub *s = &b->ui_drain_subs[free_idx];
+    s->owner = owner;
+    s->cb = (void *)cb;
+    s->user = user;
+    s->gen = bus_alloc_gen(b);
+    s->active = 1u;
+    int handle = bus_make_handle(s->gen, free_idx);
+    bus_unlock(b);
+    return handle;
+}
+
+static int bus_ui_drain_unregister(int handle) {
+    MlBusState *b = bus_state_get();
+    if (!b || handle <= 0) return -1;
+    uint32_t idx = (uint32_t)handle & 0xffu;
+    uint16_t gen = (uint16_t)((uint32_t)handle >> 8);
+    if (idx >= MLV2_BUS_MAX_UI_DRAIN) return -1;
+    bus_lock(b);
+    BusUiDrainSub *s = &b->ui_drain_subs[idx];
+    if (!s->active || s->gen != gen) { bus_unlock(b); return -1; }
+    s->active = 0u;
+    s->owner = 0u;
+    s->cb = 0;
+    s->user = 0;
+    if (b->ui_dispatch_hook.refcount > 0u) bus_hook_release(&b->ui_dispatch_hook);
     bus_unlock(b);
     return 0;
 }
@@ -2567,6 +2980,14 @@ static uint32_t bus_cleanup_owner(uint32_t owner) {
         if (b->uxc_subs[i].active && b->uxc_subs[i].owner == owner) {
             b->uxc_subs[i].active = 0u; b->uxc_subs[i].owner = 0u; b->uxc_subs[i].cb = 0;
             ml_memset(b->uxc_subs[i].name, 0, sizeof(b->uxc_subs[i].name));
+            if (b->uxc_hook.target) bus_hook_release(&b->uxc_hook);
+            removed++;
+        }
+    }
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_UI_DRAIN; i++) {
+        if (b->ui_drain_subs[i].active && b->ui_drain_subs[i].owner == owner) {
+            b->ui_drain_subs[i].active = 0u; b->ui_drain_subs[i].owner = 0u; b->ui_drain_subs[i].cb = 0;
+            if (b->ui_dispatch_hook.refcount > 0u) bus_hook_release(&b->ui_dispatch_hook);
             removed++;
         }
     }
@@ -2575,16 +2996,20 @@ static uint32_t bus_cleanup_owner(uint32_t owner) {
     return removed;
 }
 
-static void bus_resolve_targets(Ctx *c, MlBusState *b) {
+static void bus_resolve_targets(Ctx *c, MlBusState *b, int check_v1_busy) {
     /* Verified 12-byte Thumb-2 prologues across CXD90045 targets (bionz-preset/src/lib.rs). */
     static const uint8_t orig_ev[12]     = { 0x2d, 0xe9, 0xf0, 0x41, 0x84, 0xb0, 0x04, 0x46, 0x02, 0xaf, 0x08, 0x46 };
     static const uint8_t orig_render[12] = { 0x2d, 0xe9, 0xf0, 0x47, 0x00, 0xf1, 0x08, 0x08, 0x00, 0xaf, 0x04, 0x46 };
     static const uint8_t orig_ppf[12]    = { 0x2d, 0xe9, 0xf0, 0x41, 0x84, 0xb0, 0x05, 0x46, 0x04, 0xaf, 0x03, 0x6b };
-    if (!b->ev_hook.installed)     ml_memcpy(b->ev_hook.orig, orig_ev, 12u);
-    if (!b->render_hook.installed) ml_memcpy(b->render_hook.orig, orig_render, 12u);
-    if (!b->ppf_hook.installed)    ml_memcpy(b->ppf_hook.orig, orig_ppf, 12u);
+    static const uint8_t orig_uxc[12]    = { 0x2d, 0xe9, 0xf0, 0x47, 0x86, 0xb0, 0x05, 0x46, 0x02, 0xaf, 0x08, 0x46 };
+    static const uint8_t orig_ui_disp[12] = { 0xf0, 0xb5, 0xc1, 0xb0, 0x04, 0x46, 0x00, 0xaf, 0x0d, 0x46, 0xa1, 0x64 };
+    if (!b->ev_hook.installed)          ml_memcpy(b->ev_hook.orig, orig_ev, 12u);
+    if (!b->render_hook.installed)      ml_memcpy(b->render_hook.orig, orig_render, 12u);
+    if (!b->ppf_hook.installed)         ml_memcpy(b->ppf_hook.orig, orig_ppf, 12u);
+    if (!b->uxc_hook.installed)         ml_memcpy(b->uxc_hook.orig, orig_uxc, 12u);
+    if (!b->ui_dispatch_hook.installed) ml_memcpy(b->ui_dispatch_hook.orig, orig_ui_disp, 12u);
 
-    uint32_t ev_off = 0u, render_off = 0u, ppf_off = 0u;
+    uint32_t ev_off = 0u, render_off = 0u, ppf_off = 0u, uxc_off = 0u, ui_disp_off = 0u;
     uint32_t vm_off = 0u, idg_off = 0u, wgt_off = 0u;
     if (core_libobj_ok) {
         uint32_t lo = REF_LIBOBJ_BASE + core_libobj_bias;
@@ -2608,6 +3033,8 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b) {
         ev_off = 0x008a1894u;
         render_off = 0x006f6e0eu;
         ppf_off = 0x00774ff0u;
+        uxc_off = 0x008539ecu;
+        ui_disp_off = 0x008a2d8cu;
         vm_off = 0x0148d34cu;
         idg_off = 0x0015193bu;
         wgt_off = 0x005f05efu;
@@ -2616,6 +3043,8 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b) {
         ev_off = 0x00863f88u;
         render_off = 0x006badfeu;
         ppf_off = 0x0073a100u;
+        uxc_off = 0x008161ccu;
+        ui_disp_off = 0x00865474u;
         vm_off = 0x013289f4u;
         idg_off = 0x0014518du;
         wgt_off = 0x005bc42fu;
@@ -2644,6 +3073,8 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b) {
             ev_off = 0x00842598u;
             render_off = 0x0070ab9au;
             ppf_off = 0x0072b430u;
+            uxc_off = 0x0079dcf4u;
+            ui_disp_off = 0x00843a84u;
             vm_off = 0x01424eacu;
             idg_off = 0x00402db5u;
             wgt_off = 0x005ca857u;
@@ -2656,24 +3087,53 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b) {
             wgt_off = 0x005ca7dfu;
         }
 #endif
-        if (!b->ev_hook.installed)     b->ev_hook.target     = ev_off     ? (lo + ev_off)     : 0u;
-        if (!b->render_hook.installed) b->render_hook.target = render_off ? (lo + render_off) : 0u;
-        if (!b->ppf_hook.installed)    b->ppf_hook.target    = ppf_off    ? (lo + ppf_off)    : 0u;
+        if (!b->ev_hook.installed)          b->ev_hook.target          = ev_off      ? (lo + ev_off)      : 0u;
+        if (!b->render_hook.installed)      b->render_hook.target      = render_off  ? (lo + render_off)  : 0u;
+        if (!b->ppf_hook.installed)         b->ppf_hook.target         = ppf_off     ? (lo + ppf_off)     : 0u;
+        if (!b->uxc_hook.installed)         b->uxc_hook.target         = uxc_off     ? (lo + uxc_off)     : 0u;
+        if (!b->ui_dispatch_hook.installed) b->ui_dispatch_hook.target = ui_disp_off ? (lo + ui_disp_off) : 0u;
         b->view_mgr_va   = vm_off  ? (lo + vm_off)  : 0u;
         b->id_gen_get_va = idg_off ? (lo + idg_off) : 0u;
         b->wgt_lookup_va = wgt_off ? (lo + wgt_off) : 0u;
     } else {
-        if (!b->ev_hook.installed)     b->ev_hook.target = 0u;
-        if (!b->render_hook.installed) b->render_hook.target = 0u;
-        if (!b->ppf_hook.installed)    b->ppf_hook.target = 0u;
+        if (!b->ev_hook.installed)          b->ev_hook.target = 0u;
+        if (!b->render_hook.installed)      b->render_hook.target = 0u;
+        if (!b->ppf_hook.installed)         b->ppf_hook.target = 0u;
+        if (!b->uxc_hook.installed)         b->uxc_hook.target = 0u;
+        if (!b->ui_dispatch_hook.installed) b->ui_dispatch_hook.target = 0u;
         b->view_mgr_va = 0u;
         b->id_gen_get_va = 0u;
         b->wgt_lookup_va = 0u;
     }
-    uint32_t caps = MLV2_BUS_CAP_TOUCH | MLV2_BUS_CAP_UXC;
-    if (b->ev_hook.target) caps |= MLV2_BUS_CAP_EV;
-    if (b->render_hook.target) caps |= MLV2_BUS_CAP_RENDER;
-    if (b->ppf_hook.target) caps |= MLV2_BUS_CAP_PPF;
+    uint32_t caps = MLV2_BUS_CAP_TOUCH;
+    uint32_t busy_mask = 0u;
+    if (b->ev_hook.target) {
+        if (!check_v1_busy || b->ev_hook.installed || ml_memcmp((void *)b->ev_hook.target, b->ev_hook.orig, 12u) == 0)
+            caps |= MLV2_BUS_CAP_EV;
+        else
+            busy_mask |= MLV2_BUS_CAP_EV;
+    }
+    if (b->render_hook.target) {
+        if (!check_v1_busy || b->render_hook.installed || ml_memcmp((void *)b->render_hook.target, b->render_hook.orig, 12u) == 0)
+            caps |= MLV2_BUS_CAP_RENDER;
+        else
+            busy_mask |= MLV2_BUS_CAP_RENDER;
+    }
+    if (b->ppf_hook.target) {
+        if (!check_v1_busy || b->ppf_hook.installed || ml_memcmp((void *)b->ppf_hook.target, b->ppf_hook.orig, 12u) == 0)
+            caps |= MLV2_BUS_CAP_PPF;
+        else
+            busy_mask |= MLV2_BUS_CAP_PPF;
+    }
+    if (b->uxc_hook.target) caps |= MLV2_BUS_CAP_UXC;
+    if (b->ui_dispatch_hook.target) {
+        if (!check_v1_busy || b->ui_dispatch_hook.installed ||
+            ml_memcmp((void *)b->ui_dispatch_hook.target, b->ui_dispatch_hook.orig, 12u) == 0)
+            caps |= MLV2_BUS_CAP_UI_DISPATCH;
+        else
+            busy_mask |= MLV2_BUS_CAP_UI_DISPATCH;
+    }
+    if (busy_mask) ml_log("bus_site_busy", busy_mask);
     if (b->view_mgr_va && b->id_gen_get_va && b->wgt_lookup_va) caps |= MLV2_BUS_CAP_VIEW;
     b->pub.caps = caps;
 }
@@ -2685,7 +3145,17 @@ static void bus_init(ShimState *s, Ctx *c) {
                             ((uint32_t)(uint8_t)bus_cap_marker[2] << 16) |
                             ((uint32_t)(uint8_t)bus_cap_marker[3] << 24);
     MlBusState *b = (s->bus_api_magic == MLV2_BUS_API_MAGIC) ? (MlBusState *)s->bus_api : 0;
-    if (!b) {
+    int upgraded_from_v1 = 0;
+    /* MlBusApi grew (+8 B) and MlBusState added fields in BUS1 v2: never reuse a v1
+     * MlBusState in place, because shifted offsets turn old bytes into garbage pointers
+     * inside ui_drain_subs[] / uxc_hook. Keep the old page mapped and allocate a clean v2 page.
+     * Note: if any v1 hook (ev/render/ppf) was left active in .text, bus_resolve_targets()
+     * detects the non-stock bytes, clears that capability bit, and logs bus_site_busy. */
+    if (!b || b->pub.version != MLV2_BUS_API_VER) {
+        if (b) {
+            ml_log("bus_upgrade", b->pub.version);
+            upgraded_from_v1 = 1;
+        }
         b = (MlBusState *)ml_mmap_rwx(4096u);
         if (!b) return;
         ml_memset(b, 0, sizeof(*b));
@@ -2696,7 +3166,11 @@ static void bus_init(ShimState *s, Ctx *c) {
     b->render_entry_stub[1] = (uint32_t)bus_render_handler | 1u;
     b->ppf_entry_stub[0]    = 0xf000f8dfu;
     b->ppf_entry_stub[1]    = (uint32_t)bus_ppf_handler | 1u;
-    ml_flush_all((uint32_t)b->ev_entry_stub, (uint32_t)&b->ppf_entry_stub[2]);
+    b->uxc_entry_stub[0]         = 0xf000f8dfu;
+    b->uxc_entry_stub[1]         = (uint32_t)bus_uxc_handler | 1u;
+    b->ui_dispatch_entry_stub[0] = 0xf000f8dfu;
+    b->ui_dispatch_entry_stub[1] = (uint32_t)bus_ui_dispatch_handler | 1u;
+    ml_flush_all((uint32_t)b->ev_entry_stub, (uint32_t)&b->ui_dispatch_entry_stub[2]);
 
     b->pub.magic                   = marker_magic;
     b->pub.version                 = MLV2_BUS_API_VER;
@@ -2718,8 +3192,10 @@ static void bus_init(ShimState *s, Ctx *c) {
     b->pub.uxc_register_override   = bus_uxc_register_override;
     b->pub.uxc_unregister_override = bus_uxc_unregister_override;
     b->pub.cleanup_owner           = bus_cleanup_owner;
+    b->pub.ui_drain_register       = bus_ui_drain_register;
+    b->pub.ui_drain_unregister     = bus_ui_drain_unregister;
 
-    bus_resolve_targets(c, b);
+    bus_resolve_targets(c, b, upgraded_from_v1);
     s->bus_api = &b->pub;
     s->bus_api_magic = MLV2_BUS_API_MAGIC;
     ml_log("bus_init", b->pub.caps);

@@ -99,11 +99,15 @@ def gcc_toolchain() -> Toolchain:
 
 
 def clang_toolchain() -> Toolchain:
-    brew = Path("/opt/homebrew/opt")
     candidates: list[Path] = []
-    for ver in ("llvm@22", "llvm"):
-        candidates.append(brew / ver / "bin")
-    candidates.append(brew / "lld@22" / "bin")
+    for brew in (Path("/opt/homebrew/opt"), Path("/usr/local/opt")):
+        if not brew.is_dir():
+            continue
+        for pat in ("llvm@*", "llvm", "lld@*", "lld"):
+            for entry in sorted(brew.glob(pat), reverse=True):
+                bin_dir = entry / "bin"
+                if bin_dir.is_dir() and bin_dir not in candidates:
+                    candidates.append(bin_dir)
 
     def pick(stem: str) -> str | None:
         names: list[str | Path] = [c / stem for c in candidates] + [stem]
@@ -151,7 +155,22 @@ def wsl_distro_candidates() -> list[str]:
     preferred = ["Ubuntu-24.04", "Ubuntu-22.04", "Ubuntu-20.04", "Ubuntu"]
     ordered = [p for p in preferred if p in names]
     ordered += [n for n in names if n not in ordered and not n.lower().startswith("docker")]
-    return ordered
+    # Prefer distros that actually have arm-linux-gnueabi-gcc installed.
+    with_gcc: list[str] = []
+    without_gcc: list[str] = []
+    for d in ordered:
+        try:
+            chk = subprocess.run(
+                ["wsl.exe", "-d", d, "--exec", "which", "arm-linux-gnueabi-gcc"],
+                capture_output=True, timeout=10,
+            )
+            if chk.returncode == 0:
+                with_gcc.append(d)
+            else:
+                without_gcc.append(d)
+        except (OSError, subprocess.SubprocessError):
+            without_gcc.append(d)
+    return with_gcc + without_gcc
 
 
 def windows_to_wsl_path(path: Path) -> str:
@@ -161,18 +180,30 @@ def windows_to_wsl_path(path: Path) -> str:
     try:
         resolved.relative_to(root)
     except ValueError:
+        # Try wslpath -u fallback for arbitrary host paths before failing.
+        try:
+            proc = subprocess.run(["wsl.exe", "--exec", "wslpath", "-u", str(resolved)], capture_output=True, text=True, timeout=10)
+            if proc.returncode == 0 and proc.stdout.strip():
+                return shlex.quote(proc.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
         raise BuildError(
             f"path {path} is outside the repository {root}; pass a repo-relative --out when building via WSL"
         ) from None
+    if not root.drive:
+        return shlex.quote(resolved.as_posix())
     return shlex.quote("/mnt/" + root.drive[0].lower() + "/" + resolved.relative_to(drive_root).as_posix())
 
 
 def build_wsl_command(argv: list[str], distro: str) -> list[str]:
-    # Normalize Windows separators: args typed or Path-derived on Windows reach the
-    # WSL-side python literally, where backslashes are not path separators.
-    inner = "cd " + windows_to_wsl_path(ROOT) + " && python3 -m tools.build_mod " + " ".join(
-        shlex.quote(a.replace("\\", "/")) for a in argv
-    )
+    # Normalize Windows separators and translate absolute Windows drive paths via windows_to_wsl_path().
+    norm_args: list[str] = []
+    for a in argv:
+        if re.match(r"^[A-Za-z]:[\\/]", a):
+            norm_args.append(windows_to_wsl_path(Path(a)))
+        else:
+            norm_args.append(shlex.quote(a.replace("\\", "/")))
+    inner = "cd " + windows_to_wsl_path(ROOT) + " && python3 -m tools.build_mod " + " ".join(norm_args)
     return ["wsl.exe", "-d", distro, "--exec", "bash", "-lc", inner]
 
 
@@ -198,10 +229,20 @@ def load_spec(mod_ref: str) -> tuple[str, Path, dict]:
     )
 
 
+def _obj_name(src_rel: str) -> str:
+    """Flatten relative source path so duplicate stems across directories never collide."""
+    p = Path(src_rel).with_suffix(".o")
+    parts = [seg for seg in p.parts if seg not in ("..", ".", "")]
+    return "__".join(parts)
+
+
 def discover_mods() -> list[str]:
-    names = []
-    for spec_path in sorted(ROOT.glob("mods/*/targets.json")):
-        names.append(spec_path.parent.name)
+    names: list[str] = []
+    for pattern in ("mods/*/targets.json", "tools/native_camera/*/targets.json"):
+        for spec_path in sorted(ROOT.glob(pattern)):
+            name = spec_path.parent.name
+            if name not in names:
+                names.append(name)
     return names
 
 
@@ -262,8 +303,7 @@ def build_commands(spec: dict, target: dict, out_dir: Path, toolchain: Toolchain
     objects: list[Path] = []
     commands: list[list[str]] = []
     for src_rel in spec["sources"]:
-        src = ROOT / src_rel
-        obj = out_dir / (src.stem + ".o")
+        obj = out_dir / _obj_name(src_rel)
         objects.append(obj)
         commands.append([tc.cc, *cflags, "-c", src_rel, "-o", str(obj)])
     elf = out_dir / (Path(spec["mod_file"]).stem.lower() + ".elf")
@@ -386,8 +426,17 @@ def build_mod(mod_ref: str, target_name: str | None = None, out_dir: Path | None
               install: bool = False, extra_defines: list[str] | None = None) -> BuildResult:
     extra_defines = extra_defines or []
     name, spec_path, spec = load_spec(mod_ref)
-    target_name = target_name or ("universal" if "universal" in (spec.get("targets") or {}) else
-                                  next(iter(spec.get("targets") or {}), ""))
+    if target_name is None:
+        targets_map = spec.get("targets") or {}
+        if "universal" in targets_map:
+            target_name = "universal"
+        elif len(targets_map) == 1:
+            target_name = next(iter(targets_map))
+        else:
+            raise BuildError(
+                f"mod {spec.get('mod_file', name)} has multiple targets ({', '.join(sorted(targets_map))}) "
+                "and no 'universal' target; pass --target explicitly."
+            )
     target = _validate_spec(spec, target_name)
     out_dir = out_dir or (ROOT / "artifacts/build" / name / target_name)
     out_mod = out_dir / spec["mod_file"]
@@ -409,7 +458,7 @@ def build_mod(mod_ref: str, target_name: str | None = None, out_dir: Path | None
         tgt_spec = {k: v for k, v in target["tgt1"].items() if not k.startswith("_")}
         targets_json.write_text(json.dumps(tgt_spec, indent=2) + "\n", encoding="utf-8")
 
-    objects = [out_dir / (Path(s).stem + ".o") for s in spec["sources"]]
+    objects = [out_dir / _obj_name(s) for s in spec["sources"]]
     for cmd in commands[:-1]:
         print("+", shlex.join(cmd), flush=True)
         _run(cmd, cwd=ROOT)
@@ -425,7 +474,7 @@ def build_mod(mod_ref: str, target_name: str | None = None, out_dir: Path | None
 
     parse_smod = _load_parse_smod()
     data = out_mod.read_bytes()
-    info = parse_smod(data, filename=spec["mod_file"])
+    info = parse_smod(data, filename=spec["mod_file"], require_align8=True)
     if target.get("tgt1") and info.targets_count != len(target["tgt1"].get("targets") or []):
         raise BuildError(f"packed mod has {info.targets_count} targets, spec says {len(target['tgt1'].get('targets') or [])}")
     sha = hashlib.sha256(data).hexdigest()
@@ -437,7 +486,12 @@ def build_mod(mod_ref: str, target_name: str | None = None, out_dir: Path | None
             raise BuildError("--install given but the spec has no install_path for this target")
         dest = ROOT / dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(out_mod, dest)
+        try:
+            shutil.copy2(out_mod, dest)
+        except PermissionError as exc:
+            raise BuildError(
+                f"permission denied installing to {dest} ({exc}); fix ownership (sudo chown $USER {dest}) or re-run with sudo."
+            ) from exc
         print(f"installed -> {dest_rel} sha256={sha}")
 
     tests_run: list[str] = []
@@ -495,7 +549,8 @@ def main(argv: list[str] | None = None) -> int:
             print(shlex.join(cmd))
             return 0
         env = dict(os.environ)
-        env["WSLENV"] = ""
+        safe_bionz = [k for k in env if k.startswith("BIONZX_")]
+        env["WSLENV"] = ":".join(safe_bionz)
         return subprocess.run(cmd, env=env).returncode
 
     # A forced --host must reach the builder (dry-runs fall back to placeholder tool names).

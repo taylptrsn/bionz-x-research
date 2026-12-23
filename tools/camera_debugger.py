@@ -121,6 +121,8 @@ class Debugger:
                 entry['resp_arg1'] = result['arg1']
             with open(self._receipt_path, 'a', encoding='utf-8') as fh:
                 fh.write(json.dumps(entry) + '\n')
+        except PermissionError as exc:
+            print(f'Warning: cannot append debugger receipt {self._receipt_path}: {exc}', file=sys.stderr)
         except OSError:
             pass
 
@@ -175,6 +177,12 @@ class Debugger:
             command = "echo -ne " + shlex.quote(escaped) + (' > ' if index == 0 else ' >> ') + quoted
             result = self.request(OP_EXEC, command.encode())
             if result['status'] or result['flags']:
+                msg = (result['payload'] or b'').decode('utf-8', 'replace')
+                if 'no space left' in msg.lower():
+                    raise DebuggerError(
+                        result['status'] or -28,
+                        (msg + ' (HINT: /tmp_bt is full — clean stale files or use `shot --half`)').encode('utf-8'),
+                    )
                 raise DebuggerError(result['status'] or -5, result['payload'])
 
     def push(self,path,data):
@@ -274,12 +282,57 @@ def _default_host_lock_path() -> Path:
         return Path(tempfile.gettempdir()) / 'bionzx-native-usb-debugger.host.lock'
 
 
+_HOST_LOCK_LOCAL = threading.local()
+
+
+def _read_lock_holder(path: Path) -> str:
+    try:
+        raw = path.with_suffix(path.suffix + '.pid').read_text(encoding='utf-8', errors='replace').strip()
+        return f' (held by PID {raw})' if raw else ''
+    except OSError:
+        return ''
+
+
 @contextlib.contextmanager
 def host_lock(path=None,timeout=12):
     """Serialize this workspace's clients so USB request/reply pairs cannot mix."""
-    path=Path(path) if path else _default_host_lock_path()
-    path.parent.mkdir(parents=True,exist_ok=True)
-    with path.open('a+b') as handle:
+    resolved = Path(path) if path else _default_host_lock_path()
+    depths = getattr(_HOST_LOCK_LOCAL, 'depths', None)
+    if depths is None:
+        depths = {}
+        _HOST_LOCK_LOCAL.depths = depths
+    key = str(resolved)
+    if depths.get(key, 0) > 0:
+        depths[key] += 1
+        try:
+            yield
+        finally:
+            depths[key] -= 1
+        return
+    try:
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        handle = resolved.open('a+b')
+    except PermissionError:
+        import tempfile
+        uid = os.getuid() if hasattr(os, 'getuid') else 'user'
+        fallback = Path(tempfile.gettempdir()) / f'bionzx-native-usb-debugger-{uid}.host.lock'
+        print(
+            f'Warning: {resolved} not writable (likely root-owned from sudo); using {fallback}.',
+            file=sys.stderr,
+        )
+        resolved = fallback
+        key = str(resolved)
+        if depths.get(key, 0) > 0:
+            depths[key] += 1
+            try:
+                yield
+            finally:
+                depths[key] -= 1
+            return
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        handle = resolved.open('a+b')
+    pid_file = resolved.with_suffix(resolved.suffix + '.pid')
+    with handle:
         handle.seek(0,2)
         if not handle.tell(): handle.write(b'\0'); handle.flush()
         acquired=False; deadline=time.monotonic()+timeout
@@ -296,11 +349,19 @@ def host_lock(path=None,timeout=12):
             except OSError as exc:
                 if exc.errno not in (errno.EACCES,errno.EAGAIN): raise
                 if time.monotonic()>=deadline:
-                    raise TimeoutError('Another workspace client is using the camera debugger') from exc
+                    raise TimeoutError(
+                        f'Another workspace client is using the camera debugger{_read_lock_holder(resolved)}'
+                    ) from exc
                 time.sleep(.05)
+        with contextlib.suppress(OSError):
+            pid_file.write_text(str(os.getpid()), encoding='utf-8')
+        depths[key] = 1
         try:
             yield
         finally:
+            depths[key] = 0
+            with contextlib.suppress(OSError):
+                pid_file.unlink()
             handle.seek(0)
             if os.name=='nt': msvcrt.locking(handle.fileno(),msvcrt.LK_UNLCK,1)
             else: fcntl.flock(handle.fileno(),fcntl.LOCK_UN)
@@ -373,7 +434,7 @@ def connect(transport='auto', host=None, port=4640, socket_path=None):
             raise ValueError('QEMU transport requires --socket or A6400_DWC3_SOCKET')
         from tools.research.qemu_debugger_adapter import open_qemu_exchange
         with open_qemu_exchange(target_sock) as (exchange, _details):
-            yield Debugger(exchange)
+            yield Debugger(exchange, transport_name='qemu')
         return
     if transport == 'tcp' or (transport == 'auto' and host):
         target_host = host or os.environ.get('A6400_DEBUG_HOST')
@@ -601,9 +662,10 @@ def wait_for_msc(timeout=30, poll=1.0):
 
 
 def _write_json(path, value):
+    from tools.research.camlink.receipts import atomic_write_text
+
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2), encoding='utf-8')
+    atomic_write_text(path, json.dumps(value, indent=2) + '\n')
     return path
 
 
@@ -760,8 +822,13 @@ def _open_libusb1_msc_device(vendor=0x054C):
         drv = MscCbiDriver(be) if proto in (0, 1) else MscBbbDriver(be)
         yield SonyMscExtCmdDevice(drv)
     finally:
-        with contextlib.suppress(Exception):
-            usb.util.dispose_resources(raw_dev)
+        def _dispose() -> None:
+            with contextlib.suppress(Exception):
+                usb.util.dispose_resources(raw_dev)
+
+        t = threading.Thread(target=_dispose, daemon=True)
+        t.start()
+        t.join(timeout=2.0)
 
 
 def _query_msc_model_info(usb_devices=None):

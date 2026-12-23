@@ -1,27 +1,31 @@
-/* EShutterSpeed (SMOD v2 + SMNU submenu) -- ILCE-7C FW 2.03 (a7c_203)
+/* EShutterSpeed v2 (SMOD v2 + SMNU 4-row submenu) -- ILCE-7C FW 2.03 (a7c_203)
  *
- * Unlocks electronic shutter speeds above 1/4000 s (1/8000 s default, 1/16000 s,
- * 1/25000 s selectable) strictly when Electronic / Silent Shutter is active:
- *   ([0x644b68f4] == 0) && ([0x644b641c] == 1 || [0x644b6420] == 2)
+ * 1) Extended Electronic Shutter Ceiling (Sites 1-5):
+ *    Unlocks electronic shutter speeds above 1/4000 s (1/8000 s default, 1/16000 s,
+ *    1/25000 s, or Stock 1/4000 s) strictly when Electronic / Silent Shutter is active:
+ *      ([0x644b68f4] == 0) && ([0x644b641c] == 1 || [0x644b6420] == 2)
  *
- * Flat radio menu (SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE, cfg[0]):
- *   0 = Off       (mod disabled)
- *   1 = 1/8000 s  (0x1D00)
- *   2 = 1/16000 s (0x1E00)
- *   3 = 1/25000 s (0x1EAA, EXIF 1/25600)
+ * 2) Variable Shutter Speed / High-Frequency Anti-Flicker (Sites 6-11):
+ *    Fractional electronic shutter control in 1/256 us time domain with exact
+ *    nearest-line rounding (+/-0.5H ~= +/-8.8 us on IMX410) and cinema presets
+ *    (1/48.0, 1/47.95, 1/100.0, 1/120.0) across BOTH:
+ *      - Silent / Electronic Stills (Live View EE + full 24 MP S2 capture)
+ *      - Movie / S&Q (Movie EE standby + Movie REC, incl. red REC from Still dial)
+ *    Mechanical / EFCS stills remain 100% stock; zero BK4 RAM words mutated.
  *
- * Hybrid Auto is always active while enabled: keeps Mechanical/EFCS up to 1/4000 s
- * and switches Silent Shooting ON when > 1/4000 s is needed (overexposed at >= 1/4000 s
- * or dial-up pulse at 1/4000 s), reverting to Mechanical/EFCS after >= 1.05 s at
- * <= 1/2000 s while preserving manual user Silent Shooting = On.
+ * 4-row SMNU submenu (cfg[0..3] at __smod_bss + 4):
+ *   cfg[0] Max E-Shutter: 0=1/8000 s, 1=1/16000 s, 2=1/25000 s, 3=Stock (1/4000)
+ *   cfg[1] Var. Shutter:  0=Off, 1=On (Live Tune), 2=1/48.0 (24p), 3=1/47.95 (23.98),
+ *                         4=1/100.0 (50Hz), 5=1/120.0 (60Hz)
+ *   cfg[2] Fine Step:     0=0.1 Fine, 1=0.5 Medium, 2=Exact 1H
+ *   cfg[3] Live HUD/Key:  0=Menu + Hold DN, 1=Menu Only, 2=HUD Off
  *
  * RAM-only patch in av-cam.bin (ORIL 0x64588400, size 0x000CA5C4):
- *   - 256-byte executable code cave at PA 0x035c6600 (VA 0x635c6600)
- *   - 5 aligned 32-bit branch hooks at GetTvMax and the 4 BK4 ceiling readers
- *   - Zero BK4 RAM words mutated (Mechanical / EFCS / CWB stay strictly 0x1C00)
- *   - es_off() stops the Hybrid Auto worker, restores Silent Shooting if owned,
- *     restores all 5 hook sites, waits 10 ms, and zeroes the cave. Cold boot
- *     always reloads stock av-cam.bin from flash.
+ *   - 512-byte executable code cave at PA 0x035c6600 (VA 0x635c6600)
+ *   - Lock-free double-buffered ping-pong slot selector at cave+0x1F0
+ *   - 11 aligned 32-bit Thumb-2 hooks (Sites 1-5 ceiling, Sites 6-11 Var. Shutter)
+ *   - es_off() stops the worker, unsubscribes MlBusApi, disables var_ctrl,
+ *     restores all 11 hook sites in reverse order, waits 10 ms, and zeroes the cave.
  *
  * Log: /tmp_bt/mods/eshutter_speed.log
  */
@@ -35,31 +39,60 @@
 #define ORIL_DATA_VA_EXP    0x64588400u /* ILCE-7C 2.03 av-cam.bin 0c77df57... */
 #define ORIL_DATA_SZ_EXP    0x000CA5C4u
 
-#define ES_STATE_MAGIC      0x31535345u /* "ESS1" */
-#define ES_BUS_OWNER        0x31535345u
+#define ES_STATE_MAGIC      0x32535345u /* "ESS2" */
+#define ES_BUS_OWNER        0x32535345u
 #define MLV2_BUS_API_MAGIC  0x31535542u /* "BUS1" */
 #define MLV2_SHIM_MAGIC     0x4853324du /* "M2SH" */
 #define MLV2_SHIM_SLOT_OFF  0x2800u
 #define MLV2_BUS_CAP_EV     (1u << 0)
+#define MLV2_BUS_CAP_RENDER (1u << 1)
+#define MLV2_BUS_CAP_PPF    (1u << 2)
 #define MLV2_BUS_CAP_VIEW   (1u << 4)
+#define MLV2_RENDER_AFTER   1u
 #define MLV2_EVT_PASS       0
+#define MLV2_EVT_SWALLOW    1
 #define MLV2_KEY_POWER_OFF  0x15010012u
 
+/* Verified ILCE-7C FW 2.03 (a7c_203) event IDs */
 #define ES_KEY_S1_PRESS     0x15010022u
 #define ES_KEY_S1_REL       0x15010021u
 #define ES_KEY_S2_PRESS     0x15010032u
 #define ES_KEY_S2_REL       0x15010031u
-#define ES_KEY_DIAL_CW      0x1507003au
-#define ES_KEY_DIAL_CCW     0x1507003bu
-#define ES_KEY_WHEEL_CW     0x1507004au
-#define ES_KEY_WHEEL_CCW    0x1507004bu
+#define ES_KEY_ENTER_PRESS  0x15010042u
+#define ES_KEY_ENTER_REL    0x15010041u
+#define ES_KEY_UP_PRESS     0x15010052u
+#define ES_KEY_UP_REL       0x15010051u
+#define ES_KEY_DOWN_PRESS   0x15010062u
+#define ES_KEY_DOWN_REL     0x15010061u
+#define ES_KEY_RIGHT_PRESS  0x15010072u
+#define ES_KEY_RIGHT_REL    0x15010071u
+#define ES_KEY_LEFT_PRESS   0x15010082u
+#define ES_KEY_LEFT_REL     0x15010081u
+#define ES_KEY_PLAYBACK     0x150100E2u
+#define ES_KEY_MENU_EVENT   0x150100F2u
+#define ES_KEY_DIAL_CW      0x1507003Au
+#define ES_KEY_DIAL_CCW     0x1507003Bu
+#define ES_KEY_WHEEL_CW     0x1507004Au
+#define ES_KEY_WHEEL_CCW    0x1507004Bu
 
 /* ILCE-7C FW 2.03 (a7c_203) verified offsets & LiroSeq PA page */
 #define LIROSEQ_PA_PAGE           0x044B6000u
+#define LIRO_OFF_MOVREC           0x264u
+#define LIRO_OFF_STLMOV           0x290u
 #define LIRO_OFF_SILENT           0x41Cu
+#define LIRO_OFF_STYPE            0x420u
 #define LIRO_OFF_HOTSHOE          0x5B8u
 #define LIRO_OFF_EXTSTROBE        0x5C0u
 #define LIRO_OFF_CWB              0x8F4u
+
+#define OSD_A_PA                  0x22AB2000u
+#define OSD_B_PA                  0x22B48000u
+#define OSD_W                     640u
+#define OSD_H                     480u
+#define HUD_X                     212u
+#define HUD_Y                     92u
+#define HUD_W                     216u
+#define HUD_H                     20u
 
 #define VIEW_SET_SILENT_UI_OFF    0x006D75CBu /* Thumb entry: int (*)(void *, int) 1=OFF, 2=ON */
 #define LIBOBJ_DS_READ_OFF        0x0012E611u /* Thumb entry: void (*)(int id, void *buf) */
@@ -70,25 +103,30 @@
 #define DM_DATAID_SHUTTER   1
 #define DM_DATAID_MM        2
 
-#define ES_HYBRID_AUTO_ON     0u
+#define ES_HYBRID_POLL_US       150000u
+#define ES_HYBRID_COOLDOWN_MS   1500u
+#define ES_HYBRID_DIAL_MIN_MS   100u
+#define ES_HYBRID_DIAL_WIN_MS   500u
+#define ES_HYBRID_OVER_TICKS    2u
+#define ES_HYBRID_LOW_TICKS     7u
+#define ES_DOWN_HOLD_MS         600u
 
-#define ES_HYBRID_POLL_US     150000u
-#define ES_HYBRID_COOLDOWN_MS 1500u
-#define ES_HYBRID_DIAL_MIN_MS 100u
-#define ES_HYBRID_DIAL_WIN_MS 500u
-#define ES_HYBRID_OVER_TICKS  2u
-#define ES_HYBRID_LOW_TICKS   7u
+#define ES_VAR_DENOM_MIN_X1000  2000u     /* 1/2.0 s */
+#define ES_VAR_DENOM_DEF_X1000  100000u   /* 1/100.0 s */
+#define ES_VAR_1H_Q8_IMX410     4530u     /* 17.695 us in 1/256 us units */
 
 #define ES_ERR_NONE         0u
 #define ES_ERR_ORIL         1u
 #define ES_ERR_CAVE         2u
 #define ES_ERR_SITE_BASE    3u
-#define ES_ERR_WRITE_CAVE   10u
-#define ES_ERR_WRITE_HOOK   11u
-#define ES_ERR_DEVMEM       12u
-#define ES_ERR_MMAP         13u
+#define ES_ERR_WRITE_CAVE   16u
+#define ES_ERR_WRITE_HOOK   17u
+#define ES_ERR_DEVMEM       18u
+#define ES_ERR_MMAP         19u
 
 typedef int (*es_bus_ev_cb_t)(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user);
+typedef void (*es_bus_render_cb_t)(void *cmd, const void *records, int count, uint8_t phase, void *user);
+typedef void (*es_bus_ppf_cb_t)(void *job, uint8_t phase, void *user);
 
 typedef struct {
     uint32_t magic;
@@ -116,10 +154,10 @@ typedef struct {
     int      (*ev_subscribe)(uint32_t owner, int8_t prio, es_bus_ev_cb_t cb, void *user);
     int      (*ev_unsubscribe)(int handle);
     int      (*push_event)(uint32_t event_id, uint8_t type, uint8_t flag);
-    void    *render_subscribe;
-    void    *render_unsubscribe;
-    void    *ppf_subscribe;
-    void    *ppf_unsubscribe;
+    int      (*render_subscribe)(uint32_t owner, uint8_t phase, int8_t prio, es_bus_render_cb_t cb, void *user);
+    int      (*render_unsubscribe)(int handle);
+    int      (*ppf_subscribe)(uint32_t owner, int8_t prio, es_bus_ppf_cb_t cb, void *user);
+    int      (*ppf_unsubscribe)(int handle);
     void    *touch_subscribe;
     void    *touch_unsubscribe;
     void    *touch_dispatch;
@@ -139,33 +177,53 @@ _Static_assert(__builtin_offsetof(es_bus_api_t, query_live_view) == 0x3cu, "MlBu
 _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusApi ABI");
 
 struct es_state {
-    uint32_t magic;
-    uint8_t  cfg[4];        /* +4: cfg[0]=radio idx (0=Off, 1=1/8000, 2=1/16000, 3=1/25000) */
-    uint32_t active;
-    uint32_t last_err;
-    uint32_t tv_max;
-    uint32_t bus_api_va;
-    int32_t  bus_ev_handle;
-    uint32_t view_base;
-    uint32_t libobj_base;
-    uint32_t apply_count;
-    uint32_t off_count;
-    uint32_t poweroff_count;
-    uint32_t reserved_pad0;
-    uint32_t hybrid_owns_silent;
-    volatile uint32_t worker_run;
-    volatile uint32_t worker_alive;
-    volatile uint32_t s1_held;
-    volatile uint32_t dial_pulse_ms;
-    uint32_t last_switch_ms;
-    uint32_t over_ticks;
-    uint32_t low_ticks;
-    uint32_t hybrid_on_count;
-    uint32_t hybrid_off_count;
-    uint32_t reserved[9];
+    uint32_t magic;                 /* +0x00 */
+    uint8_t  cfg[4];                /* +0x04: [0]=max_ss, [1]=var_mode, [2]=step, [3]=hud_key */
+    uint32_t active;                /* +0x08 */
+    uint32_t last_err;              /* +0x0C */
+    uint32_t tv_max;                /* +0x10 */
+    uint32_t bus_api_va;            /* +0x14 */
+    int32_t  bus_ev_handle;         /* +0x18 */
+    uint32_t view_base;             /* +0x1C */
+    uint32_t libobj_base;           /* +0x20 */
+    uint32_t apply_count;           /* +0x24 */
+    uint32_t off_count;             /* +0x28 */
+    uint32_t poweroff_count;        /* +0x2C */
+    uint32_t reserved_pad0;         /* +0x30 */
+    uint32_t hybrid_owns_silent;    /* +0x34 */
+    volatile uint32_t worker_run;   /* +0x38 (56) */
+    volatile uint32_t worker_alive; /* +0x3C (60) */
+    volatile uint32_t s1_held;      /* +0x40 (64) */
+    volatile uint32_t dial_pulse_ms;/* +0x44 (68) */
+    uint32_t last_switch_ms;        /* +0x48 (72) */
+    uint32_t over_ticks;            /* +0x4C (76) */
+    uint32_t low_ticks;             /* +0x50 (80) */
+    uint32_t hybrid_on_count;       /* +0x54 (84) */
+    uint32_t hybrid_off_count;      /* +0x58 (88) */
+    /* Variable Shutter state */
+    volatile uint32_t var_enabled;     /* +0x5C (92) */
+    volatile uint32_t var_armed;       /* +0x60 (96) */
+    volatile uint32_t var_denom_x1000; /* +0x64 (100) */
+    uint32_t var_us_q8_lo;             /* +0x68 (104) */
+    uint32_t var_us_q8_hi;             /* +0x6C (108) */
+    uint32_t var_tv_q8;                /* +0x70 (112) */
+    uint32_t var_ctrl_shadow;          /* +0x74 (116) */
+    uint32_t down_press_ms;            /* +0x78 (120) */
+    uint32_t swallow_enter_rel;        /* +0x7C (124) */
+    uint32_t in_movie_cached;          /* +0x80 (128) */
+    uint32_t in_elec_cached;           /* +0x84 (132) */
+    int32_t  bus_render_handle;        /* +0x88 (136) */
+    int32_t  bus_ppf_handle;           /* +0x8C (140) */
+    uint32_t osd_a;                    /* +0x90 (144) */
+    uint32_t osd_b;                    /* +0x94 (148) */
+    uint32_t hud_dirty;                /* +0x98 (152) */
+    uint32_t var_update_count;         /* +0x9C (156) */
+    uint32_t var_last_cfg1;            /* +0xA0 (160) */
+    uint32_t hud_was_drawn;            /* +0xA4 (164) */
+    uint32_t reserved[22];             /* +0xA8..0xFF */
 };
 
-_Static_assert(sizeof(struct es_state) == 128u, "state size must match --bss 128");
+_Static_assert(sizeof(struct es_state) == 256u, "state size must match --bss 256");
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define ST ((volatile struct es_state *)__smod_bss)
@@ -203,6 +261,151 @@ static uint32_t es_now_ms(void) {
     return ms ? ms : 1u;
 }
 
+/* Zero-libgcc integer helpers (avoid __aeabi_uidiv / __aeabi_uldivmod) */
+static uint32_t es_udiv32(uint32_t num, uint32_t den) {
+    if (den == 0u) return 0u;
+    uint32_t q = 0u;
+    uint32_t r = 0u;
+    for (int i = 31; i >= 0; i--) {
+        r = (r << 1) | ((num >> i) & 1u);
+        if (r >= den) {
+            r -= den;
+            q |= (1u << i);
+        }
+    }
+    return q;
+}
+
+static uint64_t es_udiv64_32(uint64_t num, uint32_t den) {
+    if (den == 0u) return 0ULL;
+    uint64_t q = 0ULL;
+    uint64_t r = 0ULL;
+    uint64_t d = (uint64_t)den;
+    for (int i = 63; i >= 0; i--) {
+        r = (r << 1) | ((num >> i) & 1ULL);
+        if (r >= d) {
+            r -= d;
+            q |= (1ULL << i);
+        }
+    }
+    return q;
+}
+
+/* log2(1 + k/32) * 256, rounded to nearest integer (k = 0..32) */
+static const uint16_t ES_LOG2_Q8_LUT[33] = {
+      0u,  11u,  22u,  33u,  43u,  54u,  64u,  74u,
+     83u,  93u, 102u, 111u, 120u, 129u, 138u, 146u,
+    155u, 163u, 171u, 179u, 187u, 194u, 202u, 209u,
+    216u, 223u, 230u, 237u, 243u, 250u, 256u, 256u,
+    256u
+};
+
+static uint32_t es_log2_q8_u32(uint32_t x) {
+    if (x == 0u) return 0u;
+    uint32_t e = 31u - (uint32_t)__builtin_clz(x);
+    /* Normalise mantissa to 1.xxx in bit 20..0 */
+    uint32_t norm = (e >= 10u) ? (x >> (e - 10u)) : (x << (10u - e));
+    uint32_t frac = norm & 0x3FFu; /* 10-bit fractional part */
+    uint32_t idx = frac >> 5;      /* 0..31 */
+    uint32_t rem = frac & 31u;
+    uint32_t v0 = ES_LOG2_Q8_LUT[idx];
+    uint32_t v1 = ES_LOG2_Q8_LUT[idx + 1u];
+    uint32_t interp = v0 + (((v1 - v0) * rem + 16u) >> 5);
+    return (e << 8) + interp;
+}
+
+/* Convert denominator_x1000 (e.g. 100300 for 1/100.3 s) to Sony Q8.8 Tv.
+ * Anchor verified against av-cam.bin: 1/4000 s -> 0x1C00, 1/8000 s -> 0x1D00,
+ * 1/1000 s -> 0x1A00, 1/1 s -> 0x1000. So Tv(1/D) = 0x1000 + log2(D) * 256. */
+static uint32_t es_denom_to_tv_q8(uint32_t denom_x1000) {
+    if (denom_x1000 < 1000u) denom_x1000 = 1000u;
+    uint32_t l_d = es_log2_q8_u32(denom_x1000);
+    /* log2(1000) * 256 = 2551.24 */
+    int32_t tv = 0x1000 + (int32_t)l_d - 2551;
+    if (tv < 0x1000) tv = 0x1000;
+    if (tv > 0x1F00) tv = 0x1F00;
+    return (uint32_t)tv;
+}
+
+static uint64_t es_var_us_q8_for_denom(uint32_t denom_x1000) {
+    return es_udiv64_32(256000000000ULL + (uint64_t)(denom_x1000 >> 1), denom_x1000);
+}
+
+static uint32_t max_denom_for_cfg0(uint8_t cfg0) {
+    if (cfg0 == 2u) return 25000000u; /* 1/25000 s */
+    if (cfg0 == 1u) return 16000000u; /* 1/16000 s */
+    if (cfg0 == 3u) return 4000000u;  /* Stock 1/4000 s */
+    return 8000000u;                  /* 1/8000 s default */
+}
+
+static uint32_t tv_for_cfg(uint8_t cfg0) {
+    if (cfg0 == 2u) return ES_TV_1_25000;
+    if (cfg0 == 1u) return ES_TV_1_16000;
+    if (cfg0 == 3u) return ES_TV_1_4000;
+    return ES_TV_1_8000;
+}
+
+static int is_valid_tv(uint32_t v) {
+    return v == ES_TV_1_4000 || v == ES_TV_1_8000 ||
+           v == ES_TV_1_16000 || v == ES_TV_1_25000;
+}
+
+static uint32_t var_preset_denom(uint8_t cfg1) {
+    if (cfg1 == 2u) return 48000u;   /* 1/48.0 (24p 180 deg) */
+    if (cfg1 == 3u) return 47952u;   /* 1/47.952 (23.976p 180 deg) */
+    if (cfg1 == 4u) return 100000u;  /* 1/100.0 (50 Hz) */
+    if (cfg1 == 5u) return 120000u;  /* 1/120.0 (60 Hz) */
+    return 0u;
+}
+
+static uint32_t es_clamp_denom(uint32_t d, uint8_t cfg0) {
+    uint32_t max_d = max_denom_for_cfg0(cfg0);
+    if (d < ES_VAR_DENOM_MIN_X1000) d = ES_VAR_DENOM_MIN_X1000;
+    if (d > max_d) d = max_d;
+    return d;
+}
+
+static uint32_t es_step_denom(uint32_t denom_x1000, int dir, uint8_t step_mode, uint8_t cfg0) {
+    if (step_mode == 2u) {
+        /* Exact 1H line step (IMX410 17.695 us = 4530 in 1/256 us units) */
+        uint64_t us_q8 = es_var_us_q8_for_denom(denom_x1000);
+        if (dir > 0) {
+            us_q8 = (us_q8 > (uint64_t)ES_VAR_1H_Q8_IMX410 + 10000ULL)
+                        ? (us_q8 - (uint64_t)ES_VAR_1H_Q8_IMX410)
+                        : 10000ULL;
+        } else {
+            us_q8 += (uint64_t)ES_VAR_1H_Q8_IMX410;
+        }
+        uint32_t us_lo = (us_q8 > 0xFFFFFFFFULL) ? 0xFFFFFFFFu : (uint32_t)us_q8;
+        uint32_t nd = (uint32_t)es_udiv64_32(256000000000ULL + (uint64_t)(us_lo >> 1), us_lo);
+        return es_clamp_denom(nd, cfg0);
+    }
+
+    uint32_t step;
+    if (denom_x1000 < 200000u)      step = 100u;   /* +/- 0.1 */
+    else if (denom_x1000 < 500000u) step = 200u;   /* +/- 0.2 */
+    else if (denom_x1000 < 1000000u) step = 500u;  /* +/- 0.5 */
+    else if (denom_x1000 < 2500000u) step = 1000u; /* +/- 1.0 */
+    else step = es_udiv32(denom_x1000, 1000u);     /* ~0.1% */
+
+    if (step_mode == 1u) {
+        step *= 5u;
+    }
+
+    uint32_t nd = denom_x1000;
+    if (dir > 0) {
+        nd = denom_x1000 + step;
+    } else {
+        nd = (denom_x1000 > step) ? (denom_x1000 - step) : ES_VAR_DENOM_MIN_X1000;
+    }
+    return es_clamp_denom(nd, cfg0);
+}
+
+static uint32_t es_harmonic_denom(uint32_t denom_x1000, int up, uint8_t cfg0) {
+    uint32_t nd = up ? (denom_x1000 << 1) : (denom_x1000 >> 1);
+    return es_clamp_denom(nd, cfg0);
+}
+
 static char *put_str(char *dst, const char *s) {
     while (*s) *dst++ = *s++;
     return dst;
@@ -212,6 +415,25 @@ static char *put_hex(char *dst, uint32_t v) {
     for (int i = 28; i >= 0; i -= 4) {
         uint32_t n = (v >> i) & 0xFu;
         *dst++ = (char)(n < 10u ? ('0' + n) : ('a' + n - 10u));
+    }
+    return dst;
+}
+
+static char *put_uint(char *dst, uint32_t v) {
+    char tmp[12];
+    int n = 0;
+    if (v == 0u) {
+        *dst++ = '0';
+        return dst;
+    }
+    while (v > 0u) {
+        uint32_t q = es_udiv32(v, 10u);
+        uint32_t rem = v - q * 10u;
+        tmp[n++] = (char)('0' + rem);
+        v = q;
+    }
+    while (n > 0) {
+        *dst++ = tmp[--n];
     }
     return dst;
 }
@@ -268,16 +490,6 @@ static int check_oril(const volatile uint32_t *p0) {
            p0[0xBCu / 4u] == ORIL_DATA_SZ_EXP;
 }
 
-static uint32_t tv_for_cfg(uint8_t cfg0) {
-    if (cfg0 == 3u) return ES_TV_1_25000;
-    if (cfg0 == 2u) return ES_TV_1_16000;
-    return ES_TV_1_8000;
-}
-
-static int is_valid_tv(uint32_t v) {
-    return v == ES_TV_1_8000 || v == ES_TV_1_16000 || v == ES_TV_1_25000;
-}
-
 static int check_cave_clean_or_ours(const volatile uint32_t *p0) {
     const volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
     int all_zero = 1;
@@ -288,10 +500,13 @@ static int check_cave_clean_or_ours(const volatile uint32_t *p0) {
         }
     }
     if (all_zero) return 1;
-    for (uint32_t i = 0u; i < 63u; i++) {
+    for (uint32_t i = 0u; i < ES_CAVE_CODE_WORDS; i++) {
         if (cave[i] != ES_CAVE_WORDS[i]) return 0;
     }
-    return is_valid_tv(cave[63]);
+    if (cave[ES_CAVE_IDX_VERSION] != ES_CAVE_VERSION) return 0;
+    if (cave[ES_CAVE_IDX_MAGIC] != ES_CAVE_MAGIC) return 0;
+    if (cave[ES_CAVE_IDX_VAR_CTRL] > 2u) return 0;
+    return is_valid_tv(cave[ES_CAVE_IDX_TV_MAX]);
 }
 
 static uint32_t es_preflight(long mem_fd) {
@@ -336,6 +551,13 @@ static uint32_t es_restore_mem(long mem_fd) {
     volatile uint32_t *p0 = map_pa_page(mem_fd, AVCAM_PHYS_BASE, &err);
     if (!p0) return err;
     int oril_ok = check_oril(p0);
+    if (oril_ok) {
+        volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
+        if (cave[ES_CAVE_IDX_MAGIC] == ES_CAVE_MAGIC) {
+            cave[ES_CAVE_IDX_VAR_CTRL] = 0u;
+            __asm__ volatile("dsb" ::: "memory");
+        }
+    }
     unmap_pa_page(p0);
     if (!oril_ok) return ES_ERR_ORIL;
 
@@ -362,7 +584,7 @@ static uint32_t es_restore_mem(long mem_fd) {
     p0 = map_pa_page(mem_fd, AVCAM_PHYS_BASE, &err);
     if (!p0) return err;
     volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
-    if (cave[62] == ES_CAVE_MAGIC) {
+    if (cave[ES_CAVE_IDX_MAGIC] == ES_CAVE_MAGIC) {
         zero_cave(p0);
     }
     unmap_pa_page(p0);
@@ -376,13 +598,16 @@ static uint32_t es_apply_mem(long mem_fd, uint32_t tv_max) {
     volatile uint32_t *p0 = map_pa_page(mem_fd, AVCAM_PHYS_BASE, &err);
     if (!p0) return err;
     volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
-    for (uint32_t i = 0u; i < 63u; i++) {
+    for (uint32_t i = 0u; i < ES_CAVE_WORDS_COUNT; i++) {
         cave[i] = ES_CAVE_WORDS[i];
     }
-    cave[63] = tv_max;
+    cave[ES_CAVE_IDX_VAR_CTRL] = 0u;
+    cave[ES_CAVE_IDX_TV_MAX] = tv_max;
     __asm__ volatile("dsb" ::: "memory");
-    int cave_ok = (cave[63] == tv_max);
-    for (uint32_t i = 0u; i < 63u && cave_ok; i++) {
+    int cave_ok = (cave[ES_CAVE_IDX_TV_MAX] == tv_max &&
+                   cave[ES_CAVE_IDX_MAGIC] == ES_CAVE_MAGIC &&
+                   cave[ES_CAVE_IDX_VERSION] == ES_CAVE_VERSION);
+    for (uint32_t i = 0u; i < ES_CAVE_CODE_WORDS && cave_ok; i++) {
         if (cave[i] != ES_CAVE_WORDS[i]) cave_ok = 0;
     }
     if (!cave_ok) {
@@ -410,6 +635,69 @@ static uint32_t es_apply_mem(long mem_fd, uint32_t tv_max) {
         }
     }
     return ES_ERR_NONE;
+}
+
+static uint32_t es_commit_cave_params(volatile struct es_state *st) {
+    if (!st->active) return ES_ERR_NONE;
+    long fd = sc3(5 /* open */, (long)"/dev/mem", 2 | 04010000 /* O_RDWR | O_SYNC */, 0);
+    if (fd < 0) return ES_ERR_DEVMEM;
+
+    uint32_t err = ES_ERR_NONE;
+    volatile uint32_t *p0 = map_pa_page(fd, AVCAM_PHYS_BASE, &err);
+    if (p0) {
+        if (!check_oril(p0)) {
+            err = ES_ERR_ORIL;
+        } else {
+            volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
+            if (cave[ES_CAVE_IDX_MAGIC] != ES_CAVE_MAGIC ||
+                cave[ES_CAVE_IDX_VERSION] != ES_CAVE_VERSION) {
+                err = ES_ERR_CAVE;
+            } else {
+                /* Update max e-shutter ceiling */
+                cave[ES_CAVE_IDX_TV_MAX] = st->tv_max;
+                /* Lock-free ping-pong update for Variable Shutter */
+                if (!st->var_enabled) {
+                    cave[ES_CAVE_IDX_VAR_CTRL] = 0u;
+                    __asm__ volatile("dsb" ::: "memory");
+                    st->var_ctrl_shadow = 0u;
+                } else {
+                    uint32_t cur_ctrl = cave[ES_CAVE_IDX_VAR_CTRL];
+                    uint32_t next_ctrl = (cur_ctrl == 1u) ? 2u : 1u;
+                    uint32_t slot_idx = (next_ctrl == 2u) ? ES_CAVE_IDX_SLOT1 : ES_CAVE_IDX_SLOT0;
+                    uint64_t us_q8 = es_var_us_q8_for_denom(st->var_denom_x1000);
+                    uint32_t us_lo = (uint32_t)(us_q8 & 0xFFFFFFFFULL);
+                    uint32_t us_hi = (uint32_t)(us_q8 >> 32);
+                    uint32_t tv_q8 = es_denom_to_tv_q8(st->var_denom_x1000);
+
+                    cave[slot_idx + 0u] = us_lo;
+                    cave[slot_idx + 1u] = us_hi;
+                    cave[slot_idx + 2u] = tv_q8;
+                    cave[slot_idx + 3u] = 0u;
+                    __asm__ volatile("dsb" ::: "memory");
+                    cave[ES_CAVE_IDX_VAR_CTRL] = next_ctrl;
+                    __asm__ volatile("dsb" ::: "memory");
+
+                    if (cave[ES_CAVE_IDX_VAR_CTRL] != next_ctrl) {
+                        err = ES_ERR_WRITE_CAVE;
+                    } else {
+                        st->var_us_q8_lo = us_lo;
+                        st->var_us_q8_hi = us_hi;
+                        st->var_tv_q8 = tv_q8;
+                        st->var_ctrl_shadow = next_ctrl;
+                        st->var_update_count++;
+                    }
+                }
+                if (err == ES_ERR_NONE && cave[ES_CAVE_IDX_TV_MAX] != st->tv_max) {
+                    err = ES_ERR_WRITE_CAVE;
+                }
+            }
+        }
+        unmap_pa_page(p0);
+    }
+    sc3(6 /* close */, fd, 0, 0);
+    st->last_err = err;
+    st->hud_dirty = 1u;
+    return err;
 }
 
 static uint32_t parse_hex(const char *s, int *len_out) {
@@ -445,7 +733,8 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
         es_bus_api_t *b = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
         if (b->magic == MLV2_BUS_API_MAGIC && b->version >= 1u) {
             cached = b;
-            if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u) {
+            if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u &&
+                st->osd_a != 0u && st->osd_b != 0u) {
                 return cached;
             }
         }
@@ -458,6 +747,7 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
     char line[192];
     int llen = 0;
     uint32_t libtestcmd_base = 0u;
+    const uint32_t min_osd = OSD_W * OSD_H * 2u;
     for (;;) {
         long r = sc3(3 /* read */, fd, (long)rbuf, (long)sizeof(rbuf));
         if (r <= 0) break;
@@ -473,20 +763,26 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
             int n1 = 0, n2 = 0, n3 = 0;
             uint32_t lo = parse_hex(line, &n1);
             if (n1 <= 0 || line[n1] != '-') continue;
-            (void)parse_hex(line + n1 + 1, &n2);
+            uint32_t hi = parse_hex(line + n1 + 1, &n2);
             if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
             int p = n1 + 1 + n2;
             while (line[p] == ' ') p++;
             while (line[p] && line[p] != ' ') p++;
             while (line[p] == ' ') p++;
             uint32_t pgoff = parse_hex(line + p, &n3);
-            if (n3 <= 0 || pgoff != 0u || lo < 0x00100000u || (lo & 3u) != 0u) continue;
-            if (libtestcmd_base == 0u && path_ends_with(line, cur_len, "/libtestcmd.so")) {
-                libtestcmd_base = lo;
-            } else if (st->view_base == 0u && path_ends_with(line, cur_len, "/viewUnified2.so")) {
-                st->view_base = lo;
-            } else if (st->libobj_base == 0u && path_ends_with(line, cur_len, "/libObj.so")) {
-                st->libobj_base = lo;
+            if (n3 <= 0 || lo < 0x00100000u || (lo & 3u) != 0u) continue;
+            if (pgoff == OSD_A_PA && hi > lo && (hi - lo) >= min_osd) {
+                st->osd_a = lo;
+            } else if (pgoff == OSD_B_PA && hi > lo && (hi - lo) >= min_osd) {
+                st->osd_b = lo;
+            } else if (pgoff == 0u) {
+                if (libtestcmd_base == 0u && path_ends_with(line, cur_len, "/libtestcmd.so")) {
+                    libtestcmd_base = lo;
+                } else if (st->view_base == 0u && path_ends_with(line, cur_len, "/viewUnified2.so")) {
+                    st->view_base = lo;
+                } else if (st->libobj_base == 0u && path_ends_with(line, cur_len, "/libObj.so")) {
+                    st->libobj_base = lo;
+                }
             }
         }
     }
@@ -506,6 +802,139 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
     return bus;
 }
 
+/* Compact 5x7 font subset for Variable Shutter HUD pill */
+static uint8_t es_glyph_row(char c, uint32_t row) {
+    switch (c) {
+        case '0': { static const uint8_t g[7] = {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}; return g[row]; }
+        case '1': { static const uint8_t g[7] = {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}; return g[row]; }
+        case '2': { static const uint8_t g[7] = {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}; return g[row]; }
+        case '3': { static const uint8_t g[7] = {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}; return g[row]; }
+        case '4': { static const uint8_t g[7] = {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}; return g[row]; }
+        case '5': { static const uint8_t g[7] = {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}; return g[row]; }
+        case '6': { static const uint8_t g[7] = {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}; return g[row]; }
+        case '7': { static const uint8_t g[7] = {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}; return g[row]; }
+        case '8': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}; return g[row]; }
+        case '9': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}; return g[row]; }
+        case '.': { static const uint8_t g[7] = {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}; return g[row]; }
+        case '/': { static const uint8_t g[7] = {0x01,0x01,0x02,0x04,0x08,0x10,0x10}; return g[row]; }
+        case '!': { static const uint8_t g[7] = {0x04,0x04,0x04,0x04,0x04,0x00,0x04}; return g[row]; }
+        case 'C': { static const uint8_t g[7] = {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}; return g[row]; }
+        case 'E': { static const uint8_t g[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}; return g[row]; }
+        case 'H': { static const uint8_t g[7] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}; return g[row]; }
+        case 'K': { static const uint8_t g[7] = {0x11,0x12,0x14,0x18,0x14,0x12,0x11}; return g[row]; }
+        case 'M': { static const uint8_t g[7] = {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}; return g[row]; }
+        case 'O': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}; return g[row]; }
+        case 'S': { static const uint8_t g[7] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}; return g[row]; }
+        case 'T': { static const uint8_t g[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}; return g[row]; }
+        case 'U': { static const uint8_t g[7] = {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}; return g[row]; }
+        case 'V': { static const uint8_t g[7] = {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}; return g[row]; }
+        case 'X': { static const uint8_t g[7] = {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}; return g[row]; }
+        default:  return 0u;
+    }
+}
+
+static void hud_draw_rect(volatile uint16_t *fb, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, uint16_t col) {
+    for (uint32_t y = y0; y < y0 + h && y < OSD_H; y++) {
+        volatile uint16_t *row = fb + y * OSD_W;
+        for (uint32_t x = x0; x < x0 + w && x < OSD_W; x++) {
+            row[x] = col;
+        }
+    }
+}
+
+static void hud_draw_text(volatile uint16_t *fb, uint32_t x0, uint32_t y0, const char *s, uint16_t fg) {
+    uint32_t x = x0;
+    while (*s && x + 6u <= OSD_W) {
+        char ch = *s++;
+        for (uint32_t r = 0u; r < 7u; r++) {
+            uint8_t bits = es_glyph_row(ch, r);
+            volatile uint16_t *row = fb + (y0 + r) * OSD_W;
+            for (uint32_t c = 0u; c < 5u; c++) {
+                if (bits & (1u << (4u - c))) {
+                    row[x + c] = fg;
+                }
+            }
+        }
+        x += 6u;
+    }
+}
+
+static void es_format_hud(const volatile struct es_state *st, char *out) {
+    char *p = out;
+    p = put_str(p, "VS ");
+    if (!st->in_movie_cached && !st->in_elec_cached) {
+        p = put_str(p, "MECH!");
+        *p = '\0';
+        return;
+    }
+    uint32_t d = st->var_denom_x1000;
+    uint32_t whole = es_udiv32(d, 1000u);
+    uint32_t frac = es_udiv32(d - whole * 1000u, 100u); /* 1 decimal digit */
+    *p++ = '1';
+    *p++ = '/';
+    p = put_uint(p, whole);
+    *p++ = '.';
+    *p++ = (char)('0' + frac);
+    if (st->var_armed) {
+        p = put_str(p, "  TUNE OK");
+    }
+    *p = '\0';
+}
+
+static void es_render_hud_to(volatile uint16_t *fb, const volatile struct es_state *st) {
+    if (!fb) return;
+    if (!st->var_enabled || st->cfg[3] == 2u) {
+        if (st->hud_was_drawn) {
+            hud_draw_rect(fb, HUD_X, HUD_Y, HUD_W, HUD_H, 0x0000u);
+        }
+        return;
+    }
+    uint16_t bg = 0xB111u; /* translucent dark slate RGBA4444 */
+    uint16_t fg = 0xFFFFu; /* white */
+    uint16_t br = 0xF888u; /* border */
+    if (!st->in_movie_cached && !st->in_elec_cached) {
+        bg = 0xC820u; /* amber-red warning */
+        fg = 0xFFE0u;
+        br = 0xFFA0u;
+    } else if (st->var_armed) {
+        bg = 0xDA60u; /* active amber pill */
+        fg = 0xF000u; /* dark ink */
+        br = 0xFFE0u;
+    }
+    hud_draw_rect(fb, HUD_X, HUD_Y, HUD_W, HUD_H, br);
+    hud_draw_rect(fb, HUD_X + 1u, HUD_Y + 1u, HUD_W - 2u, HUD_H - 2u, bg);
+    char txt[36];
+    es_format_hud(st, txt);
+    hud_draw_text(fb, HUD_X + 8u, HUD_Y + 6u, txt, fg);
+}
+
+static void es_render_hud_all(volatile struct es_state *st) {
+    if (st->osd_a) es_render_hud_to((volatile uint16_t *)(uintptr_t)st->osd_a, st);
+    if (st->osd_b) es_render_hud_to((volatile uint16_t *)(uintptr_t)st->osd_b, st);
+    st->hud_was_drawn = (st->var_enabled && st->cfg[3] != 2u) ? 1u : 0u;
+    st->hud_dirty = 0u;
+}
+
+static void es_bus_render_cb(void *cmd, const void *records, int count, uint8_t phase, void *user) {
+    (void)cmd;
+    (void)records;
+    (void)count;
+    (void)user;
+    if (phase != MLV2_RENDER_AFTER) return;
+    volatile struct es_state *st = ST;
+    if (!st->active || (!st->var_enabled && !st->hud_was_drawn)) return;
+    es_render_hud_all(st);
+}
+
+static void es_bus_ppf_cb(void *job, uint8_t phase, void *user) {
+    (void)job;
+    (void)phase;
+    (void)user;
+    volatile struct es_state *st = ST;
+    if (!st->active || (!st->var_enabled && !st->hud_was_drawn)) return;
+    es_render_hud_all(st);
+}
+
 static int es_set_silent_ui(volatile struct es_state *st, int on) {
     if (st->view_base < 0x00100000u || (st->view_base & 3u) != 0u) return -1;
     typedef int (*set_silent_fn_t)(void *, int);
@@ -523,9 +952,17 @@ static int es_hybrid_step(
     int32_t mm_ev,
     uint32_t flash_active,
     uint32_t cwb,
+    uint32_t in_movie,
     uint32_t live_view_ok,
     uint32_t now_ms
 ) {
+    /* Never call SetSilentUI in Movie/S&Q or while Movie REC is active */
+    if (in_movie) {
+        st->over_ticks = 0u;
+        st->low_ticks = 0u;
+        return 0;
+    }
+
     int cooldown_ok = (!st->hybrid_on_count && !st->hybrid_off_count) ||
                       ((now_ms - st->last_switch_ms) >= ES_HYBRID_COOLDOWN_MS);
 
@@ -541,9 +978,10 @@ static int es_hybrid_step(
         return 0;
     }
 
+    /* When Max E-Shutter is Stock (1/4000), Hybrid auto-ON is not needed */
     if (silent == 0u) {
         st->low_ticks = 0u;
-        if (flash_active || cwb || !ss_valid || ss_num == 0xFFFFu) {
+        if (st->tv_max <= ES_TV_1_4000 || flash_active || cwb || !ss_valid || ss_num == 0xFFFFu) {
             st->over_ticks = 0u;
             return 0;
         }
@@ -568,7 +1006,8 @@ static int es_hybrid_step(
     }
 
     st->over_ticks = 0u;
-    if (!st->hybrid_owns_silent) {
+    /* Do not auto-revert Silent=On while Variable Shutter is active in Stills mode */
+    if (!st->hybrid_owns_silent || st->var_enabled) {
         st->low_ticks = 0u;
         return 0;
     }
@@ -622,9 +1061,17 @@ static void *es_hybrid_worker(void *arg) {
         (void)usleep_fn(ES_HYBRID_POLL_US);
         if (!st->worker_run || !st->active) break;
 
+        uint32_t movrec = liro[LIRO_OFF_MOVREC >> 2];
+        uint32_t stlmov = liro[LIRO_OFF_STLMOV >> 2];
         uint32_t silent = (liro[LIRO_OFF_SILENT >> 2] != 0u) ? 1u : 0u;
+        uint32_t stype = liro[LIRO_OFF_STYPE >> 2];
         uint32_t flash_active = (liro[LIRO_OFF_HOTSHOE >> 2] != 0u || liro[LIRO_OFF_EXTSTROBE >> 2] != 0u) ? 1u : 0u;
         uint32_t cwb = (liro[LIRO_OFF_CWB >> 2] != 0u) ? 1u : 0u;
+
+        uint32_t in_movie = (((stlmov - 1u) <= 2u) || (movrec == 1u)) ? 1u : 0u;
+        uint32_t in_elec = (silent != 0u || stype == 2u) ? 1u : 0u;
+        st->in_movie_cached = in_movie;
+        st->in_elec_cached = in_elec;
 
         uint16_t ss[16];
         for (uint32_t i = 0u; i < 16u; i++) ss[i] = 0u;
@@ -646,7 +1093,7 @@ static void *es_hybrid_worker(void *arg) {
         uint32_t now_ms = es_now_ms();
         int act = es_hybrid_step(
             st, silent, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u),
-            (int32_t)(int8_t)mm[7], flash_active, cwb, live_view_ok, now_ms);
+            (int32_t)(int8_t)mm[7], flash_active, cwb, in_movie, live_view_ok, now_ms);
 
         if (act == 1) {
             if (es_set_silent_ui(st, 1) == 0) {
@@ -671,7 +1118,7 @@ static void *es_hybrid_worker(void *arg) {
     return (void *)0;
 }
 
-static void es_stop_silent_mode(volatile struct es_state *st) {
+static void es_stop_worker(volatile struct es_state *st) {
     if (st->worker_run || st->worker_alive) {
         st->worker_run = 0u;
         for (uint32_t i = 0u; i < 40u && st->worker_alive; i++) {
@@ -687,32 +1134,207 @@ static void es_stop_silent_mode(volatile struct es_state *st) {
     }
 }
 
-static void es_apply_silent_mode(volatile struct es_state *st, uint8_t mode) {
-    if (mode == ES_HYBRID_AUTO_ON) {
-        st->over_ticks = 0u;
-        st->low_ticks = 0u;
-        st->hybrid_owns_silent = 0u;
-        st->last_switch_ms = 0u;
-        st->s1_held = 0u;
-        st->dial_pulse_ms = 0u;
-        if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u && !st->worker_alive) {
-            typedef int (*pthread_create_fn_t)(uint32_t *, void *, void *(*)(void *), void *);
-            typedef int (*pthread_detach_fn_t)(uint32_t);
-            pthread_create_fn_t pt_create =
-                (pthread_create_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_CREATE_OFF);
-            pthread_detach_fn_t pt_detach =
-                (pthread_detach_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_DETACH_OFF);
-            uint32_t tid = 0u;
-            st->worker_run = 1u;
-            st->worker_alive = 1u;
-            if (pt_create(&tid, (void *)0, es_hybrid_worker, (void *)0) == 0) {
-                (void)pt_detach(tid);
-            } else {
-                st->worker_run = 0u;
-                st->worker_alive = 0u;
-            }
+static void es_start_worker(volatile struct es_state *st) {
+    st->over_ticks = 0u;
+    st->low_ticks = 0u;
+    st->hybrid_owns_silent = 0u;
+    st->last_switch_ms = 0u;
+    st->s1_held = 0u;
+    st->dial_pulse_ms = 0u;
+    if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u && !st->worker_alive) {
+        typedef int (*pthread_create_fn_t)(uint32_t *, void *, void *(*)(void *), void *);
+        typedef int (*pthread_detach_fn_t)(uint32_t);
+        pthread_create_fn_t pt_create =
+            (pthread_create_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_CREATE_OFF);
+        pthread_detach_fn_t pt_detach =
+            (pthread_detach_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_PTHREAD_DETACH_OFF);
+        uint32_t tid = 0u;
+        st->worker_run = 1u;
+        st->worker_alive = 1u;
+        if (pt_create(&tid, (void *)0, es_hybrid_worker, (void *)0) == 0) {
+            (void)pt_detach(tid);
+        } else {
+            st->worker_run = 0u;
+            st->worker_alive = 0u;
         }
     }
+}
+
+static void es_seed_var_from_camera(volatile struct es_state *st) {
+    if (st->libobj_base >= 0x00100000u) {
+        typedef void (*ds_read_fn_t)(int, void *);
+        ds_read_fn_t ds_read = (ds_read_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_DS_READ_OFF);
+        uint16_t ss[16];
+        for (uint32_t i = 0u; i < 16u; i++) ss[i] = 0u;
+        ds_read(DM_DATAID_SHUTTER, ss);
+        if (ss[7] == 1u && ss[0] == 1u && ss[1] >= 2u && ss[1] <= 25000u) {
+            st->var_denom_x1000 = es_clamp_denom((uint32_t)ss[1] * 1000u, st->cfg[0]);
+            return;
+        }
+    }
+    if (st->var_denom_x1000 < ES_VAR_DENOM_MIN_X1000) {
+        st->var_denom_x1000 = ES_VAR_DENOM_DEF_X1000;
+    }
+    st->var_denom_x1000 = es_clamp_denom(st->var_denom_x1000, st->cfg[0]);
+}
+
+static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1) {
+    if (cfg1 == 0u) {
+        st->var_enabled = 0u;
+        st->var_armed = 0u;
+        st->down_press_ms = 0u;
+    } else if (cfg1 == 1u) {
+        if (!st->var_enabled || st->var_last_cfg1 != 1u) {
+            es_seed_var_from_camera(st);
+        }
+        st->var_enabled = 1u;
+        st->var_armed = 1u;
+    } else {
+        uint32_t pd = var_preset_denom(cfg1);
+        if (pd != 0u) {
+            st->var_denom_x1000 = es_clamp_denom(pd, st->cfg[0]);
+        }
+        st->var_enabled = 1u;
+        st->var_armed = 0u;
+    }
+    st->var_last_cfg1 = cfg1;
+}
+
+static int es_query_lv(const volatile struct es_state *st) {
+    if (st->bus_api_va >= 0x00100000u && (st->bus_api_va & 3u) == 0u) {
+        es_bus_api_t *bus = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
+        if (bus->magic == MLV2_BUS_API_MAGIC && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
+            return bus->query_live_view() != 0;
+        }
+    }
+    return 1;
+}
+
+static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
+    (void)mgr;
+    (void)ev;
+    (void)notify;
+    (void)user;
+    volatile struct es_state *st = ST;
+
+    if (event_id == MLV2_KEY_POWER_OFF) {
+        /* Never swallow H01; do not unpatch mid-session on a7c_203. */
+        st->poweroff_count++;
+        return MLV2_EVT_PASS;
+    }
+    if (event_id == ES_KEY_S1_PRESS) {
+        st->s1_held |= 1u;
+        if (st->var_armed) {
+            st->var_armed = 0u;
+            st->hud_dirty = 1u;
+        }
+        return MLV2_EVT_PASS;
+    }
+    if (event_id == ES_KEY_S1_REL) {
+        st->s1_held &= ~1u;
+        return MLV2_EVT_PASS;
+    }
+    if (event_id == ES_KEY_S2_PRESS) {
+        st->s1_held |= 2u;
+        if (st->var_armed) {
+            st->var_armed = 0u;
+            st->hud_dirty = 1u;
+        }
+        return MLV2_EVT_PASS;
+    }
+    if (event_id == ES_KEY_S2_REL) {
+        st->s1_held &= ~2u;
+        return MLV2_EVT_PASS;
+    }
+
+    if (!st->var_enabled) {
+        if (event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_DIAL_CCW ||
+            event_id == ES_KEY_WHEEL_CW || event_id == ES_KEY_WHEEL_CCW) {
+            st->dial_pulse_ms = es_now_ms();
+        }
+        return MLV2_EVT_PASS;
+    }
+
+    if (st->swallow_enter_rel && event_id == ES_KEY_ENTER_REL) {
+        st->swallow_enter_rel = 0u;
+        return MLV2_EVT_SWALLOW;
+    }
+
+    if (!st->var_armed) {
+        /* Long-press DOWN (600 ms) re-arms Live Tune when cfg[3] == 0 (Menu + Hold DN) */
+        if (st->cfg[3] == 0u && es_query_lv(st) && !st->s1_held) {
+            if (event_id == ES_KEY_DOWN_PRESS) {
+                if (st->down_press_ms == 0u) {
+                    st->down_press_ms = es_now_ms();
+                } else if ((es_now_ms() - st->down_press_ms) >= ES_DOWN_HOLD_MS) {
+                    st->var_armed = 1u;
+                    st->down_press_ms = 0u;
+                    st->hud_dirty = 1u;
+                    es_render_hud_all(st);
+                    return MLV2_EVT_SWALLOW;
+                }
+            } else if (event_id == ES_KEY_DOWN_REL) {
+                if (st->down_press_ms != 0u && (es_now_ms() - st->down_press_ms) >= ES_DOWN_HOLD_MS) {
+                    st->var_armed = 1u;
+                    st->down_press_ms = 0u;
+                    st->hud_dirty = 1u;
+                    es_render_hud_all(st);
+                    return MLV2_EVT_SWALLOW;
+                }
+                st->down_press_ms = 0u;
+            }
+        }
+        if (event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_DIAL_CCW ||
+            event_id == ES_KEY_WHEEL_CW || event_id == ES_KEY_WHEEL_CCW) {
+            st->dial_pulse_ms = es_now_ms();
+        }
+        return MLV2_EVT_PASS;
+    }
+
+    /* Variable Shutter Live Tune is armed */
+    if (!es_query_lv(st) || event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK) {
+        st->var_armed = 0u;
+        st->hud_dirty = 1u;
+        return MLV2_EVT_PASS;
+    }
+
+    if (event_id == ES_KEY_ENTER_PRESS) {
+        st->var_armed = 0u;
+        st->swallow_enter_rel = 1u;
+        es_render_hud_all(st);
+        return MLV2_EVT_SWALLOW;
+    }
+
+    if (event_id == ES_KEY_RIGHT_PRESS || event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_WHEEL_CW) {
+        st->var_denom_x1000 = es_step_denom(st->var_denom_x1000, 1, st->cfg[2], st->cfg[0]);
+        (void)es_commit_cave_params(st);
+        es_render_hud_all(st);
+        return MLV2_EVT_SWALLOW;
+    }
+    if (event_id == ES_KEY_LEFT_PRESS || event_id == ES_KEY_DIAL_CCW || event_id == ES_KEY_WHEEL_CCW) {
+        st->var_denom_x1000 = es_step_denom(st->var_denom_x1000, -1, st->cfg[2], st->cfg[0]);
+        (void)es_commit_cave_params(st);
+        es_render_hud_all(st);
+        return MLV2_EVT_SWALLOW;
+    }
+    if (event_id == ES_KEY_UP_PRESS) {
+        st->var_denom_x1000 = es_harmonic_denom(st->var_denom_x1000, 1, st->cfg[0]);
+        (void)es_commit_cave_params(st);
+        es_render_hud_all(st);
+        return MLV2_EVT_SWALLOW;
+    }
+    if (event_id == ES_KEY_DOWN_PRESS) {
+        st->var_denom_x1000 = es_harmonic_denom(st->var_denom_x1000, 0, st->cfg[0]);
+        (void)es_commit_cave_params(st);
+        es_render_hud_all(st);
+        return MLV2_EVT_SWALLOW;
+    }
+    if (event_id == ES_KEY_RIGHT_REL || event_id == ES_KEY_LEFT_REL ||
+        event_id == ES_KEY_UP_REL || event_id == ES_KEY_DOWN_REL) {
+        return MLV2_EVT_SWALLOW;
+    }
+
+    return MLV2_EVT_PASS;
 }
 
 static uint32_t do_restore_with_devmem(volatile struct es_state *st) {
@@ -723,33 +1345,9 @@ static uint32_t do_restore_with_devmem(volatile struct es_state *st) {
     st->last_err = err;
     if (err == ES_ERR_NONE) {
         st->active = 0u;
+        st->var_ctrl_shadow = 0u;
     }
     return err;
-}
-
-static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
-    (void)mgr;
-    (void)ev;
-    (void)notify;
-    (void)user;
-    volatile struct es_state *st = ST;
-    if (event_id == MLV2_KEY_POWER_OFF) {
-        /* Never swallow H01; do not unpatch mid-session (0x15010012 can fire
-         * during live camera operation on a7c_203; cold boot reloads stock av-cam.bin). */
-        st->poweroff_count++;
-    } else if (event_id == ES_KEY_S1_PRESS) {
-        st->s1_held |= 1u;
-    } else if (event_id == ES_KEY_S1_REL) {
-        st->s1_held &= ~1u;
-    } else if (event_id == ES_KEY_S2_PRESS) {
-        st->s1_held |= 2u;
-    } else if (event_id == ES_KEY_S2_REL) {
-        st->s1_held &= ~2u;
-    } else if (event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_DIAL_CCW ||
-               event_id == ES_KEY_WHEEL_CW || event_id == ES_KEY_WHEEL_CCW) {
-        st->dial_pulse_ms = es_now_ms();
-    }
-    return MLV2_EVT_PASS;
 }
 
 __attribute__((visibility("default")))
@@ -776,15 +1374,30 @@ int es_on(void) {
 
     st->active = 1u;
     st->apply_count++;
+
     es_bus_api_t *bus = es_discover_runtime(st);
     if (bus && st->bus_ev_handle <= 0 && (bus->caps & MLV2_BUS_CAP_EV)) {
         int h = bus->ev_subscribe(ES_BUS_OWNER, -100, es_bus_ev_cb, (void *)0);
         if (h > 0) st->bus_ev_handle = h;
     }
+    if (bus && st->bus_render_handle <= 0 && (bus->caps & MLV2_BUS_CAP_RENDER) && bus->render_subscribe) {
+        int rh = bus->render_subscribe(ES_BUS_OWNER, MLV2_RENDER_AFTER, 10, es_bus_render_cb, (void *)0);
+        if (rh > 0) st->bus_render_handle = rh;
+    }
+    if (bus && st->bus_ppf_handle <= 0 && (bus->caps & MLV2_BUS_CAP_PPF) && bus->ppf_subscribe) {
+        int ph = bus->ppf_subscribe(ES_BUS_OWNER, 10, es_bus_ppf_cb, (void *)0);
+        if (ph > 0) st->bus_ppf_handle = ph;
+    }
     if (bus && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
         (void)bus->query_live_view();
     }
-    es_apply_silent_mode(st, ES_HYBRID_AUTO_ON);
+
+    es_apply_var_cfg(st, st->cfg[1]);
+    if (st->var_enabled) {
+        (void)es_commit_cave_params(st);
+        es_render_hud_all(st);
+    }
+    es_start_worker(st);
     write_log("es_on", tv, err, st->active);
     return 0;
 }
@@ -800,32 +1413,12 @@ int es_cfg(int reason) {
         return es_on();
     }
 
-    long fd = sc3(5 /* open */, (long)"/dev/mem", 2 | 04010000 /* O_RDWR | O_SYNC */, 0);
-    if (fd < 0) {
-        st->last_err = ES_ERR_DEVMEM;
-        write_log("es_cfg", tv, st->last_err, st->active);
-        return -1;
+    es_apply_var_cfg(st, st->cfg[1]);
+    if (st->var_enabled) {
+        st->var_denom_x1000 = es_clamp_denom(st->var_denom_x1000, st->cfg[0]);
     }
-    uint32_t err = ES_ERR_NONE;
-    volatile uint32_t *p0 = map_pa_page(fd, AVCAM_PHYS_BASE, &err);
-    if (p0) {
-        if (!check_oril(p0)) {
-            err = ES_ERR_ORIL;
-        } else {
-            volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
-            if (cave[62] != ES_CAVE_MAGIC) {
-                err = ES_ERR_CAVE;
-            } else {
-                cave[63] = tv;
-                __asm__ volatile("dsb" ::: "memory");
-                if (cave[63] != tv) err = ES_ERR_WRITE_CAVE;
-            }
-        }
-        unmap_pa_page(p0);
-    }
-    sc3(6 /* close */, fd, 0, 0);
-    st->last_err = err;
-
+    uint32_t err = es_commit_cave_params(st);
+    es_render_hud_all(st);
     write_log("es_cfg", tv, err, st->active);
     return (err == ES_ERR_NONE) ? 0 : -1;
 }
@@ -833,13 +1426,18 @@ int es_cfg(int reason) {
 __attribute__((visibility("default")))
 int es_off(void) {
     volatile struct es_state *st = ST;
-    es_stop_silent_mode(st);
-    if (st->bus_ev_handle > 0) {
+    st->var_enabled = 0u;
+    st->var_armed = 0u;
+    es_render_hud_all(st);
+    es_stop_worker(st);
+    if (st->bus_ev_handle > 0 || st->bus_render_handle > 0 || st->bus_ppf_handle > 0) {
         es_bus_api_t *bus = es_discover_runtime(st);
         if (bus && bus->cleanup_owner) {
             bus->cleanup_owner(ES_BUS_OWNER);
         }
         st->bus_ev_handle = 0;
+        st->bus_render_handle = 0;
+        st->bus_ppf_handle = 0;
     }
     uint32_t err = do_restore_with_devmem(st);
     st->off_count++;

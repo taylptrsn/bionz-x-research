@@ -372,7 +372,7 @@ The Python package that tools and tests import. Package responsibilities
 | `visualization/` | Treemap and research-status SVG rendering. |
 | `debug/`, `sensor/`, `avcam/` | ARM hook / gadgetcore-EP0 debug models; sensor/DFE tables (IMX284 P2S, SGC0 syncseq, sabin); Open Gate patch specs and sensor-mode state (`og_*`). |
 | `mod_manager/` | Mod Manager logic (GUI in `tools/`). |
-| `testing/` | Standard-library-only helpers for the six-tier BIONZ Verification & Test Standard (`docs/TESTING_STANDARD.md`). |
+| `testing/` | Standard-library-only helpers for the six-tier BIONZ Verification & Test Standard (`docs/TESTING_STANDARD.md`), plus Unicorn Thumb-2 `LDRD`/`STRD` alignment guard `align_guard.py`. |
 
 Root modules: `usb_debug_descriptors.py`, `usb_debug_ring.py`, `winusb_transport.py`, `uxc_codec.py` (stdlib `.uxc`/`.uxd` container codec).
 `project_paths.py` at the repo root is the single path-resolution and per-host config
@@ -409,26 +409,25 @@ One-purpose research, analysis, probe and replay modules. Family prefixes:
 | `menu_`, `native_` | Menu model, touch, widget and native snapshot probes. |
 | `disasm_`, `find_`, `inspect_`, `analyze_` | Focused disassembly / discovery helpers. |
 
-Subdirectories: `ghidra/` (Java scripts `AvcamOrilImport`, `BoundedThumbProcedures`,
+Subdirectories: `camlink/` (shared Layer-1 host transport, gates, USB hygiene, receipts, and camera-faithful QEMU staging), `ghidra/` (Java scripts `AvcamOrilImport`, `BoundedThumbProcedures`,
 `PersistentSymbolDaemon`), `qemu_plugins/` (C TCG plugins such as `cp_store_trace.c`).
 
 Cross-cutting tools worth knowing (all under `tools/research/`): `knowledge_map.py`,
 `claim_coverage.py`, `symbol_index.py`, `signature_scanner.py`, `qemu_snapshot.py`,
 `qemu_tcg_trace.py`, `ghidra_mcp.py`, `a6700_preflight.py`, `a6700_state_compare.py`,
-`render_tier1_svg.py`, `artifacts_gc.py`, `ci_check.py`, `devmem_policy.py` (mandatory for
-any `/dev/mem` access).
+`prism_link.py`, `prism_check.py`, `render_tier1_svg.py`, `artifacts_gc.py`, `ci_check.py`.
 
 ### 6.2 Other tool directories
 
 | Path | Contents |
 | --- | --- |
-| `tools/native_camera/` | C/ARM helpers pushed to the camera (`ro_page.c`, debugger patches, `mlv2/`, `hook/`, `emunand/`, `zve10/`), WSL build scripts. |
+| `tools/native_camera/` | C/ARM helpers pushed to the camera (`ro_page.c`, `prism_usb_debugd.c` + `build_prism_usb_debugd_macos.sh`, debugger patches, `mlv2/`, `hook/`, `emunand/`, `zve10/`), WSL/macOS build scripts. |
 | `tools/kits/` | Installable diagnostic kits (`camera_lab.py`, `opengate_a6400.py`). |
 | `tools/fw_profiles/` | Firmware profile ingest/resolve/report plus `profiles/*.json` per body/build (e.g. `ilce6400-fw200-8257.json`). |
 | `tools/codec10/` | High-bit-depth Cortex-A5 codec work (E0758). |
 | `tools/mod_manager_ui/` | Web UI (HTML/JS/CSS) for the Mod Manager. |
 | `tools/mod_manager_gui.py` | Desktop GUI entry point (logic in `src/a6400/mod_manager/`). |
-| `tools/camera_debugger.py`, `camera_link.py`, `camera_shell.py`, `usb_*.py` | Camera connection, native USB/TCP debugger (`info`, `ps`, `read`, `exec`, `mem`, `push`, `dmesg`, `dump-ring`, `usb-state`, `recover`), and terminal entry points. |
+| `tools/camera_debugger.py`, `camera_link.py`, `camera_shell.py`, `usb_*.py`, `devmem_policy.py`, `ro_page.py` | Camera connection, native USB/TCP debugger (`info`, `ps`, `read`, `exec`, `mem`, `push`, `dmesg`, `dump-ring`, `usb-state`, `recover`), terminal entry points, mandatory `/dev/mem` policy (`devmem_policy.py`), and `SIGBUS`-guarded single-page reader (`ro_page.py`). |
 | `tools/research/install_mlv2.py`, `reload_mod.py`, `package_mlv2_sd.py`, `upgrade_usb_debugger.py` | RAM-only Mod Loader v2 install, hot-reload, SD-boot `MLV2.TAR` packager, and zero-Senser v1->v2 debugger upgrade. |
 | `tools/uxc_patcher.py` | Declarative `.uxc`/`.uxd` native HUD widget patcher (built on `src/a6400/uxc_codec.py`) with Unicorn verification (`E9905`). |
 | `tools/toolchain.json` | Qualified local toolchain pins. |
@@ -436,6 +435,8 @@ any `/dev/mem` access).
 ---
 
 ## 7. Emulators: `emulators/`
+
+> **Frozen pre-split path (2026-12-09):** `emulators/` remains temporarily for legacy test compatibility only. Land new emulator changes in [`AlphaPrism-dev/emulators`](https://github.com/AlphaPrism-dev/emulators) (`AGENTS.md` §1).
 
 Only the machine overlay and host tooling are tracked; upstream QEMU trees live in local
 caches/build dirs. Every machine follows the same pattern: an out-of-tree
@@ -459,13 +460,15 @@ complementary: QEMU boots the full virtual camera; Unicorn runs fast isolated ke
 
 ## 8. Mods: `mods/`
 
+> **Frozen pre-split path (2026-12-09):** Do not add new mods/features in `mods/`; route ongoing changes to [`AlphaPrism-dev/prism-mods`](https://github.com/AlphaPrism-dev/prism-mods) and loader changes to [`AlphaPrism-dev/prism-loader`](https://github.com/AlphaPrism-dev/prism-loader) (`AGENTS.md` §1).
+
 Runtime camera mods (RAM-only; no firmware flashing). Two organizing axes:
 
 - **Per mod:** `mods/<mod_name>/` - source, build scripts, README, packaged `.mod`:
   `film_sims/`, `menu_touch_full/`, `arri_isp/arrivederci/`, `open_gate/`, `cine422/`,
   `pp_unlock/`, `photon_bin_6mp/`, `silent_shutter_unlock/`, `silent_flash_unlock/`,
   `wifisync/`, `bitrate_boost/`, `movie_nr/`, `dcv_soft/`, `slog3_ext/`, `mods_tab_look/`,
-  `mods_ui/`, `remote_keypad/`, `liveview_quality/`, `rear_lcd_60fps/`, `hd_comp0/`,
+  `mods_ui/`, `remote_keypad/`, `prism_link/` (`PrismLink.mod` developer/agent backplane: `E2600002`–`E2600008` verified physical `31,432 B` `0a7615a1...` with bidirectional PC Remote `0x9203`/`0x9205`/`0x9207`/`0x9209` — Data-In channel reads, Data-Out `PLS0`/`PLW0`/`PLU0`, op/arg control, and Data-In streaming — silent `ui_drain` `MLV2_BUS_CAP_UI_DISPATCH`, active front-buffer HUD `osd_src=3`, live USB re-enumeration + MSC `prism_usb_debugd.elf`, `PLU0` `.uxc`/`.uxd` into `/tmp_bt/mods/uxc/`, `PL_CH_RELOAD_RES`/`PL_CH_AUTOBOOT_LOG`, `cmd_drops`, `plu0_errs`, `shot cancel`/timeout, full `prepare-off`/`pl_off` cleanup, CLI `tools/research/prism_link.py`, quick ref `docs/PRISM_LINK_QUICKREF.md`), `liveview_quality/`, `rear_lcd_60fps/`, `hd_comp0/`,
   `iso_min_ss/`, `perf_fix/`, `focus_bracket_a6100/`, `focus_bracket_a7c/`, ...
   (`mlv2.h`/`core.c` support `EXC1` mutual exclusion and the `MlBusApi` `"BUS1"` shared
   event/render/PPF/touch/widget/UXC bus (`CTX_VERSION 7`, `SMOD_V2_FLAG_BUS = 256`, `E9905`);
@@ -498,8 +501,9 @@ End-to-end wiring checklist when building or porting a Mod Loader v2 / SMOD v2 m
      `debugger_ready` / `msc_verified`.
    - *Volatile Senser/Jiritsu RAM launch (`WinUSB` or Android USB-OTG, zero flash writes,
      e.g. `ILCE-7C` 2.03, `ILCE-7M3` 4.04):* `package_mlv2_sd` +
-     `tools/native_camera/mlv2/ram_launch_ilce7m3_usb.sh` (plus `flash_a7c_fast.py` for
-     `a7c_203`, `probe_wbi_resume_ilce7m3.sh` for WBI resume checks, and
+     `tools/native_camera/mlv2/ram_launch_ilce7m3_usb.sh` (plus canonical
+     `tools/native_camera/mlv2/flash_ram_fast.py` for `a7c_203` — legacy compat wrapper
+     `flash_a7c_fast.py` — `probe_wbi_resume_ilce7m3.sh` for WBI resume checks, and
      `apps/android/a7m3_ram_loader/` for phone OTG).
    - *Persistent SD-boot (`MLV2.TAR` on SD + `/setting/mlv2_sd_boot*`):*
      `package_mlv2_sd` + GUI `msc_sd_boot`.
@@ -637,8 +641,9 @@ Rules that save time here:
 | av-cam / DFE / vcdcodec / SPICA / DMM / libmpr / libObj / `#uxcscn` / viewUnified2 / CP analysis | Section 4.3 table; `docs/INDEX.md`, `docs/mass_research_backlog.md`, `docs/remaining_opens.md`. |
 | QEMU a6400 machine | `emulators/qemu-a6400/README.md`, `STATUS.md`, `docs/map/qemu-a6400.md`. |
 | USB / UVC / PTP | `docs/UVC_PTP_STATUS.md`, `docs/CONTRIBUTING_UVC_PTP.md`, `docs/map/usb-*.md`. |
-| Mod development or install | `mods/README.md`, `docs/MOD_LOADER_V2_DESIGN.md`, `docs/MOD_MANAGER_GUI.md`. |
-| Flasher / Mod Manager install path | `tools/camera_debugger.py`, `tools/research/install_mlv2.py`, `tools/research/reload_mod.py`, `tools/research/package_mlv2_sd.py`, `src/a6400/mod_manager/`, `docs/MOD_MANAGER_GUI.md`. |
+| Mod development or install | `mods/README.md`, `docs/MOD_LOADER_V2_DESIGN.md`, `docs/MOD_MANAGER_GUI.md`, `docs/PRISM_LINK_QUICKREF.md`. |
+| Prism Link / live debug / check parity | `docs/PRISM_LINK_QUICKREF.md`, `tools/research/prism_link.py`, `tools/research/prism_check.py`. |
+| Flasher / Mod Manager install path | `tools/camera_debugger.py`, `tools/native_camera/mlv2/flash_ram_fast.py`, `tools/research/install_mlv2.py`, `tools/research/reload_mod.py`, `tools/research/package_mlv2_sd.py`, `src/a6400/mod_manager/`, `docs/MOD_MANAGER_GUI.md`. |
 | Open Gate / sensor / DFE feature work | `docs/OPEN_GATE_RESEARCH_HANDOFF.md`, `docs/QEMU_OPENGATE_WORKFLOW.md`, `docs/DFEOUT_RESEARCH_MAP.md`, `src/a6400/avcam/`, `tools/kits/opengate_a6400.py`. |
 | ISP color / Film Sims / Look Lab | `docs/ISP_TRANSFORM_CATALOG.md`, `docs/BIONZ_LOOK_LAB.md`, `docs/fuji_official_luts.md`, `apps/isp-studio/`, `mods/film_sims/`. |
 | Test standards | `tests/README.md`, `docs/TESTING_STANDARD.md`, `docs/VALIDATION.md`. |
@@ -703,5 +708,5 @@ Before committing or opening a PR, every agentic change must satisfy:
    `docs/map/sources/<area>.toml` and run `python -m tools.research.knowledge_map build`
    and `check` in the same change.
 6. **Full CI guardrail pass:** `python -m tools.research.ci_check --summary` must report
-   **6/6 PASS** (`py_compile`, `test_discovery_guard`, `binary_and_size_guard`,
-   `markdown_links`, `status_svg_sync`, `guardrail_tests`).
+   **7/7 PASS** (`py_compile`, `test_discovery_guard`, `binary_and_size_guard`,
+   `markdown_links`, `stale_repo_urls`, `status_svg_sync`, `guardrail_tests`).

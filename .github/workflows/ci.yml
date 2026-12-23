@@ -283,6 +283,7 @@ jobs:
           bash mods/silent_shutter_unlock/build_v2_wsl.sh $T/ci-silent-8257 --target ilce_6400_8257
           bash mods/silent_shutter_unlock/build_v2_wsl.sh $T/ci-silent-a7c203 --target ilce_7c_203
           python mods/silent_shutter_unlock/test_mod_v2_unicorn.py $T/ci-silent $T/ci-silent-8257 $T/ci-silent-a7c203
+          bash mods/opengate_v3/build_v2_wsl.sh $T/ci-ogv3-a7c203 --target ilce_7c_203
           bash mods/movie_nr/build_wsl.sh $T/ci-movienr
           bash mods/movie_nr/build_wsl.sh $T/ci-movienr-a7c203 -DTARGET_ILCE7C_203=1
           bash mods/movie_nr/build_wsl.sh $T/ci-movienr-a7m3 -DTARGET_ILCE7M3_404=1

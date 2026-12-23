@@ -18,9 +18,10 @@ the repository root `AGENTS.md`, which wins on conflict.
 
 ## Language
 
-- **Rust first (owner rule).** Every new tool is written in Rust under
+- **Rust first (owner rule).** Every **new standalone tool** is written in Rust under
   `tools/native/<name>/`, not only tools with a hot path. **Default (owner rule, 2026-12-10, F-210):
-  Rust-only.** The tool is the crate alone: a documented build line (`cargo build --release`),
+  Rust-only.** (Existing Python USB/research CLIs such as `prism_link.py`, `prism_check.py`,
+  `camera_debugger.py`, and `flash_ram_fast.py` are maintained in Python per the rule below.) The tool is the crate alone: a documented build line (`cargo build --release`),
   in-crate unit tests (`cargo test`), no Python wrapper and no pure-Python fallback. A thin Python
   CLI in `tools/research/` with a fallback exists only for older tools that already have one
   (and where hermetic Python tests depend on it).
@@ -60,6 +61,6 @@ observed data flow goes to `a6700_trace` (`who-wrote`, `slice`).
 
 ## After a change
 
-- Document new flags in `docs/A6700_SESSION_SETUP.md`.
+- Document new `a6700_*` flags in `docs/A6700_SESSION_SETUP.md`, and Prism Link / flasher CLI flags in `docs/PRISM_LINK_QUICKREF.md`.
 - When a change fixes friction entries, delete them from `docs/a6700-cp/DEV_FRICTION.md` and
   name their ids in the commit message.

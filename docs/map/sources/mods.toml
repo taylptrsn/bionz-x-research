@@ -8,7 +8,7 @@ title = "Mod Loader and firmware mods"
 scope = """
 Mod Loader v2 in QEMU and on cameras, command items, nested SMNU submenus, standalone SD auto-boot, the ILCE-6100 Picture Profile unlock and Mod Loader port, mod qualification, candidate 36-exposure film-roll tracking, the external ZV-E10 adapted menu, the external ILCE-6000 (CXD90014) Mods menu rows (Look, PhotonBin 6MP), the external ILCE-5000 Mods menu rows (emulator only), and the external RAM-only app runtime that runs ARC1 packages from the SD card inside im.elf."""
 evidence_span = "see record index"
-reviewed = "2026-12-07"
+reviewed = "2026-12-21"
 records = [
   "E9245:bm74",
   "E9257:bm74",
@@ -33,6 +33,15 @@ records = [
   "E0845:menu-touch",
   "E0846:ilce-7c-203",
   "E0888:automated-filmsims",
+  "E2600001",
+  "E2600002",
+  "E2600003",
+  "E2600004",
+  "E2600005",
+  "E2600006",
+  "E2600007",
+  "E2600008",
+  "E2600009",
   "E0575-E0577",
   "E0592",
   "E9101-E9104",
@@ -83,7 +92,6 @@ records = [
   "E0903:ilce-7rm4a",
   "E0904:ilce-7rm4a",
   "0904-filmsim-hardware/*",
-  "E2600001",
 ]
 
 [[entity]]
@@ -925,3 +933,59 @@ entities = ["mod.loader-v2", "mod.eshutter-speed"]
 status = "verified-physical"
 text = "On a physical ILCE-7C FW 2.03 (a7c_203, ORIL 0x64588400), EShutterSpeed.mod (mods/ilce_7c_203/EShutterSpeed.mod, 7,924 B, sha256:df65a78873a7d6e1..., SMOD v2 + SMNU 1-tap radio, zero im.elf hooks, zero BK4 mutation, lock-free av-cam.bin cave at PA 0x035c6600) is verified physically via automated PC Remote .ARW linearity sweeps at ISO 8000 and outdoor daylight ISO 100 across 1/8000, 1/16000, 1/20000, and 1/25600 s (1/25000 dial, ~4.5-4.9 us pulse offset, sub-1 DN banding, zero daylight charge-leakage gradient), confirms Mechanical/EFCS stays strictly capped at 1/4000 s when Silent Shooting is Off, excludes 1/32000 s at the measured ~1/25600 s (~41.6 us) IMX410 physical floor, verifies live Auto On/Off and Hybrid M+E switching in A and M modes over MlBusApi BUS1, and is registered in the ILCE-7C FW 2.03 Mod Manager catalog (eshutter_speed) with release-combination coexistence tests alongside SilentShutterUnlock, FilmSimulations, and MenuTouchFull. Shorter electronic exposure does not reduce rolling-shutter distortion (~36 ms readout) or LED/PWM banding."
 evidence = ["E2600001"]
+
+[[claim]]
+id = "C2600002"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "PrismLink.mod (22,568 B, code 21,288 B, sha256 74530631..., 6 TGT1 entries, flags=0x140 TGT1|BUS1, AUTO_ON=0, no SMNU) packages a single ON/OFF developer & agent backplane in im.elf driven by @end-framed /tmp_bt/prism/cmd or PTP 0x9207 (0xD2FF 8-bit arg latch + 0xD2FE 8-bit op, 0xD2F1..0xD2FF = 15 codes), with atomic rename outputs, reverse-order hooks_revert (core.c:1523), and pack_mod_v2 --bus + raw templates. Step-0 ThreadProbe.mod showed sony-a7c EV thread 0x1aa != menu-hook thread 0x183 (vs sony-a6400 0x160 == 0x160), locking PL_ENABLE_ML_CTRL=0. Verified in Unicorn (4/4 hooks_revert 2/2, pack_mod_v2 8/8, mod meta/CLI 6/6), sony-a7c QEMU (file/service 74.2 s SUMMARY 6/6 + strict DWC3 PTP 109.9 s props=112 15/15 codes, MENU LCD diff, hud_mode=2, rollback props=97), and sony-a6400 QEMU 8.2.5.7 (123.2 s SUMMARY 6/6 after skipping psm_dig_level_m tid=388 utime=0 and mapping libInfraRemote.so via IDT_CAM + PC Remote + USB_CID_HIGH=1 + VBUS). Not yet run on physical hardware; debugger/usb remain fail-closed."
+evidence = ["E2600002"]
+
+[[claim]]
+id = "C2600003"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "On physical ILCE-7C FW 2.03 hardware (volatile /tmp_bt only, zero NAND/SD writes), PrismLink.mod (22,568 B, sha256 74530631..., tgt_idx=0, im.elf pid=162, ui_tid=404, helper_tid=1407) passed 13/13 Senser checks (SUMMARY 6/6, @end framing held, read /proc/uptime OK, /dev/mem and /sys ERR_RANGE, peek libtestcmd.so=7f454c46, peek 0x0 ERR_RANGE, debugger/usb ERR_UNSUPPORTED, mods ERR_THREAD, hud_mode=2) and USB PC Remote 054C:0D2B PTP verification (0x9202 version=200 props=80 controls=15 prism_present=15/15, 8x 0x9207 rc=0x2001 with LCD opening Menu, scrolling, closing Menu, and opening Fn), with post-PTP hook_hits=8, ppf_frames=4084 (fps_x10=275), threads=196, and strictly monotonic uptime_ms 1017370->1150050->1381050. Fixed senser_path() traversal prefix and macOS unmount in tools/research/prism_link.py (7/7 unit, 4/4 Unicorn). ILCE-6400 remains QEMU-only."
+evidence = ["E2600003"]
+
+[[claim]]
+id = "C2600004"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "PrismLink.mod Phase 2 (29,900 B, code 27,868 B, sha256 c3f3b4c6..., PL_ABI_VER=2, PL_ENABLE_ML_CTRL=1, 7 TGT1 entries adding ILCE-7M3 4.04 pl_a7m3_c2k aux=0xfa0072f6 and ZV-E10 2.03 MrpwDeviceManager aux=0xfa006288; ZV-E10 2.02 omitted until unpacked) paired with BUS1 v2 core.bin (ui_drain_register/unregister, lazy libra::getArchive events uxc hook, opt-in /tmp_bt/mlv2/freeze-hooks clone+ptrace applier) adds startup-race-free pl_on(), RAM-only Bkup_Read/Bkup_Write GOT usb override, gated pl_vfork_exec debugger (A6400_EPHEMERAL_RAM=1), zero-open /proc/self/maps /dev/stream OSD discovery (osd_src=2; opt-in gfx-off after 0x013f0118 read 0xffffffff and full .bss scans returned 0 hits on sony-a6400 and sony-a7c QEMU), and async PPM P6 shot capture. Verified in Unicorn (6/6, mod/CLI 7/7, mlv2_phase2 3/3, hooks_revert 2/2, pack_mod_v2 8/8), sony-a7c QEMU (78 s: ui_drain_mods, UXC evt_count=256, usb 1->2->0 and prior usb_hits=154, dbg_unqualified->dbg_no_bin, osd_src=2 hud_draws=118, shot.ppm 921,615 B), and sony-a6400 8.2.5.7 QEMU (130.3 s: ui_drain_mods, UXC evt_count=176, usb 1->2->0, dbg_no_bin, osd_src=2 hud_draws=120, shot.ppm 921,615 B). Active front-buffer HUD compositing remains a follow-up; physical ILCE-6400 remains QEMU-only; prism-mods port awaits AlphaPrism-dev/prism-loader#8."
+evidence = ["E2600004"]
+
+[[claim]]
+id = "C2600005"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "On physical ILCE-7C FW 2.03 hardware (volatile /tmp_bt only, zero NAND/SD writes), PrismLink.mod Phase 2 (PL_ABI_VER=2, PL_ENABLE_ML_CTRL=1) + BUS1 v2 core.bin (32,724 B, sha256 117470e9...) passed 18/18 Senser checks (ver=2, ml_ctrl_en=True, SUMMARY 6/6, @end framing, /dev/mem and /sys ERR_RANGE, peek libtestcmd.so=7f454c46, 10 /dev/stream VMAs osd_src=2 640x480, debugger ERR_UNSUPPORTED dbg_unqualified, usb GOT 1->2->0), events uxc (evt_count=256, last_uxc='lang_cmn.uxc'), /dev/stream OSD pixel capture (37,762 non-zero bytes across 399 rows, truncated at 888,832 B / 0xd9000 by 1 MiB /tmp_bt), and BUS1 v2 ui_drain mods.json, with constant pid=162, threads=196, ppf_frames=2093, and monotonic uptime_ms 322280->389030->986090->1122300. Fixed three defects surfaced on hardware: core.c bus_init() v1->v2 state reuse crash on MENU (regression test 4/4 OK), prism_link.c flush_shot_ppm() missing ml_write() check & tmp unlink on ENOSPC (rebuilt PrismLink.mod 29,968 B sha256 ea782fb6..., 7/7 OK), and tools/research/prism_link.py macOS libusb sess.close() hang (2 s daemon-thread bound). hud_draws=0 while live_view=0; full-res uncompressed shot ram exceeds 1 MiB /tmp_bt; ILCE-6400 remains QEMU-only."
+evidence = ["E2600005"]
+
+[[claim]]
+id = "C2600006"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "PrismLink.mod (28,408 B, 4,360 B headroom to 32 KiB, code 24,776 B = 0x60c8, flags=0x140, 7 TGT1 entries / 8 hooks per hooked target, sha256 a1c1ea98...) adds bidirectional single-mode PC Remote transport over stock Sony PTP 0x9209 (self-disarming GetAllExtDevicePropInfo Data-In via PL_OFF_PTP_RD_ARMED=18; legacy 0x9203 stalled EP3 in ver=200) and 0x9205 (SetExtDevicePropValue 0xD2FE Data-Out: PLS0/PLW0/PLU0 + cmd_kick fast wake), 1 MiB-safe shot ram (153,616 B 320x240 RGBA4444 PLSH) and zero-tmpfs shot buf (614,416 B 640x480 RGBA4444 streamed via 0x9209 chan 8), and fixes an ARMv7 Cortex-A5 silicon STRD alignment crash in tools/native_camera/mlv2/mod_v2.ld (ALIGN(4) -> ALIGN(8) + csz % 8 == 0 build guard). Verified across Unicorn/unit tests (29/29 OK), strict DWC3 sony-a7c QEMU (101.8 s ALL_A7C_C2_PTP_CHECKS_PASS: 0x9202 15/15, status/maps/peek 7f454c46, stock 0x9209 passthrough len=2990, auto-Menu mods.json, zero-tmpfs shot buf 640x480 PNG, PLU0 upload + ../evil.mod rejection), and physical ILCE-7C FW 2.03 in PC Remote 054C:0D2B (status ver=2 pid=162 live_view=1 ptp_io_hits=1, hands-free auto-Menu mods.json, zero-tmpfs shot --buf 6,344 B 640x480 RGBA PNG with 8,322 nonzero px, and 77 ms batch selftest+status). ILCE-6400 remains QEMU-only."
+evidence = ["E2600006"]
+
+[[claim]]
+id = "C2600007"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "PrismLink.mod (30,160 B, 2,608 B headroom to 32 KiB, code 26,528 B, sha256 b8bdce24...) + BUS1 v2 core.bin (MLV2_BUS_CAP_UI_DISPATCH, a7c_203 33,648 B sha256 77ab28d8...) + freestanding zero-libc prism_usb_debugd.elf (6,424 B sha256 b3707540..., feature 0x23 MSC-only per E0401 §7) + full PC Remote CLI parity (tools/research/prism_link.py) are verified offline (40/40 Unicorn/unit tests), in sony-a7c QEMU (streamline 98.2 s, USB switch + usb_debugd 133.2 s), and on physical ILCE-7C FW 2.03 hardware (volatile /tmp_bt only): live MSC 054C:0D29 -> PC Remote 054C:0D2B stage auto-hop (bus_caps=127, usb_mode=1, STAGE_AND_HOP_OK), silent ViewManager::dispatchEvent ui_drain mods (zero Menu flash), active front-buffer HUD (osd_src=3, live_e2600007_hud_full.png PL 162 525 R65680 T197, cleanly cleared in live_e2600007_hud_off.png), live PC Remote -> stock MSC + post-MSC prism_usb_debugd.elf (usb msc --apply --debugger, camera_debugger.py ping/info/dmesg pid=860), and zero-Senser MSC -> PC Remote return (debugger=0, constant pid=162 / helper_tid=827, monotonic uptime_ms 77060->111210, usb_hits 521->1652). Fixed three real bugs: LLVM 22 .thumb_func offset in usb_pc_remote_stub.S (+1 -> |1), pl_chmod(0755) + 50 ms wait4 liveness check for Senser-staged debugger binaries, and stopping prism_usb_debugd.elf before USB gadget teardown (usb msc apply dbg). Touchless a2 cold boot is unit/Unicorn-verified (bare SD-boot still needs 1 initial MENU press); ILCE-6400 remains QEMU-only."
+evidence = ["E2600007"]
+
+[[claim]]
+id = "C2600008"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "PrismLink.mod (31,432 B, 1,336 B headroom to 32 KiB, code 27,800 B mod 8 == 0, sha256 0a7615a1...) + rebuilt BUS1 v2 core.bin (34,368 B, sha256 16fa96ab..., bus_caps=127, warm AUTO_ON + reload_mod_tag) + Layer-1 tools/research/camlink/ + tools/research/prism_check.py (prism_check/1, --compare) + prism_usb_debugd.elf (7,452 B, sha256 cd3f84c9..., OP_PS/OP_THREADS, wire v1 / protocol=2, lockfile unlink, unsigned llseek, E0647-safe) passed full offline verification (Unicorn 7/7, 9 host modules 118/118, prism_check sim 18/18, ci_check 7/7) and full touchless physical ILCE-7C FW 2.03 verification (volatile /tmp_bt, pid=162, monotonic uptime_ms 178350->191470->197250->264230, zero reboots): MSC 054C:0D29 -> PC Remote 054C:0D2B (usb pcremote --apply), prism_check --backend usb --suite all --allow-usb-switch 18/18 PASS + non-sudo --compare OK (0 unexpected deltas), PTP push BitrateBoost.mod warm AUTO_ON + reload_mod_tag (642 ms), PC Remote -> MSC + prism_usb_debugd.elf (usb msc --apply --debugger: ping/usb-state/info/OP_PS/OP_THREADS pid=1006), and zero-Senser MSC -> PC Remote return (debugger=0, mod_count=2). Fixed five silicon-caught issues: prism_usb_debugd.c g_resp.version=1u wire header, _next_seq() step=2, push_mod() new-mod mods.json fallback, atomic_write_bytes() chmod 0644, and Senser debugger on /dev/usb/usb_extcmd guard. ILCE-6400 remains QEMU-only."
+evidence = ["E2600008"]
+
+[[claim]]
+id = "C2600009"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Ported remote_keypad/kpguard to ILCE-7C FW 2.03's MrpwDeviceManager architecture (libInfraRemote.so 8,692,096 B, sha256 86f9ef5109233102b5e574412007b04aebfdad6e3e0e6cf9f256bc04a2bad858) via a 210 B Thumb-2 cave payload (mrpw_c2k.S at RX tail 0x81ae68..0x81afff; hooks 0x691d8c ControlDevice and 0x6930be MakeSupportedCodeListFromBoard, 8 B stock .text modified; InfraInput queue 0x7A0020 / msg 0x016A8471; kpguard_mrpw 12,724 B). Verified in Unicorn (build_mrpw_macos.sh VERDICT PASS, 15/15 unit tests OK with 1 skip), sony-a7c QEMU (ALL_PASS 168.4 s: 0x9202 props 65->78/controls 15, all 0xD2F1..0xD2FD, 0x9207 MENU/wheel/Fn LCD diffs, clean remove rollback to 65/15), and physical ILCE-7C FW 2.03 hardware over volatile /tmp_bt (pid=162 base=0x2070d000, FREEZE threads=192, INSTALLED mrpw-v1, 054C:0D2B 0x9202 props=78 controls=15 keypad_present=13/13, 0x9207 all rc=0x2001 with LCD opening Menu to Playback1 first entry, REMOVED mrpw-v1 -> STATE stock, monotonic /proc/uptime 1877.49->1878.01->2449.49->2449.75 s)."
+evidence = ["E2600009"]

@@ -14,7 +14,11 @@
  *   4f f0 00 08  mov.w r8, #0
  */
 
-#ifdef TARGET_ILCE6400_8257
+#if defined(TARGET_ILCE7C_203_TIERC)
+#include "generated_tables_ilce_7c_203_tierc.h"
+#elif defined(TARGET_ILCE7C_203)
+#include "generated_tables_ilce_7c_203.h"
+#elif defined(TARGET_ILCE6400_8257)
 #include "generated_tables_ilce_6400_8257.h"
 #else
 #include "generated_tables_ilce_6400.h"

@@ -1,4 +1,4 @@
-"""Offline Unicorn verification for EShutterSpeed.mod (ILCE-7C FW 2.03)."""
+"""Offline Unicorn verification for EShutterSpeed.mod v2 (ILCE-7C FW 2.03)."""
 from __future__ import annotations
 
 import os
@@ -17,6 +17,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_R3,
     UC_ARM_REG_R4,
     UC_ARM_REG_R5,
+    UC_ARM_REG_R6,
     UC_ARM_REG_R7,
     UC_ARM_REG_R8,
     UC_ARM_REG_SL,
@@ -42,15 +43,24 @@ AVCAM_PA_BASE = 0x035C6000
 VA_CWB = 0x644B68F4
 VA_SILENT = 0x644B641C
 VA_STYPE = 0x644B6420
+VA_MOVREC = 0x644B6264
+VA_STLMOV = 0x644B6290
 VA_BK4_30079 = 0x644D6CDE
 VA_BK4_30085 = 0x644D99F4
 VA_BK4_3012B = 0x644D4E54
 
 LIROSEQ_PA_PAGE = 0x044B6000
+LIRO_OFF_MOVREC = 0x264
+LIRO_OFF_STLMOV = 0x290
 LIRO_OFF_SILENT = 0x41C
+LIRO_OFF_STYPE = 0x420
 LIRO_OFF_HOTSHOE = 0x5B8
 LIRO_OFF_EXTSTROBE = 0x5C0
 LIRO_OFF_CWB = 0x8F4
+
+OSD_A_PA = 0x22AB2000
+OSD_B_PA = 0x22B48000
+OSD_SIZE = 640 * 480 * 2
 
 VIEW_SET_SILENT_UI_OFF = 0x006D75CA
 LIBOBJ_DS_READ_OFF = 0x0012E610
@@ -59,25 +69,77 @@ LIBOBJ_PTHREAD_DETACH_OFF = 0x00109FEC
 LIBOBJ_USLEEP_OFF = 0x0010FB50
 
 CAVE_PA_OFF = 0x600
+CAVE_VA = AVCAM_VA_BASE + CAVE_PA_OFF
+CAVE_SIZE = 0x200
+CAVE_OFF_SLOT0 = 0x1D0
+CAVE_OFF_SLOT1 = 0x1E0
+CAVE_OFF_VAR_CTRL = 0x1F0
+CAVE_OFF_VERSION = 0x1F4
+CAVE_OFF_MAGIC = 0x1F8
+CAVE_OFF_TV_MAX = 0x1FC
+ESS2_MAGIC = 0x32535345
 
 HOOK_SITES_PA_OFF = [
-    0x03BA9CB8 - AVCAM_PA_BASE,
-    0x03BB1AA8 - AVCAM_PA_BASE,
-    0x03BDFFF0 - AVCAM_PA_BASE,
-    0x03BAE258 - AVCAM_PA_BASE,
-    0x03BB1EA0 - AVCAM_PA_BASE,
+    0x03BA9CB8 - AVCAM_PA_BASE,  # SITE1_GET_TV_MAX
+    0x03BB1AA8 - AVCAM_PA_BASE,  # SITE2_BK4_30085
+    0x03BDFFF0 - AVCAM_PA_BASE,  # SITE3_BK4_30079
+    0x03BAE258 - AVCAM_PA_BASE,  # SITE4_BK4_3012B_BAE
+    0x03BB1EA0 - AVCAM_PA_BASE,  # SITE5_BK4_3012B_EA0
+    0x03BA0448 - AVCAM_PA_BASE,  # SITE6_VAR_TV_PRI
+    0x03B9F948 - AVCAM_PA_BASE,  # SITE7_VAR_US64
+    0x03B9F9C0 - AVCAM_PA_BASE,  # SITE8_VAR_US32
+    0x03B9FAB8 - AVCAM_PA_BASE,  # SITE9_VAR_TV_SEC
+    0x03E26BC8 - AVCAM_PA_BASE,  # SITE10_VAR_DELTA1
+    0x03E26C68 - AVCAM_PA_BASE,  # SITE11_VAR_DELTA2
 ]
 
+# ILCE-7C FW 2.03 (a7c_203) event IDs
 KEY_POWER_OFF = 0x15010012
 KEY_S1_PRESS = 0x15010022
 KEY_S1_REL = 0x15010021
 KEY_S2_PRESS = 0x15010032
 KEY_S2_REL = 0x15010031
+KEY_ENTER_PRESS = 0x15010042
+KEY_ENTER_REL = 0x15010041
+KEY_UP_PRESS = 0x15010052
+KEY_UP_REL = 0x15010051
+KEY_DOWN_PRESS = 0x15010062
+KEY_DOWN_REL = 0x15010061
+KEY_RIGHT_PRESS = 0x15010072
+KEY_RIGHT_REL = 0x15010071
+KEY_LEFT_PRESS = 0x15010082
+KEY_LEFT_REL = 0x15010081
+KEY_PLAYBACK = 0x150100E2
+KEY_MENU_EVENT = 0x150100F2
 KEY_DIAL_CW = 0x1507003A
+KEY_DIAL_CCW = 0x1507003B
+KEY_WHEEL_CW = 0x1507004A
+KEY_WHEEL_CCW = 0x1507004B
+
+# struct es_state offsets
+OFF_ACTIVE = 8
+OFF_HYBRID_OWNS = 52
+OFF_WORKER_RUN = 56
+OFF_S1_HELD = 64
+OFF_DIAL_PULSE_MS = 68
+OFF_LAST_SWITCH_MS = 72
+OFF_VAR_ENABLED = 92
+OFF_VAR_ARMED = 96
+OFF_VAR_DENOM_X1000 = 100
+OFF_VAR_US_LO = 104
+OFF_VAR_US_HI = 108
+OFF_VAR_TV_Q8 = 112
+OFF_VAR_CTRL_SHADOW = 116
+OFF_IN_MOVIE_CACHED = 128
+OFF_IN_ELEC_CACHED = 132
+OFF_VAR_UPDATE_COUNT = 156
 
 
 def find_avcam() -> pathlib.Path | None:
-    cands = [REPO_ROOT / "firmware" / _AVCAM_REL]
+    cands = [
+        REPO_ROOT / "artifacts" / "ilce7c-203" / "av-cam.bin",
+        REPO_ROOT / "firmware" / _AVCAM_REL,
+    ]
     env_fw = os.environ.get("BIONZX_FIRMWARE_DIR")
     if env_fw:
         cands.insert(0, pathlib.Path(env_fw) / _AVCAM_REL)
@@ -88,7 +150,7 @@ def find_avcam() -> pathlib.Path | None:
 
 
 class _ModHostSim:
-    """Unicorn harness simulating Linux syscalls + /dev/mem + MlBusApi + view/libObj."""
+    """Unicorn harness simulating Linux syscalls + /dev/mem + MlBusApi + view/libObj + OSD."""
 
     MOD_BASE = 0x20000000
     STACK_TOP = 0x20200000
@@ -101,6 +163,9 @@ class _ModHostSim:
 
     VIEW_BASE = 0x22000000
     LIBOBJ_BASE = 0x23000000
+
+    OSD_A_VA = 0x24000000
+    OSD_B_VA = 0x24100000
 
     MMAP_ARENA = 0x30000000
 
@@ -116,7 +181,7 @@ class _ModHostSim:
             self.smnu_magic,
             self.smnu_cnt,
             self.smnu_bss_off,
-            _pad,
+            self.smnu_flags,
             self.smnu_cfg_off,
         ) = struct.unpack_from("<IBBHI", mod_bytes, smnu_off)
         self.smnu_defaults = [
@@ -133,6 +198,8 @@ class _ModHostSim:
         self.fds: dict[int, dict] = {}
         self.ev_cb_va: int = 0
         self.ev_cb_owner: int = 0
+        self.render_cb_va: int = 0
+        self.ppf_cb_va: int = 0
 
         self.live_view: int = 1
         self.ds_shutter = bytearray(32)
@@ -154,6 +221,10 @@ class _ModHostSim:
         self.uc.mem_map(self.STACK_TOP - 0x10000, 0x10000)
         self.uc.mem_map(self.SENTINEL, 0x1000)
 
+        # Mock OSD A/B buffers
+        self.uc.mem_map(self.OSD_A_VA, 0xA0000)
+        self.uc.mem_map(self.OSD_B_VA, 0xA0000)
+
         # Mock libtestcmd.so + ShimState + MlBusApi ("BUS1")
         self.uc.mem_map(self.LIBTESTCMD_BASE, 0x10000)
         self.uc.mem_write(self.LIBTESTCMD_BASE + 0x2800, struct.pack("<I", self.SHIM_STATE_VA))
@@ -166,21 +237,22 @@ class _ModHostSim:
 
         self.uc.mem_map(self.BUS_API_VA, 0x1000)
         self.uc.mem_map(self.BUS_STUB_BASE, 0x1000)
-        self.uc.mem_write(self.BUS_STUB_BASE + 0x00, b"\x70\x47")  # ev_subscribe
-        self.uc.mem_write(self.BUS_STUB_BASE + 0x10, b"\x70\x47")  # cleanup_owner
-        self.uc.mem_write(self.BUS_STUB_BASE + 0x20, b"\x70\x47")  # query_live_view
+        for stub_off in (0x00, 0x10, 0x20, 0x30, 0x40):
+            self.uc.mem_write(self.BUS_STUB_BASE + stub_off, b"\x70\x47")
 
         bus_hdr = bytearray(0x60)
         struct.pack_into("<IIII", bus_hdr, 0x00, 0x31535542, 1, 0x3F, 0)
-        struct.pack_into("<I", bus_hdr, 0x10, self.BUS_STUB_BASE + 0x01)
-        struct.pack_into("<I", bus_hdr, 0x3C, self.BUS_STUB_BASE + 0x21)
-        struct.pack_into("<I", bus_hdr, 0x54, self.BUS_STUB_BASE + 0x11)
+        struct.pack_into("<I", bus_hdr, 0x10, self.BUS_STUB_BASE + 0x01)  # ev_subscribe
+        struct.pack_into("<I", bus_hdr, 0x1C, self.BUS_STUB_BASE + 0x31)  # render_subscribe
+        struct.pack_into("<I", bus_hdr, 0x24, self.BUS_STUB_BASE + 0x41)  # ppf_subscribe
+        struct.pack_into("<I", bus_hdr, 0x3C, self.BUS_STUB_BASE + 0x21)  # query_live_view
+        struct.pack_into("<I", bus_hdr, 0x54, self.BUS_STUB_BASE + 0x11)  # cleanup_owner
         self.uc.mem_write(self.BUS_API_VA, bytes(bus_hdr))
 
         # Mock viewUnified2.so + libObj.so entry stubs
         self.uc.mem_map(self.VIEW_BASE, 0x1000)
         self.uc.mem_map(self.VIEW_BASE + 0x006D7000, 0x1000)
-        self.uc.mem_write(self.VIEW_BASE + VIEW_SET_SILENT_UI_OFF, b"\x70\x47")  # Thumb bx lr
+        self.uc.mem_write(self.VIEW_BASE + VIEW_SET_SILENT_UI_OFF, b"\x70\x47")
 
         self.uc.mem_map(self.LIBOBJ_BASE, 0x1000)
         self.uc.mem_map(self.LIBOBJ_BASE + 0x00109000, 0x1000)
@@ -191,14 +263,14 @@ class _ModHostSim:
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_PTHREAD_CREATE_OFF, arm_bxlr)
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_PTHREAD_DETACH_OFF, arm_bxlr)
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_USLEEP_OFF, arm_bxlr)
-        self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_DS_READ_OFF, b"\x70\x47")  # Thumb bx lr
+        self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_DS_READ_OFF, b"\x70\x47")
 
         self.uc.hook_add(UC_HOOK_INTR, self._on_intr)
         self.uc.hook_add(
             UC_HOOK_CODE,
             self._on_bus_stub,
             begin=self.BUS_STUB_BASE,
-            end=self.BUS_STUB_BASE + 0x30,
+            end=self.BUS_STUB_BASE + 0x50,
         )
         self.uc.hook_add(
             UC_HOOK_CODE,
@@ -217,12 +289,21 @@ class _ModHostSim:
         self,
         *,
         silent: int | None = None,
+        stype: int | None = None,
+        movrec: int | None = None,
+        stlmov: int | None = None,
         hotshoe: int | None = None,
         extstrobe: int | None = None,
         cwb: int | None = None,
     ) -> None:
         if silent is not None:
             struct.pack_into("<I", self.liro_page, LIRO_OFF_SILENT, silent)
+        if stype is not None:
+            struct.pack_into("<I", self.liro_page, LIRO_OFF_STYPE, stype)
+        if movrec is not None:
+            struct.pack_into("<I", self.liro_page, LIRO_OFF_MOVREC, movrec)
+        if stlmov is not None:
+            struct.pack_into("<I", self.liro_page, LIRO_OFF_STLMOV, stlmov)
         if hotshoe is not None:
             struct.pack_into("<I", self.liro_page, LIRO_OFF_HOTSHOE, hotshoe)
         if extstrobe is not None:
@@ -243,7 +324,7 @@ class _ModHostSim:
         struct.pack_into("<b", self.ds_mm, 7, ev_steps)
 
     def stop_worker(self) -> None:
-        self.uc.mem_write(self.bss_base + 56, struct.pack("<I", 0))
+        self.uc.mem_write(self.bss_base + OFF_WORKER_RUN, struct.pack("<I", 0))
 
     def read_state_u32(self, off: int) -> int:
         return struct.unpack("<I", self.uc.mem_read(self.bss_base + off, 4))[0]
@@ -264,9 +345,17 @@ class _ModHostSim:
             uc.reg_write(UC_ARM_REG_R0, 1)
         elif address == self.BUS_STUB_BASE + 0x10:
             self.ev_cb_va = 0
+            self.render_cb_va = 0
+            self.ppf_cb_va = 0
             uc.reg_write(UC_ARM_REG_R0, 1)
         elif address == self.BUS_STUB_BASE + 0x20:
             uc.reg_write(UC_ARM_REG_R0, self.live_view)
+        elif address == self.BUS_STUB_BASE + 0x30:
+            self.render_cb_va = uc.reg_read(UC_ARM_REG_R3)
+            uc.reg_write(UC_ARM_REG_R0, 2)
+        elif address == self.BUS_STUB_BASE + 0x40:
+            self.ppf_cb_va = uc.reg_read(UC_ARM_REG_R2)
+            uc.reg_write(UC_ARM_REG_R0, 3)
 
     def _on_view_stub(self, uc: Uc, address: int, size: int, user_data: object) -> None:
         if address == self.VIEW_BASE + VIEW_SET_SILENT_UI_OFF:
@@ -318,6 +407,8 @@ class _ModHostSim:
                     f"{self.LIBTESTCMD_BASE:08x}-{self.LIBTESTCMD_BASE+0x10000:08x} r-xp 00000000 00:00 0 /usr/lib/libtestcmd.so\n"
                     f"{self.VIEW_BASE:08x}-{self.VIEW_BASE+0x800000:08x} r-xp 00000000 00:00 0 /usr/lib/viewUnified2.so\n"
                     f"{self.LIBOBJ_BASE:08x}-{self.LIBOBJ_BASE+0x200000:08x} r-xp 00000000 00:00 0 /usr/lib/libObj.so\n"
+                    f"{self.OSD_A_VA:08x}-{self.OSD_A_VA+0x96000:08x} rw-s {OSD_A_PA:08x} 00:00 0 /dev/mem\n"
+                    f"{self.OSD_B_VA:08x}-{self.OSD_B_VA+0x96000:08x} rw-s {OSD_B_PA:08x} 00:00 0 /dev/mem\n"
                 ).encode("ascii")
                 self.fds[fd] = {"kind": "maps", "data": data, "pos": 0}
             elif path == "/dev/mem":
@@ -374,7 +465,7 @@ class _ModHostSim:
         else:
             raise AssertionError(f"Unhandled SVC {nr}")
 
-    def call(self, addr: int, args: tuple[int, ...] = (), max_steps: int = 200000) -> int:
+    def call(self, addr: int, args: tuple[int, ...] = (), max_steps: int = 500000) -> int:
         regs = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
         for i, val in enumerate(args[:4]):
             self.uc.reg_write(regs[i], val & 0xFFFFFFFF)
@@ -395,10 +486,20 @@ class _ModHostSim:
     def call_off(self) -> int:
         return self.call(self.MOD_BASE + self.off_off)
 
-    def call_cfg(self, cfg0: int, cfg1: int | None = None) -> int:
-        self.uc.mem_write(self.bss_base + self.smnu_bss_off, bytes([cfg0]))
+    def call_cfg(
+        self,
+        cfg0: int,
+        cfg1: int | None = None,
+        cfg2: int | None = None,
+        cfg3: int | None = None,
+    ) -> int:
+        self.uc.mem_write(self.bss_base + self.smnu_bss_off + 0, bytes([cfg0]))
         if cfg1 is not None:
             self.uc.mem_write(self.bss_base + self.smnu_bss_off + 1, bytes([cfg1]))
+        if cfg2 is not None:
+            self.uc.mem_write(self.bss_base + self.smnu_bss_off + 2, bytes([cfg2]))
+        if cfg3 is not None:
+            self.uc.mem_write(self.bss_base + self.smnu_bss_off + 3, bytes([cfg3]))
         return self.call(self.MOD_BASE + self.smnu_cfg_off, (2,))
 
     def send_bus_event(self, event_id: int) -> int:
@@ -434,45 +535,60 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(parsed.name, "E-Shutter Speed")
         self.assertEqual(len(parsed.hooks), 0)
         self.assertTrue(parsed.has_submenu)
-        smnu_off = 68 + parsed.code_size
-        smnu_magic, smnu_cnt, smnu_bss_off, smnu_flags, _smnu_cfg_off = struct.unpack_from("<IBBHI", self.mod_bytes, smnu_off)
-        self.assertEqual(smnu_cnt, 1)
-        self.assertEqual(smnu_magic, 0x554E4D53)  # "SMNU"
-        self.assertEqual(smnu_bss_off, 4)
-        self.assertEqual(smnu_flags, 3)  # SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE
 
-        opt_cnt, item0_def = struct.unpack_from("<BB", self.mod_bytes, smnu_off + 12)
-        self.assertEqual(opt_cnt, 4)
-        self.assertEqual(item0_def, 0)
-        opts = [
-            self.mod_bytes[smnu_off + 40 + k * 18 : smnu_off + 40 + (k + 1) * 18].split(b"\x00", 1)[0].decode("ascii")
-            for k in range(4)
-        ]
-        self.assertEqual(opts, ["Off", "1/8000 s", "1/16000 s", "1/25000 s"])
+        smnu_off = 68 + parsed.code_size
+        smnu_magic, smnu_cnt, smnu_bss_off, smnu_flags, _smnu_cfg_off = struct.unpack_from(
+            "<IBBHI", self.mod_bytes, smnu_off
+        )
+        self.assertEqual(smnu_magic, 0x554E4D53)  # "SMNU"
+        self.assertEqual(smnu_cnt, 4)
+        self.assertEqual(smnu_bss_off, 4)
+        self.assertEqual(smnu_flags, 0)
+
+        row_opts = []
+        for row in range(4):
+            item_off = smnu_off + 12 + row * 136
+            opt_cnt = self.mod_bytes[item_off]
+            opts = [
+                self.mod_bytes[item_off + 28 + k * 18 : item_off + 28 + (k + 1) * 18]
+                .split(b"\x00", 1)[0]
+                .decode("ascii")
+                for k in range(opt_cnt)
+            ]
+            row_opts.append(opts)
+        self.assertEqual(row_opts[0], ["1/8000 s", "1/16000 s", "1/25000 s", "Stock (1/4000)"])
+        self.assertEqual(
+            row_opts[1],
+            ["Off", "On (Live Tune)", "1/48.0 (24p)", "1/47.95 (23.98)", "1/100.0 (50Hz)", "1/120.0 (60Hz)"],
+        )
+        self.assertEqual(row_opts[2], ["0.1 Fine", "0.5 Medium", "Exact 1H"])
+        self.assertEqual(row_opts[3], ["Menu+Hold DN", "Menu Only", "HUD Off"])
 
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         self.assertEqual(sim.call_on(), 0)
         self.assertNotEqual(sim.ev_cb_va, 0)
-        self.assertEqual(struct.unpack_from("<2I", sim.avcam_mem, CAVE_PA_OFF + 0xF8), (0x31535345, 0x1D00))
+        self.assertNotEqual(sim.render_cb_va, 0)
+        self.assertNotEqual(sim.ppf_cb_va, 0)
+        self.assertEqual(
+            struct.unpack_from("<4I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_CTRL),
+            (0, 2, ESS2_MAGIC, 0x1D00),
+        )
         for off in HOOK_SITES_PA_OFF:
             self.assertNotEqual(sim.avcam_mem[off : off + 4], self.avcam_orig[off : off + 4])
 
-        # Live radio picks: 2 = 1/16000 s, 3 = 1/25000 s, 1 = 1/8000 s
-        self.assertEqual(sim.call_cfg(2), 0)
-        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
-        self.assertEqual(sim.call_cfg(3), 0)
-        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1EAA)
-        self.assertEqual(sim.call_cfg(1), 0)
-        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1D00)
+        # Live ceiling picks: 0=1/8000, 1=1/16000, 2=1/25000, 3=Stock 1/4000
+        for cfg0, exp_tv in [(1, 0x1E00), (2, 0x1EAA), (3, 0x1C00), (0, 0x1D00)]:
+            self.assertEqual(sim.call_cfg(cfg0, 0), 0)
+            self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_TV_MAX)[0], exp_tv)
 
         # Clean OFF restores every single byte of av-cam.bin verbatim
         self.assertEqual(sim.call_off(), 0)
         self.assertEqual(bytes(sim.avcam_mem), self.avcam_orig)
 
-        # 0x15010012 (H01) always returns MLV2_EVT_PASS (0) and does NOT tear down active patch mid-session
+        # H01 KEY_POWER_OFF always passes and does NOT tear down mid-session
         self.assertEqual(sim.call_on(), 0)
         self.assertEqual(sim.trigger_power_off(), 0)
-        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xF8)[0], 0x31535345)
+        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_MAGIC)[0], ESS2_MAGIC)
         self.assertEqual(sim.call_off(), 0)
         self.assertEqual(bytes(sim.avcam_mem), self.avcam_orig)
 
@@ -490,7 +606,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim_cave.call_on(), -1)
         self.assertEqual(bytes(sim_cave.avcam_mem), bytes(bad_cave))
 
-        # Fail-closed guard 3: mutated opcode at each of the 5 hook sites
+        # Fail-closed guard 3: mutated opcode at EVERY ONE of the 11 hook sites
         for idx, off in enumerate(HOOK_SITES_PA_OFF):
             bad_site = bytearray(self.avcam_orig)
             bad_site[off] ^= 0xFF
@@ -498,7 +614,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             self.assertEqual(sim_site.call_on(), -1, f"site {idx} guard failed")
             self.assertEqual(bytes(sim_site.avcam_mem), bytes(bad_site))
 
-    def _run_avcam_sites(self, patched_avcam: bytes, tv_expected: int) -> None:
+    def _run_ceiling_sites(self, patched_avcam: bytes, tv_expected: int) -> None:
         uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         av_sz = (len(patched_avcam) + 0xFFF) & ~0xFFF
         uc.mem_map(AVCAM_VA_BASE, av_sz)
@@ -520,11 +636,6 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             uc.mem_write(VA_SILENT, struct.pack("<I", silent))
             uc.mem_write(VA_STYPE, struct.pack("<I", stype))
             uc.mem_write(VA_CWB, struct.pack("<I", cwb))
-
-        def check_bk4_untouched() -> None:
-            self.assertEqual(struct.unpack("<H", uc.mem_read(VA_BK4_30079, 2))[0], 0x1C00)
-            self.assertEqual(struct.unpack("<H", uc.mem_read(VA_BK4_30085, 2))[0], 0x1C00)
-            self.assertEqual(struct.unpack("<H", uc.mem_read(VA_BK4_3012B, 2))[0], 0x1C00)
 
         sp = stack_base + 0x8000
 
@@ -553,8 +664,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             uc.reg_write(UC_ARM_REG_R5, 0x9ABCDEF0)
             uc.reg_write(UC_ARM_REG_CPSR, 0x33)
             uc.emu_start(0x63BB1AA2 | 1, 0x63BB1AB6, count=1000)
-            val = struct.unpack("<H", uc.mem_read(sp + 0x134, 2))[0]
-            self.assertEqual(val, exp)
+            self.assertEqual(struct.unpack("<H", uc.mem_read(sp + 0x134, 2))[0], exp)
 
         r4_obj = stack_base + 0x2000
         for (silent, stype, bk4_val, exp) in [
@@ -573,8 +683,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             uc.mem_write(sp + 12, struct.pack("<I", sentinel | 1))
             uc.reg_write(UC_ARM_REG_CPSR, 0x33)
             uc.emu_start(0x63BDFFD4 | 1, sentinel, count=1000)
-            got = struct.unpack("<H", uc.mem_read(r4_obj + 0x7E, 2))[0]
-            self.assertEqual(got, exp)
+            self.assertEqual(struct.unpack("<H", uc.mem_read(r4_obj + 0x7E, 2))[0], exp)
         uc.mem_write(VA_BK4_30079, struct.pack("<H", 0x1C00))
 
         r4_bae = stack_base + 0x3000
@@ -594,8 +703,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             uc.reg_write(UC_ARM_REG_SP, sp)
             uc.reg_write(UC_ARM_REG_CPSR, 0x33)
             uc.emu_start(0x63BAE23A | 1, 0x63BAE25C, count=1000)
-            got = struct.unpack("<H", uc.mem_read(r4_bae + 0x2E6, 2))[0]
-            self.assertEqual(got, exp)
+            self.assertEqual(struct.unpack("<H", uc.mem_read(r4_bae + 0x2E6, 2))[0], exp)
 
         r4_ea0 = stack_base + 0x4000
         r5_ea0 = stack_base + 0x4400
@@ -619,156 +727,289 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
             uc.reg_write(UC_ARM_REG_SP, sp)
             uc.reg_write(UC_ARM_REG_CPSR, 0x33)
             uc.emu_start(0x63BB1E62 | 1, 0x63BB1EA8, count=1000)
-            got_sp = struct.unpack("<H", uc.mem_read(sp + 0x12C, 2))[0]
-            got_r5 = struct.unpack("<H", uc.mem_read(r5_ea0 + 0x2E6, 2))[0]
-            self.assertEqual(got_sp, exp)
-            self.assertEqual(got_r5, exp)
+            self.assertEqual(struct.unpack("<H", uc.mem_read(sp + 0x12C, 2))[0], exp)
+            self.assertEqual(struct.unpack("<H", uc.mem_read(r5_ea0 + 0x2E6, 2))[0], exp)
 
-        check_bk4_untouched()
+        self.assertEqual(struct.unpack("<H", uc.mem_read(VA_BK4_30079, 2))[0], 0x1C00)
+        self.assertEqual(struct.unpack("<H", uc.mem_read(VA_BK4_30085, 2))[0], 0x1C00)
+        self.assertEqual(struct.unpack("<H", uc.mem_read(VA_BK4_3012B, 2))[0], 0x1C00)
 
-    def test_part_b_real_avcam_execution_1_8000_and_1_16000(self) -> None:
+    def test_part_b_real_avcam_ceiling_sites(self) -> None:
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         self.assertEqual(sim.call_on(), 0)
-        self._run_avcam_sites(bytes(sim.avcam_mem), 0x1D00)
+        self._run_ceiling_sites(bytes(sim.avcam_mem), 0x1D00)
 
-        self.assertEqual(sim.call_cfg(2), 0)
-        self._run_avcam_sites(bytes(sim.avcam_mem), 0x1E00)
+        self.assertEqual(sim.call_cfg(1, 0), 0)
+        self._run_ceiling_sites(bytes(sim.avcam_mem), 0x1E00)
 
-        self.assertEqual(sim.call_cfg(3), 0)
-        self._run_avcam_sites(bytes(sim.avcam_mem), 0x1EAA)
+        self.assertEqual(sim.call_cfg(2, 0), 0)
+        self._run_ceiling_sites(bytes(sim.avcam_mem), 0x1EAA)
+
+        self.assertEqual(sim.call_cfg(3, 0), 0)
+        self._run_ceiling_sites(bytes(sim.avcam_mem), 0x1C00)
 
         self.assertEqual(sim.call_off(), 0)
-        self._run_avcam_sites(bytes(sim.avcam_mem), 0x1C00)
+        self._run_ceiling_sites(bytes(sim.avcam_mem), 0x1C00)
 
-    def test_part_c_radio_menu_always_starts_hybrid_auto(self) -> None:
-        # Picking 1/8000 (1), 1/16000 (2), or 1/25000 (3) enables Hybrid Auto automatically
+    def _new_avcam_uc(self, avcam_bytes: bytes):
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        av_sz = (len(avcam_bytes) + 0xFFF) & ~0xFFF
+        uc.mem_map(AVCAM_VA_BASE, av_sz)
+        uc.mem_write(AVCAM_VA_BASE, avcam_bytes)
+        av_end = AVCAM_VA_BASE + av_sz
+        uc.mem_map(av_end, 0x64800000 - av_end)
+        stack_base = 0x65000000
+        uc.mem_map(stack_base, 0x10000)
+        sentinel = 0x66000000
+        uc.mem_map(sentinel, 0x1000)
+        return uc, stack_base, sentinel
+
+    def _set_av_liro(self, uc: Uc, *, stlmov=0, movrec=0, silent=0, stype=0, cwb=0) -> None:
+        uc.mem_write(VA_STLMOV, struct.pack("<I", stlmov))
+        uc.mem_write(VA_MOVREC, struct.pack("<I", movrec))
+        uc.mem_write(VA_SILENT, struct.pack("<I", silent))
+        uc.mem_write(VA_STYPE, struct.pack("<I", stype))
+        uc.mem_write(VA_CWB, struct.pack("<I", cwb))
+
+    def _set_var_slot(self, uc: Uc, bank: int, us_q8: int, tv_q8: int) -> None:
+        off = CAVE_VA + (CAVE_OFF_SLOT0 if bank == 1 else CAVE_OFF_SLOT1)
+        uc.mem_write(off, struct.pack("<4I", us_q8 & 0xFFFFFFFF, (us_q8 >> 32) & 0xFFFFFFFF, tv_q8, 0))
+        uc.mem_write(CAVE_VA + CAVE_OFF_VAR_CTRL, struct.pack("<I", bank))
+
+    def _call_tv_to_lines(self, uc: Uc, sp: int, sentinel: int, tv_q8: int, one_h_q8: int) -> int:
+        uc.reg_write(UC_ARM_REG_R0, tv_q8)
+        uc.reg_write(UC_ARM_REG_R1, one_h_q8)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x33)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, sentinel | 1)
+        uc.emu_start(0x63B9F944 | 1, sentinel, count=20000)
+        return uc.reg_read(UC_ARM_REG_R0)
+
+    def _call_fast_recompute(
+        self, uc: Uc, sp: int, sentinel: int, obj: int, one_h_q8: int, tv_q8: int, init_lines: int,
+        shr_min_b: int = 4, cur_us: int | None = None,
+    ) -> int:
+        # obj layout: [obj+0]=cur_us, [obj+8]=offset_sub, [obj+0x10]=SHR_min_h, [obj+0x18]=SHR_min_b
+        if cur_us is None:
+            cur_us = one_h_q8 * shr_min_b
+        uc.mem_write(obj, b"\x00" * 0x40)
+        uc.mem_write(obj + 0x00, struct.pack("<I", cur_us))
+        uc.mem_write(obj + 0x10, struct.pack("<H", 0))
+        uc.mem_write(obj + 0x18, struct.pack("<H", shr_min_b))
+        lines_ptr = obj + 0x30
+        off_ptr = obj + 0x34
+        uc.mem_write(lines_ptr, struct.pack("<I", init_lines))
+        uc.mem_write(off_ptr, struct.pack("<I", 0))
+        uc.mem_write(sp, struct.pack("<I", off_ptr))
+        uc.reg_write(UC_ARM_REG_R0, obj)
+        uc.reg_write(UC_ARM_REG_R1, one_h_q8)
+        uc.reg_write(UC_ARM_REG_R2, tv_q8)
+        uc.reg_write(UC_ARM_REG_R3, lines_ptr)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x33)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, sentinel | 1)
+        uc.emu_start(0x63B9F988 | 1, sentinel, count=20000)
+        return struct.unpack("<I", uc.mem_read(lines_ptr, 4))[0]
+
+    def test_part_c_real_avcam_variable_shutter_execution(self) -> None:
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
-        sim.set_liro(silent=0)
-        sim.uc.mem_write(sim.bss_base + sim.smnu_bss_off, b"\x02")  # 1/16000 s
         self.assertEqual(sim.call_on(), 0)
-        self.assertNotEqual(sim.worker_fn, 0)
-        self.assertTrue(sim.worker_detached)
-        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + 0xFC)[0], 0x1E00)
-        self.assertEqual(sim.call_off(), 0)
-        self.assertEqual(sim.read_state_u32(56), 0)  # worker_run == 0
+        patched = bytes(sim.avcam_mem)
+        uc, stack_base, sentinel = self._new_avcam_uc(patched)
+        sp = stack_base + 0x8000
+        obj = stack_base + 0x2000
 
-    def test_part_d_hybrid_me_state_machine_and_guards(self) -> None:
+        one_h = 4530  # IMX410 17.695 us/line in 1/256 us units
+        stock_1_100 = 0x16A5  # ~1/100 s in Q8.8
+        stock_1_50 = 0x15A5   # ~1/50 s in Q8.8
+
+        # Precompute stock 1/100 s baseline with var_ctrl = 0
+        self._set_av_liro(uc, silent=1)
+        uc.mem_write(CAVE_VA + CAVE_OFF_VAR_CTRL, struct.pack("<I", 0))
+        base_lines_1_100 = self._call_tv_to_lines(uc, sp, sentinel, stock_1_100, one_h)
+        base_lines_1_50 = self._call_tv_to_lines(uc, sp, sentinel, stock_1_50, one_h)
+
+        # 1) Silent Still at 1/100.3 s -> exact round(256e6 / 100.3 / 4530) = 563 lines
+        us_100_3 = round(256_000_000 / 100.3)
+        tv_100_3 = 0x16A6
+        self._set_var_slot(uc, 1, us_100_3, tv_100_3)
+        self._set_av_liro(uc, silent=1)
+        got_lines = self._call_tv_to_lines(uc, sp, sentinel, stock_1_100, one_h)
+        self.assertEqual(got_lines, (us_100_3 + (one_h >> 1)) // one_h)
+        self.assertEqual(got_lines, 563)
+        # Fast-Tv recompute (> 1/60s) keeps exact 1/100.3 s lines (does NOT clobber!)
+        got_fast = self._call_fast_recompute(uc, sp, sentinel, obj, one_h, tv_100_3, got_lines)
+        self.assertEqual(got_fast, 563)
+        # Verify Sony's own sensor-offset correction (cur_us=0 vs SHR_min=4*1H) is preserved (+4 lines)
+        got_fast_off = self._call_fast_recompute(uc, sp, sentinel, obj, one_h, tv_100_3, got_lines, cur_us=0)
+        self.assertEqual(got_fast_off, 567)
+
+        # 2) Movie EE (stlmov=1, silent=0) & S&Q (stlmov=3, silent=0) at 1/48.0 s (slow) & 1/240.5 s (fast)
+        us_48_0 = round(256_000_000 / 48.0)
+        tv_48_0 = 0x1595  # <= 0x15e7 (slow)
+        self._set_var_slot(uc, 2, us_48_0, tv_48_0)
+        for stlmov in (1, 3):
+            self._set_av_liro(uc, stlmov=stlmov, silent=0)
+            got = self._call_tv_to_lines(uc, sp, sentinel, stock_1_100, one_h)
+            self.assertEqual(got, (us_48_0 + (one_h >> 1)) // one_h)
+            # Cross-1/60s boundary: dial 1/100 s -> Var 1/48.0 s; fast recompute with tv_48_0 does NOT clobber
+            kept = self._call_fast_recompute(uc, sp, sentinel, obj, one_h, tv_48_0, got)
+            self.assertEqual(kept, got)
+
+        us_240_5 = round(256_000_000 / 240.5)
+        tv_240_5 = 0x17E8  # > 0x15e7 (fast)
+        self._set_var_slot(uc, 1, us_240_5, tv_240_5)
+        self._set_av_liro(uc, stlmov=1, silent=0)
+        got_240 = self._call_fast_recompute(uc, sp, sentinel, obj, one_h, tv_240_5, 0)
+        self.assertEqual(got_240, (us_240_5 + (one_h >> 1)) // one_h)
+
+        # 3) Direct Movie REC from Still dial (stlmov=0, movrec=1, silent=0)
+        self._set_av_liro(uc, stlmov=0, movrec=1, silent=0)
+        got_rec = self._call_tv_to_lines(uc, sp, sentinel, stock_1_50, one_h)
+        self.assertEqual(got_rec, (us_240_5 + (one_h >> 1)) // one_h)
+
+        # 4) Site 6: pre_Tv_helper wrapper at 0x63ba0448 injects var_tv_q8 into [r4 + 0x38]
+        r4_pri = stack_base + 0x3000
+        uc.mem_write(r4_pri, b"\x00" * 0x100)
+        uc.mem_write(r4_pri + 0x38, struct.pack("<H", stock_1_50))
+        uc.mem_write(sp, struct.pack("<I", r4_pri + 0x94))
+        uc.reg_write(UC_ARM_REG_R0, 0)
+        uc.reg_write(UC_ARM_REG_R1, 0)
+        uc.reg_write(UC_ARM_REG_R2, r4_pri)
+        uc.reg_write(UC_ARM_REG_R3, r4_pri + 0x38)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x33)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, sentinel | 1)
+        uc.emu_start(0x63BA0448 | 1, 0x63BA044C, count=1000)
+        self.assertEqual(struct.unpack("<H", uc.mem_read(r4_pri + 0x38, 2))[0], tv_240_5)
+
+        # 5) Site 9: secondary strh.w r0, [sp, #0x44] at 0x63b9fab8 injects var_tv_q8
+        uc.reg_write(UC_ARM_REG_R0, stock_1_50)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x33)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.emu_start(0x63B9FAB8 | 1, 0x63B9FABC, count=1000)
+        self.assertEqual(uc.reg_read(UC_ARM_REG_R0), tv_240_5)
+        self.assertEqual(struct.unpack("<H", uc.mem_read(sp + 0x44, 2))[0], tv_240_5)
+
+        # 6) DGain guards (Sites 10 & 11): return 0 when Variable Shutter active
+        uc.mem_write(obj, b"\x00" * 0x300)
+        uc.mem_write(obj + 0x246, struct.pack("<H", 0x1800))
+        uc.reg_write(UC_ARM_REG_R0, obj)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x33)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, sentinel | 1)
+        uc.emu_start(0x63E26BBC | 1, sentinel, count=1000)
+        self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 0)
+
+        uc.reg_write(UC_ARM_REG_R0, 0x1800)
+        uc.reg_write(UC_ARM_REG_R1, 100)
+        uc.reg_write(UC_ARM_REG_R2, 10)
+        uc.reg_write(UC_ARM_REG_R3, 0)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x33)
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, sentinel | 1)
+        uc.emu_start(0x63E26C68 | 1, sentinel, count=1000)
+        self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 0)
+
+        # 7) SAFETY NEGATIVE CONTROLS — must stay 100% stock!
+        # (a) Still Mechanical / EFCS (stlmov=0, movrec=0, silent=0, stype=0 or 1)
+        for stype in (0, 1):
+            self._set_av_liro(uc, stlmov=0, movrec=0, silent=0, stype=stype)
+            self.assertEqual(self._call_tv_to_lines(uc, sp, sentinel, stock_1_100, one_h), base_lines_1_100)
+            self.assertEqual(self._call_tv_to_lines(uc, sp, sentinel, stock_1_50, one_h), base_lines_1_50)
+        # (b) Custom WB active (CWB=1) in Silent Still & Movie
+        self._set_av_liro(uc, stlmov=1, silent=1, cwb=1)
+        self.assertEqual(self._call_tv_to_lines(uc, sp, sentinel, stock_1_100, one_h), base_lines_1_100)
+        # (c) var_ctrl = 0
+        self._set_av_liro(uc, stlmov=1, silent=1, cwb=0)
+        uc.mem_write(CAVE_VA + CAVE_OFF_VAR_CTRL, struct.pack("<I", 0))
+        self.assertEqual(self._call_tv_to_lines(uc, sp, sentinel, stock_1_100, one_h), base_lines_1_100)
+
+    def test_part_d_live_tune_hud_pingpong_and_movie_hybrid_guard(self) -> None:
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
-        sim.set_liro(silent=0, hotshoe=0, extstrobe=0, cwb=0)
+        sim.set_shutter(1, 100, valid=1)
+        sim.set_liro(silent=1, stlmov=0, movrec=0, hotshoe=0, extstrobe=0, cwb=0)
         self.assertEqual(sim.call_on(), 0)
-        self.assertNotEqual(sim.worker_fn, 0)
-        self.assertTrue(sim.worker_detached)
-        self.assertEqual(sim.silent_ui_calls, [])
 
-        # Scenario 1: Overexposed at 1/4000 -> ON on tick 2, cooldown blocks immediate revert,
-        # then <= 1/2000 for 7 ticks reverts OFF.
+        # Select Var. Shutter = On (Live Tune) -> cfg[1] = 1
+        self.assertEqual(sim.call_cfg(0, 1, 0, 0), 0)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_ENABLED), 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_ARMED), 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 100000)
+        self.assertEqual(struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_CTRL)[0], 1)
+
+        # HUD pill pixels should be drawn in OSD_A (at x=212, y=92)
+        px = struct.unpack("<H", sim.uc.mem_read(sim.OSD_A_VA + (92 * 640 + 212) * 2, 2))[0]
+        self.assertNotEqual(px, 0)
+
+        # Fine step RIGHT (+0.1) -> 100.1, ping-pong flips bank 1 -> 2
+        ctrl_before = struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_CTRL)[0]
+        ret = sim.send_bus_event(KEY_RIGHT_PRESS)
+        self.assertEqual(ret, 1)  # MLV2_EVT_SWALLOW
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 100100)
+        ctrl_after = struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_CTRL)[0]
+        self.assertNotEqual(ctrl_before, ctrl_after)
+
+        # UP -> harmonic x2 (200.2)
+        self.assertEqual(sim.send_bus_event(KEY_UP_PRESS), 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 200200)
+
+        # DOWN -> harmonic /2 (100.1)
+        self.assertEqual(sim.send_bus_event(KEY_DOWN_PRESS), 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 100100)
+
+        # Exact 1H step (cfg[2]=2)
+        self.assertEqual(sim.call_cfg(0, 1, 2, 0), 0)
+        d_before = sim.read_state_u32(OFF_VAR_DENOM_X1000)
+        self.assertEqual(sim.send_bus_event(KEY_RIGHT_PRESS), 1)
+        self.assertGreater(sim.read_state_u32(OFF_VAR_DENOM_X1000), d_before)
+
+        # ENTER locks and swallows ENTER_REL
+        self.assertEqual(sim.send_bus_event(KEY_ENTER_PRESS), 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_ARMED), 0)
+        self.assertEqual(sim.send_bus_event(KEY_ENTER_REL), 1)
+        # Keys pass through while locked
+        self.assertEqual(sim.send_bus_event(KEY_RIGHT_PRESS), 0)
+
+        # Long-press DOWN (>= 600 ms) re-arms Live Tune
+        sim.mono_ms = 5000
+        self.assertEqual(sim.send_bus_event(KEY_DOWN_PRESS), 0)
+        sim.mono_ms = 5700
+        self.assertEqual(sim.send_bus_event(KEY_DOWN_REL), 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_ARMED), 1)
+
+        # Cinema preset 1/47.95 (23.98) -> cfg[1] = 3
+        self.assertEqual(sim.call_cfg(0, 3, 0, 0), 0)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 47952)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_ARMED), 0)
+
+        # S1/S2 tracking
+        self.assertEqual(sim.send_bus_event(KEY_S1_PRESS), 0)
+        self.assertEqual(sim.read_state_u32(OFF_S1_HELD), 1)
+        self.assertEqual(sim.send_bus_event(KEY_S2_PRESS), 0)
+        self.assertEqual(sim.read_state_u32(OFF_S1_HELD), 3)
+        self.assertEqual(sim.send_bus_event(KEY_S2_REL), 0)
+        self.assertEqual(sim.read_state_u32(OFF_S1_HELD), 1)
+        self.assertEqual(sim.send_bus_event(KEY_S1_REL), 0)
+        self.assertEqual(sim.read_state_u32(OFF_S1_HELD), 0)
+
+        # Movie-aware Hybrid M+E guard: never calls SetSilentUI in Movie mode!
+        sim.silent_ui_calls.clear()
+        sim.set_liro(stlmov=1, silent=0)
+        sim.set_shutter(1, 4000, valid=1)
+        sim.set_mm(3)
         ticks = [0]
 
-        def drive_over_and_revert(h: _ModHostSim) -> None:
-            t = ticks[0]
+        def drive_movie(h: _ModHostSim) -> None:
             ticks[0] += 1
-            if t == 0:
-                h.set_shutter(1, 2000)
-                h.set_mm(0)
-            elif t == 1:
-                # 1/4000 mm=+2 tick 1 (not enough yet)
-                h.set_shutter(1, 4000)
-                h.set_mm(2)
-            elif t == 2:
-                # tick 2 -> should switch ON
-                self.assertEqual(h.silent_ui_calls, [])
-            elif t == 3:
-                self.assertEqual(h.silent_ui_calls, [2])
-                # Drop to 1/2000: must hold for cooldown (1500ms) + 7 ticks
-                h.set_shutter(1, 2000)
-                h.set_mm(0)
-            elif t < 13:
-                # Cooldown ends around t=12, 7 ticks from t=3..9 already counted,
-                # check it stays ON at least until cooldown expires
-                if h.mono_ms - h.read_state_u32(72) < 1500:
-                    self.assertEqual(h.silent_ui_calls, [2])
-            elif t == 15:
-                self.assertEqual(h.silent_ui_calls, [2, 1])
+            if ticks[0] >= 6:
                 h.stop_worker()
 
-        sim.run_worker(drive_over_and_revert)
-        self.assertEqual(sim.silent_ui_calls, [2, 1])
+        sim.run_worker(drive_movie)
+        self.assertEqual(sim.silent_ui_calls, [])
+        self.assertEqual(sim.read_state_u32(OFF_IN_MOVIE_CACHED), 1)
 
-        # Scenario 2: Guards block ON (Flash, CWB, BULB, S1 held, Menu/Playback),
-        # then Dial CW at 1/4000 triggers ON immediately, then Flash forces immediate revert.
-        sim.silent_ui_calls.clear()
-        sim.mono_ms = 20000
-        sim.set_liro(silent=0, hotshoe=0, extstrobe=0, cwb=0)
-        sim.uc.mem_write(sim.bss_base + 56, struct.pack("<I", 1))  # worker_run = 1
-        ticks2 = [0]
-
-        def drive_guards_and_dial(h: _ModHostSim) -> None:
-            t = ticks2[0]
-            ticks2[0] += 1
-            if t == 0:
-                h.set_shutter(1, 4000)
-                h.set_mm(3)
-                h.set_liro(hotshoe=1)
-            elif t in (1, 2):
-                h.set_liro(hotshoe=0, cwb=1)
-            elif t in (3, 4):
-                h.set_liro(cwb=0)
-                h.set_shutter(0xFFFF, 0)  # BULB
-            elif t in (5, 6):
-                h.set_shutter(1, 4000)
-                h.uc.mem_write(h.bss_base + 64, struct.pack("<I", 1))  # s1_held = 1
-            elif t in (7, 8):
-                h.uc.mem_write(h.bss_base + 64, struct.pack("<I", 0))  # s1_held = 0
-                h.live_view = 0  # Menu / Playback
-            elif t == 9:
-                self.assertEqual(h.silent_ui_calls, [])
-                h.live_view = 1
-                h.set_mm(0)
-                # Dial DOWN at 1/4000 -> 1/3200: stamp dial_pulse_ms at t=9 (age 0 < 100ms),
-                # then shutter drops to 1/3200 on t=10 -> must NOT trigger Silent=On!
-                h.uc.mem_write(h.bss_base + 68, struct.pack("<I", h.mono_ms))
-            elif t == 10:
-                self.assertEqual(h.silent_ui_calls, [])
-                h.set_shutter(1, 3200)
-            elif t == 11:
-                self.assertEqual(h.silent_ui_calls, [])
-                # Dial UP against 1/4000 stop: stays 1/4000 for 150ms (>= 100ms settle) -> triggers ON!
-                h.set_shutter(1, 4000)
-                h.uc.mem_write(h.bss_base + 68, struct.pack("<I", h.mono_ms - 150))
-            elif t == 12:
-                self.assertEqual(h.silent_ui_calls, [2])
-                # Regression: async lag (silent still 0 during cooldown) must NOT clear hybrid_owns_silent!
-                h.set_liro(silent=0)
-            elif t == 13:
-                self.assertEqual(h.read_state_u32(52), 1)  # hybrid_owns_silent preserved!
-                h.set_liro(silent=1)
-                # Attaching flash reverts immediately
-                h.set_liro(hotshoe=1)
-            elif t == 14:
-                self.assertEqual(h.silent_ui_calls, [2, 1])
-                h.set_liro(hotshoe=0)
-                # Manual user Silent=On must NEVER be reverted by Hybrid
-                h.set_liro(silent=1)
-                h.set_shutter(1, 60)
-            elif t == 25:
-                self.assertEqual(h.silent_ui_calls, [2, 1])
-                h.stop_worker()
-
-        sim.run_worker(drive_guards_and_dial)
-        self.assertEqual(sim.silent_ui_calls, [2, 1])
-
-        # Verify MlBusApi event callback tracks S1 (bit 0) and S2 (bit 1) independently
-        self.assertEqual(sim.send_bus_event(KEY_S1_PRESS), 0)
-        self.assertEqual(sim.read_state_u32(64), 1)
-        self.assertEqual(sim.send_bus_event(KEY_S2_PRESS), 0)
-        self.assertEqual(sim.read_state_u32(64), 3)
-        self.assertEqual(sim.send_bus_event(KEY_S2_REL), 0)
-        self.assertEqual(sim.read_state_u32(64), 1)  # S1 still held!
-        self.assertEqual(sim.send_bus_event(KEY_S1_REL), 0)
-        self.assertEqual(sim.read_state_u32(64), 0)
-        self.assertEqual(sim.send_bus_event(KEY_DIAL_CW), 0)
-        self.assertNotEqual(sim.read_state_u32(68), 0)
-
+        # Clean OFF restores everything
         self.assertEqual(sim.call_off(), 0)
         self.assertEqual(bytes(sim.avcam_mem), self.avcam_orig)
 

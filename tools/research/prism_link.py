@@ -1,0 +1,3933 @@
+#!/usr/bin/env python3
+"""Host CLI for Prism Link (Dev) (`PrismLink.mod`).
+
+Drives the in-camera developer/agent backplane over Senser (`j_write`/`j_read` to
+volatile `/tmp_bt/prism/`) or PC Remote PTP `0x9207` (`0xD2FF` 8-bit arg latch +
+`0xD2FE` 8-bit op), reusing `flash_ram_fast.SenserSession` and
+`filmsim_auto_eval._reopen_ptp_no_close`.
+
+Tracks `(pid, uptime_ms)` across invocations in a small local state file and flags
+`WARM_REBOOT_DETECTED` immediately if PID changes or uptime decreases.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import itertools
+import json
+import re
+import struct
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.research.camlink.gates import (
+    check_core_gate,
+    check_mod_allowed,
+    mod_requirements,
+    prepare_mod_bytes,
+    resolve_mod_dependencies,
+)
+from tools.research.camlink.receipts import (
+    atomic_write_bytes,
+    atomic_write_text,
+    timed_step,
+    utc_now_iso,
+    write_receipt,
+)
+from tools.research.camlink.transport import (
+    PTP_OC_GET_OBJECT,
+    PTP_OC_GET_OBJECT_HANDLES,
+    PTP_OC_GET_OBJECT_INFO,
+    PTP_OC_GET_STORAGE_IDS,
+    PTP_RC_OK,
+    SONY_HANDLE_LIVEVIEW,
+    PmcaPtpWire,
+    PtpWireTransport,
+    QemuSocketPtpWire,
+    ResilientPtpWire,
+    SimulatedPtpWire,
+)
+from tools.research.camlink.usb_host import (
+    SONY_VID as _CL_SONY_VID,
+    cleanup_senser_tmp_bt as _cleanup_senser_tmp_bt,
+    close_senser_bounded as _close_senser_bounded,
+    detect_sony_usb as _detect_sony_usb,
+    host_lock as _host_lock,
+    infer_target_for_usb_pid,
+    known_msc_pids,
+    known_pc_remote_pids,
+    reclaim_macos_ptp as _reclaim_macos_ptp,
+    resolve_body_usb_pids,
+    temporary_msc_winusb_swap as _temporary_msc_winusb_swap,
+    unmount_sony_disks_macos as _cl_unmount_sony_disks,
+    wait_for_usb_mode as _wait_for_usb_mode,
+)
+
+PL_DIR = "/tmp_bt/prism"
+PL_CMD = f"{PL_DIR}/cmd"
+PL_STATUS = f"{PL_DIR}/status.json"
+PL_RESULTS = f"{PL_DIR}/results.txt"
+PL_SELFTEST = f"{PL_DIR}/selftest.txt"
+PL_EVENTS = f"{PL_DIR}/events.txt"
+PL_MAPS = f"{PL_DIR}/maps.txt"
+PL_PEEK = f"{PL_DIR}/peek.bin"
+PL_READ = f"{PL_DIR}/read.bin"
+PL_MODS_JSON = f"{PL_DIR}/mods.json"
+PL_SHOT = f"{PL_DIR}/shot.ppm"
+PL_SHOT_RAW = f"{PL_DIR}/shot.bin"
+
+PTP_ARG_CODE = 0xD2FF
+PTP_OP_CODE = 0xD2FE
+PTP_MENU_CODE = 0xD2F1
+
+# Verified 0x9207 virtual keypad & dial codes (mods/prism_link/prism_link_hooks.S:588-601).
+PTP_KEYS: dict[str, int] = {
+    "menu": 0xD2F1,
+    "fn": 0xD2F2,
+    "c1": 0xD2F3,
+    "c2": 0xD2F4,
+    "delete": 0xD2F4,
+    "enter": 0xD2F5,
+    "playback": 0xD2F6,
+    "up": 0xD2F7,
+    "down": 0xD2F8,
+    "left": 0xD2F9,
+    "right": 0xD2FA,
+    "disp": 0xD2FB,
+}
+PTP_WHEELS: dict[str, int] = {
+    "wheel": 0xD2FC,
+    "dial": 0xD2FD,
+}
+
+FIRMWARE_ERROR_HINTS: dict[str, str] = {
+    "ev_thread_mismatch": "UI command needs the UI thread; enable ui_dispatch core or pulse MENU.",
+    "ui_q_full": "UI command queue is full; wait a moment or pulse MENU to drain queued items.",
+    "peek_efault": "Virtual address is unmapped or unreadable; inspect `prism_link maps` first.",
+    "peek_denied": "Address range is blocked by Prism Link peek guard (e.g. NULL/low page).",
+    "read_denied": "Path is outside the Prism Link read allowlist (/proc/*, /tmp_bt/*).",
+    "read_open": "Remote file could not be opened (missing or permission denied).",
+    "dbg_unqualified": "prism_usb_debugd is unqualified on this body/firmware.",
+    "dbg_no_bin": "Stage prism_usb_debugd.elf with `prism_link stage` or `debugger on --bin`.",
+    "shot_no_osd": "No OSD framebuffer mapping discovered; try entering Live View or `gfx-off`.",
+    "shot_busy": "Previous OSD shot is still pending; wait briefly and retry.",
+    "shot_mmap": "Failed to mmap OSD framebuffer.",
+    "bad_sub": "Submenu index out of range; inspect `prism_link mods` for valid items.",
+    "usb_unsupported": "USB override is not supported on this body/firmware.",
+    "unknown_cmd": "Command not recognized by PrismLink.mod; inspect `status.cmds`.",
+    "ml_ctrl_disabled": "Mod-control commands require ML_CTRL support in core.bin / PrismLink build.",
+    "mod_not_found": "Mod name or index not found; inspect `prism_link mods`.",
+    "self_protected": "Prism Link refuses to unload or disable itself via mod-off/unload-all.",
+    "no_sd": "No SD card mounted at /mnt/sd; insert an SD card for dump/SD shot.",
+    "peek_len": "Requested peek length is invalid or exceeds the on-camera buffer limit.",
+    "widget_miss": "No UI widget matched (grp, lay, wid); ensure the target screen is visible.",
+}
+
+_SEQ_COUNTER = itertools.count((int(time.time() * 1000) & 0x3FFFFFFE) | 1, 2)
+
+
+def _next_seq() -> int:
+    """Return a strictly increasing positive 31-bit odd command sequence number."""
+    return (next(_SEQ_COUNTER) & 0x7FFFFFFE) | 1
+
+
+def _fmt_ptp_rc(rc: int) -> str:
+    """Format a PTP response code with its human name when known."""
+    try:
+        from tools.research.ptp_liveview_client import decode_response_code
+
+        resp = decode_response_code(int(rc))
+        if resp.name:
+            return f"{int(rc):#x} ({resp.name})"
+    except Exception:
+        pass
+    return f"{int(rc):#x}"
+
+
+class _WireDriverAdapter:
+    """Thin adapter exposing ``sendReadCommand``/``sendWriteCommand`` over a ``PtpWireTransport``."""
+
+    def __init__(self, wire: PtpWireTransport) -> None:
+        self._wire = wire
+
+    def sendReadCommand(self, op: int, params: list[int]) -> tuple[int, bytes]:
+        return self._wire.send_read(op, params)
+
+    def sendWriteCommand(self, op: int, params: list[int], data: bytes) -> int:
+        return int(self._wire.send_write(op, params, data))
+
+
+def _load_symbol_context(maps_text: str, body: str | None = None) -> tuple[Any, list[tuple[int, int, str]]] | None:
+    """Open local symbol_index SQLite DB and extract executable ``(base, end, filename)`` mappings."""
+    try:
+        from tools.research import symbol_index
+
+        db_path = symbol_index.default_db_path()
+        if not db_path.is_file():
+            return None
+        ranges: list[tuple[int, int, str]] = []
+        for line in maps_text.splitlines():
+            parts = line.split()
+            if len(parts) < 6 or "x" not in parts[1]:
+                continue
+            addr_s, _, _ = parts[0].partition("-")
+            end_s = parts[0].partition("-")[2]
+            if not addr_s or not end_s:
+                continue
+            path_s = parts[5]
+            off_val = int(parts[2], 16)
+            base_va = int(addr_s, 16) - off_val
+            end_va = int(end_s, 16)
+            ranges.append((base_va, end_va, Path(path_s).name))
+        if not ranges:
+            return None
+        conn = symbol_index.open_db(db_path)
+        return conn, ranges
+    except Exception:
+        return None
+
+
+def _symbolize_va(ctx: tuple[Any, list[tuple[int, int, str]]] | None, va: int, *, body: str | None = None) -> str | None:
+    if ctx is None:
+        return None
+    conn, ranges = ctx
+    try:
+        from tools.research import symbol_index
+
+        for base_va, end_va, fname in ranges:
+            if base_va <= va < end_va:
+                return symbol_index.symbolize_offset(conn, fname, va - base_va, body=body)
+    except Exception:
+        return None
+    return None
+
+
+def parse_cmd_reply(reply: str, *, expected_seq: int | None = None) -> tuple[bool, str, str | None]:
+    """Parse a `results.txt` line into ``(ok, code, hint)`` with stale-seq & ERR_* detection."""
+    line = (reply or "").strip()
+    if not line:
+        return False, "TIMEOUT", "No reply in results.txt; verify PrismLink helper thread is running."
+    parts = line.split()
+    idx = 0
+    if parts[0].isdigit():
+        seq_got = int(parts[0])
+        if expected_seq is not None and seq_got != expected_seq:
+            return False, "STALE_SEQ", f"Timed out waiting for seq {expected_seq} (got stale seq {seq_got})."
+        idx = 1
+    if idx >= len(parts):
+        return False, "MALFORMED", f"Incomplete reply: {line!r}"
+    rc = parts[idx]
+    detail = " ".join(parts[idx + 1 :]) if idx + 1 < len(parts) else ""
+    if rc == "OK":
+        return True, "OK", None
+    if rc.startswith("ERR_"):
+        hint = FIRMWARE_ERROR_HINTS.get(detail.split()[0] if detail else "", None)
+        return False, rc, hint or detail or rc
+    return False, rc, detail or None
+
+
+def format_peek_words(data: bytes, base_va: int) -> str:
+    """Format bytes as 32-bit little-endian words with virtual addresses."""
+    lines: list[str] = []
+    for off in range(0, len(data), 16):
+        chunk = data[off : off + 16]
+        words = [
+            f"{int.from_bytes(chunk[i : i + 4], 'little'):08x}"
+            for i in range(0, len(chunk), 4)
+            if i + 4 <= len(chunk)
+        ]
+        rem = chunk[len(words) * 4 :]
+        if rem:
+            words.append(rem.hex())
+        lines.append(f"{base_va + off:08x}: " + " ".join(words))
+    return "\n".join(lines)
+
+
+def format_peek_hexdump(data: bytes, base_va: int) -> str:
+    """Format bytes as classic address + hex + ASCII hexdump."""
+    lines: list[str] = []
+    for off in range(0, len(data), 16):
+        chunk = data[off : off + 16]
+        hx = " ".join(f"{b:02x}" for b in chunk).ljust(47)
+        asc = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        lines.append(f"{base_va + off:08x}: {hx}  |{asc}|")
+    return "\n".join(lines)
+
+
+def _format_status_brief(st: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "body", "ver", "pid", "uptime_ms", "bus_caps", "usb_mode",
+        "debugger", "hud_mode", "mod_count", "fps_x10", "rss_kb", "threads", "last_rc",
+    )
+    return {k: st.get(k) for k in keys if k in st}
+
+
+def _filter_text_lines(
+    text: str,
+    *,
+    tail: int | None = None,
+    grep: str | None = None,
+    kind: str | None = None,
+) -> str:
+    lines = text.splitlines()
+    if kind:
+        kw = kind.upper()
+        lines = [ln for ln in lines if f" {kw} " in ln or ln.startswith(f"{kw} ")]
+    if grep:
+        pat = re.compile(grep, re.IGNORECASE)
+        lines = [ln for ln in lines if pat.search(ln)]
+    if tail is not None and tail >= 0:
+        lines = lines[-tail:] if tail > 0 else []
+    return "\n".join(lines)
+
+
+def _symbolicate_lines(
+    maps_text: str,
+    vas: list[int],
+    *,
+    body: str | None = None,
+) -> dict[int, str]:
+    """Resolve a list of virtual addresses against local ``symbol_index`` using ``maps_text``."""
+    out: dict[int, str] = {}
+    if not maps_text or not vas:
+        return out
+    sctx = _load_symbol_context(maps_text, body=body)
+    if sctx is None:
+        return out
+    try:
+        for va in vas:
+            sym = _symbolize_va(sctx, va, body=body)
+            if sym:
+                out[va] = sym
+    finally:
+        try:
+            sctx[0].close()
+        except Exception:
+            pass
+    return out
+
+
+def _annotate_diff_lines(diffs: list[str], maps_text: str, *, body: str | None = None) -> list[str]:
+    vas: list[int] = []
+    for dline in diffs:
+        m_va = re.search(r"\((0x[0-9a-fA-F]+)\)", dline)
+        if m_va:
+            vas.append(int(m_va.group(1), 16))
+    sym_map = _symbolicate_lines(maps_text, vas, body=body)
+    if not sym_map:
+        return diffs
+    out: list[str] = []
+    for dline in diffs:
+        m_va = re.search(r"\((0x[0-9a-fA-F]+)\)", dline)
+        sym = sym_map.get(int(m_va.group(1), 16)) if m_va else None
+        out.append(f"{dline}  [{sym}]" if sym else dline)
+    return out
+
+
+def _senser_write_verified(
+    sess: Any,
+    remote: str,
+    data: bytes,
+    label: str,
+    *,
+    cleanup_on_fail: bool = True,
+) -> str:
+    """Write ``data`` over Senser, verify SHA-256 readback, and unlink partial/corrupt dest on failure."""
+    want_sha = hashlib.sha256(data).hexdigest()
+    rp = senser_path(remote)
+    try:
+        sess.j_write(rp, data)
+        st_rb, rb = _senser_read_bytes(sess, remote)
+    except Exception:
+        if cleanup_on_fail:
+            try:
+                sess.j_delete(rp)
+            except Exception:
+                pass
+        raise
+    if st_rb != 0 or hashlib.sha256(rb).hexdigest() != want_sha:
+        if cleanup_on_fail:
+            try:
+                sess.j_delete(rp)
+            except Exception:
+                pass
+        got = hashlib.sha256(rb).hexdigest()[:12] if rb else "empty"
+        raise RuntimeError(
+            f"{label} readback mismatch (status=0x{st_rb:08x}, got={got}, want={want_sha[:12]})"
+        )
+    return want_sha
+
+
+def _poll_reload_result_senser(sess: Any, mod_names: list[str], *, wait_s: float = 3.0) -> tuple[bool, str]:
+    """Poll ``/tmp_bt/mlv2/reload.result`` over Senser until written or timeout."""
+    deadline = time.monotonic() + max(0.5, wait_s)
+    last_txt = ""
+    while time.monotonic() < deadline:
+        try:
+            st_rr, raw_rr = _senser_read_bytes(sess, "/tmp_bt/mlv2/reload.result")
+            if st_rr == 0 and raw_rr.strip():
+                last_txt = raw_rr.decode("utf-8", errors="replace").strip()
+                if "reload_err" in last_txt:
+                    return False, last_txt
+                if "reload_ok" in last_txt:
+                    return True, last_txt
+        except Exception:
+            pass
+        time.sleep(0.15)
+    target_desc = ",".join(mod_names) if mod_names else "mod"
+    if last_txt:
+        return False, f"reload_timeout_stale ({last_txt})"
+    return False, f"reload_timeout waiting for /tmp_bt/mlv2/reload.result ({target_desc})"
+
+
+def _compare_reboot(pre: dict[str, Any], post: dict[str, Any]) -> bool | None:
+    """Compare two status dicts for a warm reboot; returns None when unreadable."""
+    pre_pid = int(pre.get("pid", 0) or 0)
+    post_pid = int(post.get("pid", 0) or 0)
+    if post_pid <= 0 or "error" in post:
+        return None
+    if pre_pid <= 0 or "error" in pre:
+        return False
+    pre_body = str(pre.get("body") or "")
+    post_body = str(post.get("body") or "")
+    if pre_body and post_body and pre_body != post_body:
+        return False
+    return post_pid != pre_pid or int(post.get("uptime_ms", 0) or 0) < int(pre.get("uptime_ms", 0) or 0)
+
+
+def _run_health_check(
+    *,
+    transport: str,
+    st: dict[str, Any],
+    mem_txt: str,
+    mounts_txt: str,
+    state_file: Path,
+    full: bool = False,
+    pid_label: str | None = None,
+    pid_value: int | None = None,
+    json_mode: bool = False,
+    quiet: bool = False,
+    doctor_mode: bool = True,
+) -> int:
+    """Shared doctor/preflight evaluation across PTP and Senser transports."""
+    from tools.camera_telemetry import LOW_MEM_FLOOR_KIB, parse_meminfo
+
+    rebooted = check_warm_reboot(st, state_file)
+    if rebooted and not quiet:
+        print("WARM_REBOOT_DETECTED", file=sys.stderr)
+    avail_kib = parse_meminfo(mem_txt).get("avail_kib")
+    tmp_bt_ok = " /tmp_bt tmpfs " in mounts_txt
+    mem_ok = avail_kib is not None and int(avail_kib) >= LOW_MEM_FLOOR_KIB
+    ok = mem_ok and tmp_bt_ok and not rebooted
+    obj: dict[str, Any] = {
+        "ok": ok,
+        "transport": transport,
+        "warm_reboot_detected": rebooted,
+        "avail_kib": avail_kib,
+        "floor_kib": LOW_MEM_FLOOR_KIB,
+        "tmp_bt_mounted": tmp_bt_ok,
+        "status": st if (full or not doctor_mode) else _format_status_brief(st),
+    }
+    if pid_label is not None:
+        obj[pid_label] = f"{pid_value:#06x}" if pid_value is not None else None
+    if json_mode or not doctor_mode:
+        print(json.dumps(obj, indent=2))
+    else:
+        b = obj["status"]
+        print(
+            f"DOCTOR {'OK' if ok else 'WARN'} transport={transport} "
+            f"pid={b.get('pid')} uptime_ms={b.get('uptime_ms')} bus_caps={b.get('bus_caps')} "
+            f"avail_kib={avail_kib}/{LOW_MEM_FLOOR_KIB} tmp_bt={tmp_bt_ok} reboot={rebooted}"
+        )
+    return 0 if ok else 1
+
+
+def _collect_watch_paths(mod_abs: Path, src_dir: Path, build_dir: Path) -> list[Path]:
+    """Build watch path list from ``src_dir``, ``targets.json`` sources, and local ``#include`` headers."""
+    paths: list[Path] = [src_dir]
+    seen_files: set[Path] = set()
+    tj = build_dir / "targets.json"
+    if tj.is_file():
+        paths.append(tj)
+        try:
+            spec = json.loads(tj.read_text(encoding="utf-8"))
+            for src in spec.get("sources") or ():
+                cand = (build_dir / str(src)).resolve()
+                if not cand.exists():
+                    cand = (ROOT / str(src)).resolve()
+                if cand.exists() and cand not in paths:
+                    paths.append(cand)
+            for dep in spec.get("watch_deps") or ():
+                cand = (build_dir / str(dep)).resolve()
+                if not cand.exists():
+                    cand = (ROOT / str(dep)).resolve()
+                if cand.exists() and cand not in paths:
+                    paths.append(cand)
+        except Exception:
+            pass
+    # Scan local #include "..." dependencies recursively (bounded).
+    queue: list[Path] = []
+    for p in list(paths):
+        if p.is_file() and p.suffix in (".c", ".h", ".S", ".s"):
+            queue.append(p)
+        elif p.is_dir():
+            for child in p.rglob("*"):
+                if child.is_file() and child.suffix in (".c", ".h", ".S", ".s"):
+                    queue.append(child)
+    inc_re = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
+    search_dirs = [build_dir, src_dir, ROOT / "tools" / "native_camera" / "mlv2", ROOT / "tools" / "native_camera"]
+    while queue and len(seen_files) < 256:
+        cur = queue.pop()
+        if cur in seen_files:
+            continue
+        seen_files.add(cur)
+        try:
+            txt = cur.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for inc in inc_re.findall(txt):
+            for base in (cur.parent, *search_dirs):
+                hdr = (base / inc).resolve()
+                if hdr.is_file():
+                    if hdr not in paths:
+                        paths.append(hdr)
+                    if hdr not in seen_files:
+                        queue.append(hdr)
+                    break
+    return paths
+
+
+def _check_watch_mod_file_match(build_dir: Path, mod_abs: Path) -> None:
+    """Fail fast when ``targets.json`` builds a different ``mod_file`` than requested."""
+    tj = build_dir / "targets.json"
+    if not tj.is_file():
+        return
+    try:
+        spec = json.loads(tj.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    mod_file = spec.get("mod_file")
+    if mod_file and str(mod_file) != mod_abs.name:
+        raise RuntimeError(
+            f"targets.json mod_file={mod_file!r} does not match requested {mod_abs.name!r}; "
+            "pass the matching output .mod path."
+        )
+
+
+def _emit_binary_or_save(
+    payload: bytes,
+    out_path: Path | None,
+    label: str,
+    *,
+    json_mode: bool = False,
+) -> int:
+    if out_path is not None:
+        atomic_write_bytes(out_path, payload)
+        if json_mode:
+            print(json.dumps({"ok": True, "saved": str(out_path), "bytes": len(payload), "format": label}))
+        else:
+            print(f"SAVED {out_path} ({len(payload)} B, {label})")
+        return 0
+    if sys.stdout.isatty():
+        if label == "bytes":
+            try:
+                text = payload.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            else:
+                print(text, end="" if text.endswith("\n") else "\n")
+                return 0
+        print(
+            f"Refusing to write raw binary ({label}, {len(payload)} B) to a TTY; pass --out <file> or redirect stdout.",
+            file=sys.stderr,
+        )
+        return 2
+    sys.stdout.buffer.write(payload)
+    return 0
+
+
+def _emit_reply_or_err(reply: str, *, json_mode: bool = False, quiet: bool = False, payload: Any = None) -> int:
+    ok, rc, hint = parse_cmd_reply(reply)
+    if json_mode:
+        obj: dict[str, Any] = {"ok": ok, "rc": rc, "reply": reply.strip()}
+        if hint:
+            obj["hint"] = hint
+        if payload is not None:
+            obj["data"] = payload
+        print(json.dumps(obj, indent=2))
+    else:
+        if not quiet or not ok:
+            target_stream = sys.stdout if ok else sys.stderr
+            print(reply.strip(), file=target_stream)
+            if not ok and hint:
+                print(f"HINT: {hint}", file=sys.stderr)
+    return 0 if ok else 1
+
+PL_SHOT_RAW_MAGIC = 0x48534C50  # "PLSH"
+PL_PTP_RD_MAGIC = 0x30524C50    # "PLR0"
+PL_PTP_SEEK_MAGIC = 0x30534C50  # "PLS0"
+PL_PTP_WR_MAGIC = 0x30574C50    # "PLW0"
+PL_PTP_UP_MAGIC = 0x30554C50    # "PLU0"
+
+PL_CH_STATUS = 0
+PL_CH_RESULTS = 1
+PL_CH_MODS = 2
+PL_CH_EVENTS = 3
+PL_CH_MAPS = 4
+PL_CH_PEEK = 5
+PL_CH_READ = 6
+PL_CH_SELFTEST = 7
+PL_CH_SHOT_BUF = 8
+PL_CH_LOADER_LOG = 9
+
+SONY_VID = _CL_SONY_VID
+PC_REMOTE_PIDS = known_pc_remote_pids()
+MSC_PIDS = known_msc_pids()
+
+DEFAULT_STATE_FILE = ROOT / "artifacts" / "tests" / "prism-link-session" / "last_state.json"
+
+PTP_OPS: dict[str, tuple[int, int]] = {
+    "status": (0x01, 0),
+    "selftest": (0x02, 0),
+    "reload": (0x03, 0),
+    "unload-all": (0x04, 0),
+    "dump": (0x05, 0),
+    "hud-off": (0x06, 0),
+    "hud-corner": (0x06, 1),
+    "hud-full": (0x06, 2),
+    "events-off": (0x07, 0),
+    "events-keys": (0x07, 1),
+    "events-touch": (0x07, 2),
+    "events-uxc": (0x07, 4),
+    "events-all": (0x07, 7),
+    "events-flush": (0x08, 0),
+    "shot": (0x09, 0),
+    "shot-sd": (0x09, 0),
+    "shot-ram": (0x09, 1),
+    "shot-ram-half": (0x09, 2),
+    "mods": (0x0A, 0),
+    "usb-stock": (0x0B, 0),
+    "usb-pcremote": (0x0B, 1),
+    "usb-msc": (0x0B, 2),
+    "usb-stock-apply": (0x0B, 0x80),
+    "usb-pcremote-apply": (0x0B, 0x81),
+    "usb-msc-apply": (0x0B, 0x82),
+    "keypad-off": (0x0C, 0),
+    "keypad-on": (0x0C, 1),
+    "debugger-off": (0x0D, 0),
+    "debugger-on": (0x0D, 1),
+    "breadcrumbs-off": (0x0E, 0),
+    "breadcrumbs-on": (0x0E, 1),
+    "prepare-off": (0x0F, 0),
+}
+
+
+def encode_ptp_pair(op: int, arg: int = 0) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Return `(code, uint8_val)` sequence: latch `0xD2FF`, then execute `0xD2FE`."""
+    if not (0 <= op <= 0xFF and 0 <= arg <= 0xFF):
+        raise ValueError(f"op={op:#x} arg={arg:#x} must fit in uint8")
+    return ((PTP_ARG_CODE, arg), (PTP_OP_CODE, op))
+
+
+def encode_ptp_seek(chan: int, offset: int = 0) -> bytes:
+    """Build a 12-byte `PLS0` Data-Out payload for PTP `0x9205(0xD2FE)`."""
+    return struct.pack("<III", PL_PTP_SEEK_MAGIC, chan & 0xFFFFFFFF, offset & 0xFFFFFFFF)
+
+
+def encode_ptp_cmd_write(lines: list[str], seq: int | None = None) -> bytes:
+    """Build a `PLW0` Data-Out payload writing an `@end`-framed command to `/tmp_bt/prism/cmd`."""
+    return struct.pack("<I", PL_PTP_WR_MAGIC) + frame_cmd(lines, seq=seq)
+
+
+def encode_ptp_upload_chunk(
+    name: str,
+    offset: int,
+    chunk: bytes,
+    *,
+    final: bool = False,
+    is_uxc: bool = False,
+) -> bytes:
+    """Build a `PLU0` Data-Out payload uploading a `.mod` or `.uxc`/`.uxd` chunk."""
+    suffixes = (".uxc", ".uxd") if is_uxc else (".mod",)
+    validate_safe_rel_filename(name, suffixes=suffixes)
+    name_b = name.encode("ascii") + b"\x00"
+    flags = (1 if final else 0) | (2 if is_uxc else 0)
+    return struct.pack("<III", PL_PTP_UP_MAGIC, flags, offset & 0xFFFFFFFF) + name_b + chunk
+
+
+def parse_ptp_read_packet(blob: bytes) -> tuple[int, int, bytes]:
+    """Parse a `PLR0` Data-In packet from PTP `0x9203(0xD2FE)` -> `(total_len, offset, chunk)`."""
+    if len(blob) < 16:
+        raise ValueError(f"short PLR0 packet: {len(blob)} B")
+    magic, total_len, offset, chunk_len = struct.unpack_from("<IIII", blob, 0)
+    if magic != PL_PTP_RD_MAGIC:
+        raise ValueError(f"bad PLR0 magic: {magic:#x}")
+    if 16 + chunk_len > len(blob):
+        raise ValueError(f"truncated PLR0 payload: need {16 + chunk_len}, got {len(blob)}")
+    return total_len, offset, blob[16 : 16 + chunk_len]
+
+
+def decode_plsh_rgba4444(blob: bytes) -> tuple[int, int, bytes]:
+    """Decode a `PLSH` RGBA4444 blob into `(width, height, rgba8888_bytes)`."""
+    from tools.camera_telemetry import decode_rgba4444_to_rgba8888
+
+    if len(blob) < 16:
+        raise ValueError(f"short PLSH header: {len(blob)} B")
+    magic, width, height, fmt = struct.unpack_from("<IIII", blob, 0)
+    if magic != PL_SHOT_RAW_MAGIC or fmt != 1:
+        raise ValueError(f"unsupported PLSH header: magic={magic:#x} fmt={fmt}")
+    need = width * height * 2
+    if len(blob) < 16 + need:
+        raise ValueError(f"truncated PLSH pixels: need {16 + need}, got {len(blob)}")
+    return width, height, decode_rgba4444_to_rgba8888(blob[16 : 16 + need], width, height)
+
+
+def encode_rgba_png(width: int, height: int, rgba: bytes) -> bytes:
+    """Encode RGBA8888 bytes to PNG via shared stdlib encoder in ``tools.camera_telemetry``."""
+    from tools.camera_telemetry import encode_rgba_png_stdlib
+
+    return encode_rgba_png_stdlib(width, height, rgba)
+
+
+def save_shot_output(data: bytes, out_path: Path | None, *, raw_ppm: bool = False) -> tuple[bytes, str]:
+    """Convert `PLSH` RGBA4444 to transparent PNG by default (or pass through PPM)."""
+    if len(data) >= 16 and struct.unpack_from("<I", data, 0)[0] == PL_SHOT_RAW_MAGIC:
+        w, h, rgba = decode_plsh_rgba4444(data)
+        if raw_ppm:
+            rgb = bytearray(w * h * 3)
+            for i in range(w * h):
+                rgb[i * 3 : i * 3 + 3] = rgba[i * 4 : i * 4 + 3]
+            payload = f"P6\n{w} {h}\n255\n".encode("ascii") + bytes(rgb)
+            fmt = f"ppm {w}x{h}"
+        else:
+            payload = encode_rgba_png(w, h, rgba)
+            fmt = f"png {w}x{h}"
+    else:
+        payload = data
+        fmt = "raw"
+    if out_path is not None:
+        atomic_write_bytes(out_path, payload)
+    return payload, fmt
+
+
+def frame_cmd(lines: list[str], seq: int | None = None) -> bytes:
+    """Build an atomic `/tmp_bt/prism/cmd` payload ending with `@end`."""
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if not s:
+            continue
+        if seq is not None and i == 0 and not s.startswith("@"):
+            out.append(f"@{seq} {s}")
+        else:
+            out.append(s)
+    out.append("@end")
+    return ("\n".join(out) + "\n").encode("ascii")
+
+
+def check_warm_reboot(status: dict[str, Any], state_file: Path = DEFAULT_STATE_FILE) -> bool:
+    """Compare `(body, pid, uptime_ms)` against prior call and atomically update state file.
+
+    Returns True if a warm reboot was detected (same body, PID changed or uptime went backward).
+    """
+    pid = int(status.get("pid", 0))
+    uptime_ms = int(status.get("uptime_ms", 0))
+    body = str(status.get("body") or "")
+    prev: dict[str, Any] | None = None
+    if state_file.is_file():
+        try:
+            prev = json.loads(state_file.read_text(encoding="utf-8"))
+        except Exception:
+            prev = None
+    rebooted = False
+    if prev and pid > 0 and int(prev.get("pid", 0)) > 0:
+        prev_body = str(prev.get("body") or "")
+        if not (prev_body and body and prev_body != body):
+            if pid != int(prev["pid"]) or uptime_ms < int(prev.get("uptime_ms", 0)):
+                rebooted = True
+    try:
+        atomic_write_text(
+            state_file,
+            json.dumps(
+                {
+                    "pid": pid,
+                    "uptime_ms": uptime_ms,
+                    "body": status.get("body"),
+                    "ts_utc": utc_now_iso(),
+                    "warm_reboot": rebooted,
+                },
+                indent=2,
+            )
+            + "\n",
+        )
+    except OSError as exc:
+        print(f"Warning: could not update warm-reboot state file {state_file}: {exc}", file=sys.stderr)
+    return rebooted
+
+
+def format_diff(before: bytes, after: bytes, base_va: int) -> list[str]:
+    """Summarize changed 32-bit words (or trailing bytes) between two peek buffers."""
+    n = min(len(before), len(after))
+    lines: list[str] = []
+    pos = 0
+    while pos + 4 <= n:
+        w0 = struct.unpack_from("<I", before, pos)[0]
+        w1 = struct.unpack_from("<I", after, pos)[0]
+        if w0 != w1:
+            lines.append(f"+0x{pos:04x} (0x{base_va + pos:08x}): 0x{w0:08x} -> 0x{w1:08x}")
+        pos += 4
+    while pos < n:
+        if before[pos] != after[pos]:
+            lines.append(f"+0x{pos:04x} (0x{base_va + pos:08x}): 0x{before[pos]:02x} -> 0x{after[pos]:02x}")
+        pos += 1
+    if len(before) != len(after):
+        lines.append(f"len changed: {len(before)} -> {len(after)}")
+    return lines
+
+
+def senser_path(guest_path: str) -> str:
+    """Convert a guest `/tmp_bt/...` path to the Jiritsu `SET_FILE_PATH` traversal form."""
+    if guest_path.startswith("/tmp/jiritsu/"):
+        return guest_path
+    if guest_path.startswith("/tmp_bt/"):
+        return "/tmp/jiritsu/../.." + guest_path
+    raise ValueError(f"unsupported Senser guest path: {guest_path!r}")
+
+
+def _unmount_sony_disks() -> None:
+    _cl_unmount_sony_disks()
+
+
+def _open_senser(msc_pid: int | None):
+    # flash_ram_fast.enter_senser_child() already runs unmount_sony_disks_macos();
+    # avoid doing a redundant double diskutil unmount pass on macOS.
+    from tools.native_camera.mlv2.flash_ram_fast import SenserSession
+
+    return SenserSession(msc_pid=msc_pid)
+
+
+def _senser_read_bytes(sess: Any, remote: str) -> tuple[int, bytes]:
+    st, data = sess.j_read(senser_path(remote))
+    return st, bytes(data)
+
+
+def _senser_read_text(sess: Any, remote: str) -> str:
+    st, data = _senser_read_bytes(sess, remote)
+    if st != 0:
+        raise RuntimeError(f"j_read({remote}) status=0x{st:08x}")
+    return data.decode("utf-8", errors="replace")
+
+
+def _senser_cmd(sess: Any, lines: list[str], wait_s: float = 0.8) -> str:
+    seq = _next_seq()
+    sess.j_write(senser_path(PL_CMD), frame_cmd(lines, seq=seq))
+    deadline = time.monotonic() + max(0.2, wait_s)
+    prefix = f"{seq} "
+    last = ""
+    while True:
+        time.sleep(min(0.15, max(0.05, wait_s / 4.0)))
+        try:
+            last = _senser_read_text(sess, PL_RESULTS)
+        except Exception:
+            last = ""
+        if last.startswith(prefix):
+            return last
+        if time.monotonic() >= deadline:
+            if not last.strip():
+                return f"{seq} ERR_TIMEOUT no_reply"
+            return f"{seq} ERR_STALE_SEQ got={last.strip().splitlines()[0]}"
+
+
+def _wait_debugger_ping(timeout_s: float = 8.0, *, host: str | None = None, port: int = 4640, socket_path: str | None = None) -> bool:
+    """Poll ``camera_debugger.connect(...).ping()`` until debugd responds or timeout elapses."""
+    from tools import camera_debugger
+
+    deadline = time.monotonic() + max(0.5, timeout_s)
+    while time.monotonic() < deadline:
+        try:
+            kwargs: dict[str, Any] = {}
+            if host:
+                kwargs["host"] = host
+                kwargs["port"] = port
+            if socket_path:
+                kwargs["socket_path"] = socket_path
+            with camera_debugger.connect(**kwargs) as dbg:
+                dbg.ping()
+                return True
+        except Exception:
+            time.sleep(0.5)
+    return False
+
+
+def _ensure_msc_mode(
+    msc_pid: int | None,
+    *,
+    wait_s: float = 20.0,
+    start_debugger: bool = False,
+    quiet: bool = False,
+    dbg_host: str | None = None,
+    dbg_port: int = 4640,
+    dbg_socket: str | None = None,
+) -> int | None:
+    """Touchlessly switch a camera from PC Remote (PTP) to MSC when a Senser-only command needs it.
+
+    When ``start_debugger=True`` and the camera is already in MSC, pings debugd first and starts it
+    via Senser if unreachable. Returns the MSC PID to use (unchanged when offline/hermetic).
+    """
+    kind, det_pid = _detect_sony_usb()
+    if kind != "ptp" or det_pid is None:
+        eff_msc = det_pid if (kind == "msc" and det_pid is not None) else msc_pid
+        if start_debugger and kind == "msc" and eff_msc is not None:
+            if not _wait_debugger_ping(timeout_s=1.5, host=dbg_host, port=dbg_port, socket_path=dbg_socket):
+                if not quiet:
+                    print("Debugger not responding in MSC mode; attempting Senser debugger on...", file=sys.stderr, flush=True)
+                sess_d: Any = None
+                try:
+                    with _host_lock(), _temporary_msc_winusb_swap(eff_msc):
+                        sess_d = _open_senser(eff_msc)
+                        dbg_bin = _default_debugger_bin()
+                        if dbg_bin is not None:
+                            dbg_bytes = dbg_bin.read_bytes()
+                            dbg_sha = hashlib.sha256(dbg_bytes).hexdigest()
+                            st_e, raw_e = _senser_read_bytes(sess_d, "/tmp_bt/prism_usb_debugd.elf")
+                            if st_e != 0 or hashlib.sha256(raw_e).hexdigest() != dbg_sha:
+                                sess_d.j_write(senser_path("/tmp_bt/prism_usb_debugd.elf"), dbg_bytes)
+                        _senser_cmd(sess_d, ["debugger on"], wait_s=1.5)
+                except Exception as exc:
+                    if not quiet:
+                        print(f"Note: auto-starting debugd over Senser failed ({exc}).", file=sys.stderr, flush=True)
+                finally:
+                    if sess_d is not None:
+                        _close_senser_bounded(sess_d)
+                if sys.platform == "darwin":
+                    _cl_unmount_sony_disks()
+                _wait_debugger_ping(timeout_s=8.0, host=dbg_host, port=dbg_port, socket_path=dbg_socket)
+        return eff_msc
+    if not quiet:
+        print(f"Auto-switching camera from PC Remote ({det_pid:#06x}) to MSC...", file=sys.stderr, flush=True)
+    cmd_txt = "usb msc apply dbg" if start_debugger else "usb msc apply"
+    # 1. Preferred: Prism Link RAM-only usb msc apply [dbg] (zero-Senser, fast, verified on a7C FW 2.03).
+    try:
+        with _host_lock():
+            sess_sw = PtpLinkSession(pid=det_pid)
+            try:
+                res = sess_sw.cmd([cmd_txt], wait_s=1.5)
+            finally:
+                sess_sw.close()
+            if parse_cmd_reply(res)[0]:
+                found = _wait_for_usb_mode("msc", timeout_s=wait_s)
+                if found is not None:
+                    if start_debugger:
+                        if sys.platform == "darwin":
+                            _cl_unmount_sony_disks()
+                        time.sleep(1.5)
+                        dbg_ok = _wait_debugger_ping(timeout_s=8.0, host=dbg_host, port=dbg_port, socket_path=dbg_socket)
+                        dbg_note = " debugger=armed" if dbg_ok else " debugger=unverified"
+                        if not dbg_ok and not quiet:
+                            print("Warning: debugd did not respond to ping after switching to MSC.", file=sys.stderr, flush=True)
+                    else:
+                        dbg_note = ""
+                    if not quiet:
+                        print(f"AUTO_SWITCHED_TO_MSC pid={found:#06x} via=prism_link{dbg_note}", file=sys.stderr, flush=True)
+                    return found
+    except Exception as exc:
+        if not quiet:
+            print(f"Note: Prism Link {cmd_txt!r} unavailable ({exc}); falling back to PTP 0x9282 recover.", file=sys.stderr, flush=True)
+    # 2. Fallback: stock PTP 0x9282 SonyReqReconnect (camera_debugger acquires host_lock internally).
+    from tools.camera_debugger import recover_to_msc
+
+    if sys.platform == "darwin":
+        _reclaim_macos_ptp()
+    res_rec = recover_to_msc(timeout=max(10, int(wait_s)), transport="auto")
+    short_wait = 5.0 if (isinstance(res_rec, dict) and res_rec.get("msc_present")) else max(5.0, wait_s)
+    found = _wait_for_usb_mode("msc", timeout_s=short_wait)
+    if found is not None:
+        if not quiet:
+            print(f"AUTO_SWITCHED_TO_MSC pid={found:#06x} via=0x9282", file=sys.stderr, flush=True)
+        return found
+    return msc_pid
+
+
+def _ensure_ptp_mode(ptp_pid: int | None, *, wait_s: float = 20.0, quiet: bool = False) -> int | None:
+    """Touchlessly switch a camera from MSC to PC Remote (PTP) if Prism Link is already live in RAM.
+
+    Returns the PC Remote PID to use, or ``ptp_pid`` unchanged when no camera is detected, the
+    camera is already in PC Remote, or Prism Link is not yet staged in ``/tmp_bt/prism/status.json``.
+    """
+    kind, det_pid = _detect_sony_usb()
+    if kind == "ptp" and det_pid is not None:
+        return det_pid
+    if kind != "msc" or det_pid is None:
+        return ptp_pid
+    if not quiet:
+        print(f"Auto-switching camera from MSC ({det_pid:#06x}) to PC Remote...", file=sys.stderr, flush=True)
+    sess_m: Any = None
+    switched_sent = False
+    try:
+        with _host_lock():
+            with _temporary_msc_winusb_swap(det_pid):
+                sess_m = _open_senser(det_pid)
+                st_ok, raw_st = _senser_read_bytes(sess_m, PL_STATUS)
+                if st_ok != 0 or not raw_st:
+                    if not quiet:
+                        print("Note: Prism Link status.json not present; run `prism_link stage` first.", file=sys.stderr, flush=True)
+                    return ptp_pid
+                try:
+                    rep_sw = _senser_cmd(sess_m, ["usb pcremote apply"], wait_s=0.4)
+                    ok_sw, rc_sw, hint_sw = parse_cmd_reply(rep_sw)
+                    if not ok_sw and rc_sw.startswith("ERR_") and rc_sw not in ("ERR_TIMEOUT", "ERR_STALE_SEQ"):
+                        if not quiet:
+                            print(f"Note: MSC -> PC Remote refused ({rep_sw.strip()}: {hint_sw}).", file=sys.stderr, flush=True)
+                        return ptp_pid
+                    switched_sent = True
+                except Exception as exc:
+                    switched_sent = True
+                    if not quiet:
+                        print(f"Note: Senser reply interrupted during USB switch ({exc}).", file=sys.stderr)
+                _close_senser_bounded(sess_m)
+                sess_m = None
+            # Temporary Windows MSC WinUSB swap is now released before waiting for PC Remote.
+            if not switched_sent:
+                return ptp_pid
+            found = _wait_for_usb_mode("ptp", timeout_s=wait_s)
+            if found is not None:
+                time.sleep(0.35)
+                if not quiet:
+                    print(f"AUTO_SWITCHED_TO_PTP pid={found:#06x} via=prism_link", file=sys.stderr, flush=True)
+                return found
+    except Exception as exc:
+        if not quiet:
+            print(f"Note: MSC -> PC Remote auto-switch failed ({exc}).", file=sys.stderr, flush=True)
+    finally:
+        if sess_m is not None:
+            _close_senser_bounded(sess_m)
+    return ptp_pid
+
+
+def _default_debugger_bin() -> Path | None:
+    p = ROOT / "artifacts" / "native" / "prism-usb-debugd" / "prism_usb_debugd.elf"
+    return p if p.is_file() else None
+
+
+def _default_target_for_msc_pid(msc_pid: int | None) -> str:
+    if msc_pid is None:
+        return "a7c_203"
+    inferred = infer_target_for_usb_pid(msc_pid)
+    if inferred == "ilce_7c":
+        return "a7c_203"
+    return inferred or "a7c_203"
+
+
+def _clean_watch_intermediates(mod_dir: Path) -> None:
+    """Remove build_mod intermediates from an in-place watch build (keep the .mod)."""
+    for pattern in ("*.o", "*.elf", "*.dis", "*.sym", "pack.json", "targets.generated.json"):
+        for stale in mod_dir.glob(pattern):
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+
+
+def _default_core_for_msc_pid(msc_pid: int | None) -> Path | None:
+    if msc_pid is None:
+        return None
+    base = ROOT / "artifacts" / "tests" / "prism-link-phase2"
+    mapping = {
+        resolve_body_usb_pids("ilce_7c").get("msc"): base / "mlv2-a7c203" / "core.bin",
+        resolve_body_usb_pids("ilce_6400").get("msc"): base / "mlv2-a6400" / "core.bin",
+        resolve_body_usb_pids("ilce_7m3").get("msc"): base / "mlv2-a7m3" / "core.bin",
+    }
+    p = mapping.get(msc_pid)
+    if p is not None and p.is_file():
+        return p
+    return None
+
+
+def _default_usb_switch_bin(msc_pid: int | None) -> Path | None:
+    if msc_pid is None:
+        return None
+    base = ROOT / "artifacts" / "tests"
+    mapping = {
+        resolve_body_usb_pids("ilce_7c").get("msc"): base / "usb_pc_remote_a7c_203" / "usb_pc_remote_arm",
+        resolve_body_usb_pids("ilce_6400").get("msc"): base / "usb_pc_remote_a6400" / "usb_pc_remote_arm",
+        resolve_body_usb_pids("ilce_7m3").get("msc"): base / "usb_pc_remote_ilce_7m3" / "usb_pc_remote_arm",
+    }
+    p = mapping.get(msc_pid)
+    if p is not None and p.is_file():
+        return p
+    return None
+
+
+def _default_autoboot_jit() -> Path | None:
+    p = ROOT / "artifacts" / "native" / "prism-autoboot" / "libJit.so"
+    return p if p.is_file() else None
+
+
+def _ptp_open_with_reclaim(pid: int | None = None):
+    from tools.research.filmsim_auto_eval import _reopen_ptp_no_close
+
+    if sys.platform == "darwin":
+        _reclaim_macos_ptp()
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            client, _ = _reopen_ptp_no_close(None, pid=pid)
+            return client
+        except Exception as exc:
+            last_exc = exc
+            ctx = getattr(exc, "__context__", None)
+            err_hit = (
+                getattr(exc, "errno", None) == 13
+                or getattr(ctx, "errno", None) == 13
+                or "Access denied" in str(exc)
+                or "Access denied" in str(ctx)
+                or type(exc).__name__ == "GenericUsbException"
+            )
+            if attempt == 0 and sys.platform == "darwin" and err_hit:
+                _reclaim_macos_ptp()
+                continue
+            raise
+    assert last_exc is not None
+    raise last_exc
+
+
+def alpha_composite_osd_over_liveview(lv_jpeg: bytes, osd_plsh: bytes) -> bytes:
+    """Composite a 640x480 PLSH RGBA4444 OSD buffer over a live-view JPEG and return PNG bytes."""
+    import io
+
+    w_osd, h_osd, rgba_osd = decode_plsh_rgba4444(osd_plsh)
+    try:
+        from PIL import Image
+
+        base = Image.open(io.BytesIO(lv_jpeg)).convert("RGBA")
+        overlay = Image.frombytes("RGBA", (w_osd, h_osd), rgba_osd)
+        if overlay.size != base.size:
+            overlay = overlay.resize(base.size, Image.Resampling.NEAREST)
+        comp = Image.alpha_composite(base, overlay)
+        buf = io.BytesIO()
+        comp.save(buf, format="PNG")
+        return buf.getvalue()
+    except ImportError:
+        # Pure-stdlib fallback when Pillow is unavailable: return transparent OSD PNG directly.
+        return encode_rgba_png(w_osd, h_osd, rgba_osd)
+
+
+def check_phys_peek_policy(pa: int, length: int, *, go_ahead: bool = False) -> tuple[bool, str, str]:
+    """Validate a physical /dev/mem read against ``tools.devmem_policy`` (E0647)."""
+    from tools.devmem_policy import PAGE, classify
+
+    if pa < 0 or pa > 0xFFFFFFFF:
+        return False, "FORBIDDEN", f"physical address {pa:#x} out of 32-bit range"
+    if length <= 0 or length > 256:
+        return False, "FORBIDDEN", f"length {length} out of bounds (must be 1..256 B per E0647)"
+    page_pa = pa & ~0xFFF
+    if (pa & 0xFFF) + length > PAGE:
+        return False, "FORBIDDEN", "range crosses a 4 KiB page boundary (single-page reads only)"
+    v = classify(page_pa, PAGE, method="mmap", catching=True)
+    if v.level == "FORBIDDEN":
+        return False, v.level, v.reason
+    if v.level == "GO" and not go_ahead:
+        return False, v.level, f"GO page requires --go-ahead: {v.reason}"
+    return True, v.level, v.reason
+
+
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
+
+def validate_safe_rel_filename(name: str, *, suffixes: tuple[str, ...], max_len: int = 39) -> str:
+    if (
+        not name
+        or len(name) < 5
+        or len(name) > max_len
+        or ".." in name
+        or not _SAFE_NAME_RE.match(name)
+        or not name.endswith(suffixes)
+    ):
+        raise ValueError(
+            f"invalid filename {name!r}; expected safe name (<= {max_len} chars, no dotfiles/newlines) ending in {suffixes}"
+        )
+    return name
+
+
+_PLU0_MAX_BYTES = 65536
+_PTP_ONLY_COMMANDS = frozenset({
+    "liveview", "composite", "shoot", "pull-latest", "snapshot-bundle",
+    "key", "wheel", "shell", "props", "prop-set",
+})
+_UI_VERBS = frozenset({
+    "mods", "mod-on", "mod-off", "mod-set", "reload",
+    "unload-all", "prepare-off", "widget", "emit", "tap",
+})
+_CHAN_BY_CMD: dict[str, tuple[int, str]] = {
+    "status": (PL_CH_STATUS, "json"),
+    "selftest": (PL_CH_SELFTEST, "text"),
+    "mods": (PL_CH_MODS, "json"),
+    "maps": (PL_CH_MAPS, "text"),
+    "events": (PL_CH_EVENTS, "text"),
+    "peek": (PL_CH_PEEK, "hex"),
+    "read": (PL_CH_READ, "text"),
+}
+
+
+def _dispatch_senser_line(sess: Any, ln: str, *, wait_s: float = 1.5) -> dict[str, Any]:
+    """Execute one command line over Senser with matching channel fetch."""
+    t0 = time.monotonic()
+    toks = ln.split()
+    verb = toks[0] if toks else ""
+    brief = verb == "status" and "--brief" in toks[1:]
+    wire_ln = "status" if brief else ln
+    data_out: Any = None
+    try:
+        rep_s = _senser_cmd(sess, [wire_ln], wait_s=wait_s).strip()
+        ok_s, rc_s, hint_s = parse_cmd_reply(rep_s)
+        if ok_s and verb in _CHAN_BY_CMD:
+            if verb == "events" and (len(toks) < 2 or toks[1] != "flush"):
+                pass
+            else:
+                chan_path = {
+                    PL_CH_STATUS: PL_STATUS,
+                    PL_CH_SELFTEST: PL_SELFTEST,
+                    PL_CH_MODS: PL_MODS_JSON,
+                    PL_CH_MAPS: PL_MAPS,
+                    PL_CH_EVENTS: PL_EVENTS,
+                    PL_CH_PEEK: PL_PEEK,
+                    PL_CH_READ: PL_READ,
+                }.get(_CHAN_BY_CMD[verb][0])
+                kind = _CHAN_BY_CMD[verb][1]
+                if chan_path:
+                    st_r, raw = _senser_read_bytes(sess, chan_path)
+                    if st_r == 0:
+                        if kind == "json":
+                            txt = raw.decode("utf-8", errors="replace").strip()
+                            parsed = json.loads(txt) if txt else None
+                            data_out = _format_status_brief(parsed) if (brief and isinstance(parsed, dict)) else parsed
+                        elif kind == "hex":
+                            data_out = raw.hex()
+                        else:
+                            data_out = raw.decode("utf-8", errors="replace")
+                    else:
+                        ok_s, rc_s, hint_s = False, f"SENSER_0x{st_r:08x}", f"j_read({chan_path}) failed"
+    except (ValueError, RuntimeError) as exc:
+        ok_s, rc_s, hint_s, rep_s = False, type(exc).__name__, str(exc), f"ERR {exc}"
+    ms_s = round((time.monotonic() - t0) * 1000.0, 2)
+    rec: dict[str, Any] = {"cmd": ln, "ok": ok_s, "rc": rc_s, "reply": rep_s, "elapsed_ms": ms_s}
+    if hint_s:
+        rec["hint"] = hint_s
+    if data_out is not None:
+        rec["data"] = data_out
+    return rec
+
+
+def _dispatch_session_line(
+    sess_p: PtpLinkSession,
+    ln: str,
+    *,
+    auto_menu: bool = True,
+    wait_s: float = 1.5,
+) -> dict[str, Any]:
+    """Execute one command line over a persistent ``PtpLinkSession`` with channel fetch."""
+    t0 = time.monotonic()
+    toks = ln.split()
+    verb = toks[0] if toks else ""
+    brief = verb == "status" and "--brief" in toks[1:]
+    wire_ln = "status" if brief else ln
+    data_out: Any = None
+    try:
+        if verb == "key":
+            if len(toks) < 2:
+                raise ValueError(f"key requires a button name ({', '.join(sorted(PTP_KEYS))})")
+            rc_k = sess_p.press_key(toks[1], count=int(toks[2]) if len(toks) > 2 else 1)
+            ok_s, rc_s, hint_s, rep_s = rc_k == PTP_RC_OK, _fmt_ptp_rc(rc_k), None, f"rc={_fmt_ptp_rc(rc_k)}"
+        elif verb == "wheel":
+            if len(toks) < 3:
+                raise ValueError(f"wheel requires <wheel|dial> <steps> ({', '.join(sorted(PTP_WHEELS))})")
+            rc_w = sess_p.turn_wheel(toks[1], int(toks[2]))
+            ok_s, rc_s, hint_s, rep_s = rc_w == PTP_RC_OK, _fmt_ptp_rc(rc_w), None, f"rc={_fmt_ptp_rc(rc_w)}"
+        else:
+            if verb in _UI_VERBS:
+                rep_s = sess_p.ui_cmd(wire_ln, auto_menu=auto_menu, wait_s=wait_s).strip()
+            else:
+                rep_s = sess_p.cmd([wire_ln], wait_s=wait_s).strip()
+            ok_s, rc_s, hint_s = parse_cmd_reply(rep_s)
+            if ok_s and verb in _CHAN_BY_CMD:
+                if verb == "events" and (len(toks) < 2 or toks[1] != "flush"):
+                    pass
+                else:
+                    chan, kind = _CHAN_BY_CMD[verb]
+                    raw = sess_p.read_channel(chan)
+                    if kind == "json":
+                        txt = raw.decode("utf-8", errors="replace").strip()
+                        parsed = json.loads(txt) if txt else None
+                        data_out = _format_status_brief(parsed) if (brief and isinstance(parsed, dict)) else parsed
+                    elif kind == "hex":
+                        data_out = raw.hex()
+                    else:
+                        data_out = raw.decode("utf-8", errors="replace")
+    except (ValueError, RuntimeError) as exc:
+        ok_s, rc_s, hint_s, rep_s = False, type(exc).__name__, str(exc), f"ERR {exc}"
+    ms_s = round((time.monotonic() - t0) * 1000.0, 2)
+    rec: dict[str, Any] = {"cmd": ln, "ok": ok_s, "rc": rc_s, "reply": rep_s, "elapsed_ms": ms_s}
+    if hint_s:
+        rec["hint"] = hint_s
+    if data_out is not None:
+        rec["data"] = data_out
+    return rec
+
+
+class PtpLinkSession:
+    """Persistent bidirectional PC Remote session using Sony PTP 0x9205/0x9207/0x9209 on 0xD2FE.
+
+    Accepts an injectable ``wire`` (``PtpWireTransport``) for QEMU unix-socket or offline
+    ``SimulatedPtpWire`` execution, or an already-open ``client`` object.
+    """
+
+    def __init__(
+        self,
+        pid: int | None = None,
+        *,
+        wire: PtpWireTransport | None = None,
+        client: Any = None,
+    ) -> None:
+        self._closed = False
+        if wire is not None:
+            self.client = None
+            if isinstance(wire, (SimulatedPtpWire, ResilientPtpWire)):
+                self.wire: PtpWireTransport = wire
+            else:
+                self.wire = ResilientPtpWire(wire)
+        elif client is not None:
+            self.client = client
+            self.wire = ResilientPtpWire(PmcaPtpWire(client))
+        else:
+            def _open_wire() -> PtpWireTransport:
+                client = _ptp_open_with_reclaim(pid=pid)
+                self.client = client
+                return PmcaPtpWire(client)
+
+            self.client = None
+            self.wire = ResilientPtpWire(_open_wire)
+
+    def __enter__(self) -> PtpLinkSession:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def close(self, timeout_s: float = 2.0) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        import threading
+
+        def _safe_close() -> None:
+            try:
+                self.wire.close()
+            except Exception:
+                pass
+
+        t = threading.Thread(target=_safe_close, daemon=True)
+        t.start()
+        t.join(timeout=timeout_s)
+
+    def _set_prop_u8(self, code: int, value: int) -> int:
+        payload = struct.pack("<H", value & 0xFFFF)
+        return int(self.wire.send_write(0x9207, [code], payload))
+
+    def _write_d2fe(self, payload: bytes) -> int:
+        return int(self.wire.send_write(0x9205, [PTP_OP_CODE], payload))
+
+    def _read_d2fe(self) -> bytes:
+        rc, data = self.wire.send_read(0x9209, [])
+        if int(rc) != PTP_RC_OK:
+            raise RuntimeError(f"PTP 0x9209 rc={_fmt_ptp_rc(int(rc))}")
+        return bytes(data or b"")
+
+    def sony_settings(self):
+        """Return a ``SonySettings`` helper bound to this session's PTP wire."""
+        from tools.research.sony_ptp_controls import SonySettings
+
+        return SonySettings(_WireDriverAdapter(self.wire))
+
+    def get_channel_size(self, chan: int) -> int:
+        """Probe channel byte length via ``PLS0`` seek to ``0x7FFFFFFF`` (auto-disarms)."""
+        rc = self._write_d2fe(encode_ptp_seek(chan, 0x7FFFFFFF))
+        if rc != PTP_RC_OK:
+            raise RuntimeError(f"PTP seek-size chan={chan} rc={_fmt_ptp_rc(rc)}")
+        tot, _off, _chunk = parse_ptp_read_packet(self._read_d2fe())
+        return int(tot)
+
+    def get_object(self, handle: int) -> tuple[int, bytes]:
+        return self.wire.send_read(PTP_OC_GET_OBJECT, [handle])
+
+    def get_liveview_jpeg(self) -> bytes | None:
+        from tools.research.ptp_liveview_client import parse_jpeg
+
+        rc, data = self.get_object(SONY_HANDLE_LIVEVIEW)
+        if int(rc) != PTP_RC_OK or not data:
+            return None
+        parsed = parse_jpeg(data)
+        if parsed is None:
+            return None
+        return parsed[3]
+
+    def list_still_objects(self) -> list[tuple[int, str, int]]:
+        rc_s, s_data = self.wire.send_read(PTP_OC_GET_STORAGE_IDS, [])
+        if int(rc_s) != PTP_RC_OK or len(s_data) < 4:
+            return []
+        scnt = struct.unpack_from("<I", s_data, 0)[0]
+        if scnt == 0 or len(s_data) < 4 + 4 * scnt:
+            return []
+        sids = list(struct.unpack_from("<" + "I" * scnt, s_data, 4))
+        out: list[tuple[int, str, int]] = []
+        for sid in sids:
+            rc_h, h_data = self.wire.send_read(PTP_OC_GET_OBJECT_HANDLES, [sid, 0, 0])
+            if int(rc_h) != PTP_RC_OK or len(h_data) < 4:
+                continue
+            hcnt = struct.unpack_from("<I", h_data, 0)[0]
+            if len(h_data) < 4 + 4 * hcnt:
+                continue
+            for handle in struct.unpack_from("<" + "I" * hcnt, h_data, 4):
+                rc_i, i_data = self.wire.send_read(PTP_OC_GET_OBJECT_INFO, [handle])
+                if int(rc_i) != PTP_RC_OK or len(i_data) < 53:
+                    continue
+                sz = struct.unpack_from("<I", i_data, 8)[0]
+                nchars = i_data[52]
+                raw_name = i_data[53 : 53 + nchars * 2]
+                name = raw_name.decode("utf-16-le", errors="replace").rstrip("\x00")
+                out.append((handle, name, sz))
+        return out
+
+    def read_channel(self, chan: int, *, offset: int = 0, max_bytes: int = 2 * 1024 * 1024) -> bytes:
+        rc = self._write_d2fe(encode_ptp_seek(chan, offset))
+        if rc != 0x2001:
+            raise RuntimeError(f"PTP seek chan={chan} off={offset} rc={_fmt_ptp_rc(rc)}")
+        out = bytearray()
+        total_len: int | None = None
+        completed = False
+        try:
+            while len(out) < max_bytes:
+                pkt = self._read_d2fe()
+                tot, off, chunk = parse_ptp_read_packet(pkt)
+                total_len = tot
+                if off == offset and len(out) > 0:
+                    out.clear()
+                out.extend(chunk)
+                if not chunk or (total_len is not None and offset + len(out) >= total_len):
+                    completed = True
+                    break
+        finally:
+            if not completed:
+                try:
+                    self._write_d2fe(encode_ptp_seek(0xFFFFFFFF, 0))
+                except Exception:
+                    pass
+        return bytes(out)
+
+    def press_key(self, name: str, *, count: int = 1, delay_s: float = 0.15) -> int:
+        """Send one or more virtual keypad button presses (`0xD2F1..0xD2FB`)."""
+        key_l = name.lower()
+        if key_l not in PTP_KEYS:
+            raise ValueError(f"Unknown key {name!r}; expected one of {sorted(PTP_KEYS)}")
+        code = PTP_KEYS[key_l]
+        last_rc = PTP_RC_OK
+        for i in range(max(1, count)):
+            last_rc = self._set_prop_u8(code, 1)
+            if last_rc != PTP_RC_OK:
+                return last_rc
+            if i + 1 < count and delay_s > 0:
+                time.sleep(delay_s)
+        return last_rc
+
+    def turn_wheel(self, which: str, steps: int) -> int:
+        """Turn control wheel/dial (`0xD2FC`/`0xD2FD`) by signed byte detents (-128..127)."""
+        w_l = which.lower()
+        if w_l not in PTP_WHEELS:
+            raise ValueError(f"Unknown dial {which!r}; expected one of {sorted(PTP_WHEELS)}")
+        if not (-128 <= steps <= 127):
+            raise ValueError(f"Wheel steps {steps} out of signed-byte range (-128..127)")
+        return self._set_prop_u8(PTP_WHEELS[w_l], steps & 0xFF)
+
+    def get_status(self) -> dict[str, Any]:
+        """Refresh and parse ``status.json``."""
+        res = self.cmd(["status"], wait_s=1.0)
+        ok, rc, hint = parse_cmd_reply(res)
+        if not ok:
+            raise RuntimeError(f"status failed ({rc}): {hint or res.strip()}")
+        raw = self.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace").strip()
+        if not raw:
+            raise RuntimeError("status.json is empty")
+        return json.loads(raw)
+
+    def get_maps(self) -> str:
+        """Refresh and return ``/proc/self/maps`` text."""
+        res = self.cmd(["maps"], wait_s=1.5)
+        ok, rc, hint = parse_cmd_reply(res)
+        if not ok:
+            raise RuntimeError(f"maps failed ({rc}): {hint or res.strip()}")
+        return self.read_channel(PL_CH_MAPS).decode("utf-8", errors="replace")
+
+    def peek(self, va: int, length: int) -> bytes:
+        """Read virtual memory bytes from ``im.elf`` with strict reply verification."""
+        res = self.cmd([f"peek {va:#x} {length}"], wait_s=1.0)
+        ok, rc, hint = parse_cmd_reply(res)
+        if not ok:
+            raise RuntimeError(f"peek failed ({rc}): {hint or res.strip()}")
+        return self.read_channel(PL_CH_PEEK)
+
+    def read_file(self, path: str, offset: int = 0, length: int = 65536) -> bytes:
+        """Read an allowlisted remote file into memory with strict reply verification."""
+        res = self.cmd([f"read {path} {offset} {length}"], wait_s=1.0)
+        ok, rc, hint = parse_cmd_reply(res)
+        if not ok:
+            raise RuntimeError(f"read failed ({rc}): {hint or res.strip()}")
+        return self.read_channel(PL_CH_READ)
+
+    def cmd(self, lines: list[str], *, wait_s: float = 2.0) -> str:
+        seq = _next_seq()
+        rc = self._write_d2fe(encode_ptp_cmd_write(lines, seq=seq))
+        if rc != 0x2001:
+            raise RuntimeError(f"PTP cmd write rc={_fmt_ptp_rc(rc)}")
+        deadline = time.monotonic() + wait_s
+        last = ""
+        prefix = f"{seq} "
+        while True:
+            time.sleep(0.06)
+            try:
+                last = self.read_channel(PL_CH_RESULTS).decode("utf-8", errors="replace")
+            except Exception:
+                last = ""
+            if last.startswith(prefix):
+                return last
+            if time.monotonic() >= deadline:
+                if not last.strip():
+                    return f"{seq} ERR_TIMEOUT no_reply"
+                return f"{seq} ERR_STALE_SEQ got={last.strip().splitlines()[0]}"
+
+    def pulse_menu(self, hold_s: float = 0.85) -> None:
+        self._set_prop_u8(PTP_MENU_CODE, 1)
+        time.sleep(hold_s)
+        self._set_prop_u8(PTP_MENU_CODE, 1)
+        time.sleep(0.35)
+
+    def ui_cmd(self, line: str, *, auto_menu: bool = True, wait_s: float = 1.0, silent_wait_s: float = 0.6) -> str:
+        """Send a UI-thread command, waiting briefly for silent ui_dispatch drain before Menu fallback."""
+        res = self.cmd([line], wait_s=wait_s)
+        if "queued_ui" not in res:
+            return res
+        seq_tok = res.strip().split()[0] if res.strip() else ""
+        seq_prefix = f"{seq_tok} " if seq_tok.isdigit() else ""
+        deadline = time.monotonic() + silent_wait_s
+        while time.monotonic() < deadline:
+            time.sleep(0.06)
+            try:
+                cur = self.read_channel(PL_CH_RESULTS).decode("utf-8", errors="replace")
+            except Exception:
+                cur = ""
+            if cur and (not seq_prefix or cur.startswith(seq_prefix)) and "queued_ui" not in cur:
+                return cur
+        if not auto_menu:
+            return f"{seq_tok} ERR_UI_QUEUED {line}" if seq_prefix else res
+        self.pulse_menu()
+        deadline = time.monotonic() + 1.5
+        cur = res
+        while time.monotonic() < deadline:
+            try:
+                cur = self.read_channel(PL_CH_RESULTS).decode("utf-8", errors="replace")
+            except Exception:
+                cur = ""
+            if cur and (not seq_prefix or cur.startswith(seq_prefix)) and "queued_ui" not in cur:
+                return cur
+            time.sleep(0.1)
+        if "queued_ui" in cur:
+            return f"{seq_tok} ERR_UI_QUEUED {line}" if seq_prefix else cur
+        return cur
+
+    def upload_named_file(
+        self,
+        name: str,
+        raw: bytes,
+        *,
+        is_uxc: bool = False,
+        chunk_sz: int = 1536,
+    ) -> None:
+        if len(raw) > _PLU0_MAX_BYTES:
+            raise ValueError(
+                f"PLU0 payload {name!r} is {len(raw)} B, exceeding on-camera {_PLU0_MAX_BYTES} B limit"
+            )
+        total = len(raw)
+        off = 0
+        while off < total or (off == 0 and total == 0):
+            chunk = bytes(raw[off : off + chunk_sz])
+            final = (off + len(chunk)) >= total
+            rc = self._write_d2fe(
+                encode_ptp_upload_chunk(name, off, chunk, final=final, is_uxc=is_uxc)
+            )
+            if rc != PTP_RC_OK:
+                raise RuntimeError(
+                    f"PTP upload {name} failed at offset {off}/{total} (rc={_fmt_ptp_rc(rc)}); "
+                    "re-run upload to overwrite the staged .tmp file from offset 0."
+                )
+            off += len(chunk)
+            if total == 0:
+                break
+
+    def capture_shot_buf(self, *, wait_s: float = 2.0) -> bytes:
+        """Trigger zero-tmpfs ``shot buf``, poll ``status.json['shot_ready']``, and return PLSH bytes."""
+        r_shot = self.cmd(["shot buf"], wait_s=wait_s)
+        ok, rc, hint = parse_cmd_reply(r_shot)
+        if not ok:
+            raise RuntimeError(f"shot buf failed ({rc}): {hint or r_shot.strip()}")
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            raw_st = self.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace").strip()
+            if raw_st:
+                st = json.loads(raw_st)
+                if st.get("shot_ready"):
+                    data = self.read_channel(PL_CH_SHOT_BUF)
+                    if data:
+                        return data
+            time.sleep(0.08)
+        raise RuntimeError(f"Timed out after {wait_s:.1f}s waiting for shot_ready / PL_CH_SHOT_BUF")
+
+    def push_mod(
+        self,
+        mod_path: Path,
+        *,
+        auto_on: bool = True,
+        auto_menu: bool = True,
+        chunk_sz: int = 1536,
+        verify_readback: bool = True,
+        strict_align8: bool = False,
+        target: str | None = None,
+        resolve_deps: bool = True,
+        allow_old_core: bool = False,
+        core_bytes: bytes | None = None,
+    ) -> str:
+        check_mod_allowed(mod_path)
+        if resolve_deps:
+            all_paths, _auto_deps = resolve_mod_dependencies([mod_path], target_id=target, deps_first=True)
+        else:
+            all_paths = [mod_path]
+        live_bus_caps: int | None = None
+        last_res = ""
+        for p in all_paths:
+            if core_bytes is not None:
+                check_core_gate(p, core_bytes, target=target or "a7c_203", allow_old_core=allow_old_core)
+            elif not allow_old_core:
+                reqs = mod_requirements(p)
+                if reqs.get("bus"):
+                    if live_bus_caps is None:
+                        self.cmd(["status"], wait_s=1.0)
+                        raw_st = self.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace").strip()
+                        if raw_st:
+                            live_bus_caps = int(json.loads(raw_st).get("bus_caps", 0))
+                    if live_bus_caps == 0:
+                        raise RuntimeError(
+                            f"{p.name} requires BUS1 support, but live status reports bus_caps=0 "
+                            "(pass --allow-old-core to override or --core <path> to check locally)"
+                        )
+            mod_bytes, _info = prepare_mod_bytes(p, auto_on=auto_on, strict_align8=strict_align8)
+            want_sha = hashlib.sha256(mod_bytes).hexdigest()
+            self.upload_named_file(p.name, mod_bytes, is_uxc=False, chunk_sz=chunk_sz)
+            if verify_readback:
+                r_res = self.cmd([f"read /tmp_bt/mods/{p.name} 0 {_PLU0_MAX_BYTES}"], wait_s=1.0)
+                if not parse_cmd_reply(r_res)[0]:
+                    raise RuntimeError(f"PLU0 readback command failed for {p.name}: {r_res.strip()!r}")
+                rb = self.read_channel(PL_CH_READ)
+                if not rb or hashlib.sha256(rb).hexdigest() != want_sha:
+                    got = hashlib.sha256(rb).hexdigest()[:12] if rb else "empty"
+                    raise RuntimeError(
+                        f"PLU0 readback SHA-256 mismatch for {p.name} (got {got}, want {want_sha[:12]}); "
+                        f"re-run `prism_link push {p}` (or remove /tmp_bt/mods/{p.name} over Senser) before reloading."
+                    )
+            # Snapshot pre-reload result so unchanged stale reload.result isn't mistaken for a fresh pass.
+            pre_rr = ""
+            try:
+                pre_cmd = self.cmd(["read /tmp_bt/mlv2/reload.result 0 512"], wait_s=0.5)
+                if parse_cmd_reply(pre_cmd)[0]:
+                    pre_rr = self.read_channel(PL_CH_READ).decode("utf-8", errors="replace").strip()
+            except Exception:
+                pre_rr = ""
+            last_res = self.ui_cmd(f"reload {p.name}", auto_menu=auto_menu, wait_s=1.5, silent_wait_s=0.8)
+            ok_rl, rc_rl, hint_rl = parse_cmd_reply(last_res)
+            if not ok_rl:
+                raise RuntimeError(f"reload command failed for {p.name} ({rc_rl}): {hint_rl or last_res.strip()}")
+            deadline = time.monotonic() + 3.0
+            confirmed = False
+            saw_stale = False
+            while time.monotonic() < deadline:
+                rr_cmd = self.cmd(["read /tmp_bt/mlv2/reload.result 0 512"], wait_s=0.6)
+                if parse_cmd_reply(rr_cmd)[0]:
+                    rr_txt = self.read_channel(PL_CH_READ).decode("utf-8", errors="replace").strip()
+                    if rr_txt and rr_txt == pre_rr:
+                        saw_stale = True
+                    elif rr_txt:
+                        if "reload_err" in rr_txt:
+                            raise RuntimeError(f"On-camera reload failed for {p.name}: {rr_txt}")
+                        if "reload_ok" in rr_txt:
+                            last_res = f"{last_res.strip()} ({rr_txt})"
+                            confirmed = True
+                            break
+                time.sleep(0.15)
+            if not confirmed:
+                # Newly staged mods trigger scan_mods() + AUTO_ON without writing reload.result;
+                # verify whether the mod is now present in live mods.json before failing.
+                want_mod_name = ""
+                try:
+                    from src.a6400.mod_manager.smod import parse_smod
+
+                    want_mod_name = str(parse_smod(p.read_bytes()).name or "").strip()
+                except Exception:
+                    want_mod_name = ""
+                if want_mod_name:
+                    try:
+                        r_mc = self.ui_cmd(["mods"], auto_menu=auto_menu)
+                        if parse_cmd_reply(r_mc)[0]:
+                            time.sleep(0.25)
+                            mj = json.loads(self.read_channel(PL_CH_MODS).decode("utf-8", errors="replace"))
+                            if any(str(m.get("name", "")).strip() == want_mod_name for m in mj.get("mods", [])):
+                                last_res = f"{last_res.strip()} (loaded:{want_mod_name})"
+                                confirmed = True
+                    except Exception:
+                        pass
+            if not confirmed:
+                detail = f"unchanged ({pre_rr!r})" if saw_stale else "missing/unwritten"
+                raise RuntimeError(
+                    f"Timed out waiting for fresh /tmp_bt/mlv2/reload.result for {p.name}: {detail}"
+                )
+        return last_res
+
+
+def _noop_ctx():
+    from contextlib import nullcontext
+
+    return nullcontext()
+
+
+def _cmd_selftest_unicorn() -> int:
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "mods" / "prism_link" / "test_prism_link_unicorn.py"), "-v"],
+        cwd=str(ROOT),
+    )
+    return proc.returncode
+
+
+def _run_ptp_watch_loop(
+    args: Any,
+    *,
+    ptp_pid: int | None,
+    auto_menu: bool,
+    core_bytes_p: bytes | None,
+) -> int:
+    """Single canonical watch loop for PC Remote / QEMU push --watch."""
+    import subprocess
+    from tools.native_camera.mlv2.flash_ram_fast import snapshot_paths
+
+    mod_abs = args.mod_path.resolve()
+    out_dir = mod_abs.parent
+    src_dir = (args.watch_src or out_dir).resolve()
+    build_dir = src_dir if (src_dir / "targets.json").is_file() else out_dir
+    watch_paths = _collect_watch_paths(mod_abs, src_dir, build_dir)
+    eff_target = args.watch_target or infer_target_for_usb_pid(ptp_pid)
+    last_snap: dict[str, tuple[int, int]] = {}
+    cycle = 0
+    had_failure = False
+    while True:
+        cur_snap = snapshot_paths(watch_paths)
+        if cycle == 0 or cur_snap != last_snap:
+            if cycle > 0:
+                time.sleep(min(max(0.2, args.watch_interval), 0.5))
+                cur_snap = snapshot_paths(watch_paths)
+            cycle += 1
+            cycle_ok = False
+            cycle_res = ""
+            timings: dict[str, float] = {}
+            try:
+                if not args.no_build and (build_dir / "targets.json").is_file():
+                    _check_watch_mod_file_match(build_dir, mod_abs)
+                    try:
+                        rel_build = build_dir.relative_to(ROOT.resolve()).as_posix()
+                        rel_out = out_dir.relative_to(ROOT.resolve()).as_posix()
+                        build_arg, out_arg = rel_build, rel_out
+                    except ValueError:
+                        if sys.platform == "win32":
+                            raise RuntimeError(
+                                "--watch on Windows rebuilds via WSL and needs mod paths inside the repository"
+                            ) from None
+                        build_arg, out_arg = str(build_dir), str(out_dir)
+                    bcmd = [
+                        sys.executable, "-m", "tools.build_mod",
+                        build_arg, "--out", out_arg,
+                    ]
+                    if eff_target:
+                        bcmd.extend(["--target", eff_target])
+                    if args.watch_skip_tests:
+                        bcmd.append("--skip-tests")
+                    try:
+                        proc = subprocess.run(bcmd, cwd=str(ROOT), check=False)
+                        if proc.returncode != 0:
+                            raise RuntimeError(f"build_mod exited {proc.returncode}")
+                    finally:
+                        _clean_watch_intermediates(out_dir)
+                cycle_lock = _host_lock() if args.qemu_socket is None else _noop_ctx()
+                with cycle_lock:
+                    w_obj = QemuSocketPtpWire.from_socket(args.qemu_socket) if args.qemu_socket is not None else None
+                    sess_w = PtpLinkSession(pid=ptp_pid, wire=w_obj) if w_obj is not None else PtpLinkSession(pid=ptp_pid)
+                    try:
+                        with timed_step(timings, f"watch_push_{cycle}"):
+                            cycle_res = sess_w.push_mod(
+                                mod_abs,
+                                auto_on=not args.no_auto_on,
+                                auto_menu=auto_menu,
+                                strict_align8=args.strict_align8,
+                                target=eff_target,
+                                allow_old_core=args.allow_old_core,
+                                core_bytes=core_bytes_p,
+                            )
+                        cycle_ok, rc_c, hint_c = parse_cmd_reply(cycle_res)
+                        if not cycle_ok:
+                            tail_txt = ""
+                            try:
+                                raw_l = sess_w.read_channel(PL_CH_LOADER_LOG)
+                                tail_txt = _filter_text_lines(raw_l.decode("utf-8", errors="replace"), tail=10)
+                            except Exception:
+                                pass
+                            msg = f"[{cycle}] WATCH_ERR ({rc_c}): {hint_c or cycle_res.strip()}"
+                            print(msg, file=sys.stderr)
+                            if tail_txt:
+                                print(tail_txt, file=sys.stderr)
+                        else:
+                            print(f"[{cycle}] {cycle_res.strip()} ({timings.get(f'watch_push_{cycle}', 0.0)} ms)")
+                            if args.shot_out is not None:
+                                save_shot_output(sess_w.capture_shot_buf(wait_s=2.0), args.shot_out)
+                    except Exception:
+                        try:
+                            raw_l = sess_w.read_channel(PL_CH_LOADER_LOG)
+                            tail_txt = _filter_text_lines(raw_l.decode("utf-8", errors="replace"), tail=10)
+                            if tail_txt:
+                                print(tail_txt, file=sys.stderr)
+                        except Exception:
+                            pass
+                        raise
+                    finally:
+                        sess_w.close()
+            except Exception as exc:
+                cycle_ok = False
+                cycle_res = f"ERR {exc}"
+                print(f"[{cycle}] WATCH_ERR: {exc}", file=sys.stderr)
+            if not cycle_ok:
+                had_failure = True
+            if args.receipt is not None:
+                rec_path = (
+                    args.receipt
+                    if args.watch_cycles == 1
+                    else args.receipt.with_name(f"{args.receipt.stem}-cycle{cycle}{args.receipt.suffix}")
+                )
+                write_receipt(
+                    rec_path,
+                    {
+                        "ts_utc": utc_now_iso(),
+                        "transport": "qemu" if args.qemu_socket is not None else "ptp",
+                        "cycle": cycle,
+                        "ok": cycle_ok,
+                        "mod": str(mod_abs),
+                        "target": eff_target,
+                        "result": cycle_res.strip(),
+                        "elapsed_ms": timings.get(f"watch_push_{cycle}", 0.0),
+                    },
+                )
+            watch_paths = _collect_watch_paths(mod_abs, src_dir, build_dir)
+            last_snap = snapshot_paths(watch_paths)
+            if args.watch_cycles and cycle >= args.watch_cycles:
+                return 1 if had_failure else 0
+        time.sleep(max(0.2, args.watch_interval))
+
+
+def main(argv: list[str] | None = None) -> int:
+    global_parent = argparse.ArgumentParser(add_help=False)
+    global_parent.add_argument("--msc-pid", type=lambda x: int(x, 0), default=argparse.SUPPRESS, help="USB MSC PID for Senser")
+    global_parent.add_argument("--ptp", action="store_true", default=argparse.SUPPRESS, help="Use PC Remote PTP 0x9203/0x9205/0x9207/0x9209")
+    global_parent.add_argument("--ptp-pid", type=lambda x: int(x, 0), default=argparse.SUPPRESS, help="USB PC Remote PID")
+    global_parent.add_argument("--qemu-socket", type=Path, default=argparse.SUPPRESS, help="QEMU DWC3 AF_UNIX socket for PC Remote PTP parity")
+    global_parent.add_argument("--no-auto-menu", action="store_true", default=argparse.SUPPRESS, help="Do not auto-pulse MENU (0xD2F1) for UI commands over PTP")
+    global_parent.add_argument("--no-auto-usb-switch", action="store_true", default=argparse.SUPPRESS, help="Disable automatic USB mode switching (PC Remote <-> MSC)")
+    global_parent.add_argument("--no-driver-swap", action="store_true", default=argparse.SUPPRESS, help="Disable Windows USBSTOR->WinUSB swap for Senser operations")
+    global_parent.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit pure structured JSON on stdout")
+    global_parent.add_argument("-q", "--quiet", action="store_true", default=argparse.SUPPRESS, help="Suppress non-essential status lines on stderr")
+    global_parent.add_argument("--reset-state", action="store_true", default=argparse.SUPPRESS, help="Clear saved warm-reboot tracker state before running")
+    global_parent.add_argument("--state-file", type=Path, default=argparse.SUPPRESS, help="Warm-reboot state file path")
+    global_parent.add_argument("--dbg-host", default=argparse.SUPPRESS, help="Camera IP for TCP debugd transport")
+    global_parent.add_argument("--dbg-port", type=int, default=argparse.SUPPRESS, help="TCP port for debugd transport (default: 4640)")
+    global_parent.add_argument("--dbg-socket", default=argparse.SUPPRESS, help="QEMU unix socket path for debugd transport")
+
+    _GLOBAL_DEFAULTS: dict[str, Any] = {
+        "msc_pid": None,
+        "ptp": False,
+        "ptp_pid": None,
+        "qemu_socket": None,
+        "no_auto_menu": False,
+        "no_auto_usb_switch": False,
+        "no_driver_swap": False,
+        "json": False,
+        "quiet": False,
+        "reset_state": False,
+        "state_file": DEFAULT_STATE_FILE,
+        "dbg_host": None,
+        "dbg_port": 4640,
+        "dbg_socket": None,
+    }
+    ap = argparse.ArgumentParser(description="Host CLI for Prism Link (Dev)", parents=[global_parent])
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    def _add_sub(name: str, **kw: Any):
+        return sub.add_parser(name, parents=[global_parent], **kw)
+
+    p_doc = _add_sub("doctor", help="Combined status, preflight, USB mode, and warm-reboot check")
+    p_doc.add_argument("--full", action="store_true", help="Include all 43 status.json fields")
+    p_status = _add_sub("status", help="Read PrismLink status.json and check for warm reboots")
+    p_status.add_argument("--brief", action="store_true", help="Show compact 13-field health summary")
+    p_cmd = _add_sub("cmd", help="Send a raw text command to /tmp_bt/prism/cmd")
+    p_cmd.add_argument("text", nargs="+")
+    _add_sub("mods", help="List loaded mods via mods.json")
+    p_en = _add_sub("enable", help="Enable a loaded mod by name or index")
+    p_en.add_argument("mod")
+    p_dis = _add_sub("disable", help="Disable a loaded mod by name or index")
+    p_dis.add_argument("mod")
+    p_set = _add_sub("set", help="Set a mod submenu item value")
+    p_set.add_argument("mod")
+    p_set.add_argument("sub_idx", type=int)
+    p_set.add_argument("val", type=int)
+    p_key = _add_sub("key", help="Press a virtual camera button over PTP 0x9207 (0xD2F1..0xD2FB)")
+    p_key.add_argument("name", choices=sorted(PTP_KEYS))
+    p_key.add_argument("--count", type=int, default=1)
+    p_key.add_argument("--delay", type=float, default=0.15)
+    p_whl = _add_sub("wheel", help="Turn virtual wheel/dial over PTP 0x9207 (0xD2FC..0xD2FD)")
+    p_whl.add_argument("which", choices=sorted(PTP_WHEELS))
+    p_whl.add_argument("steps", type=int, help="Signed byte detents (-128..127)")
+    p_sh = _add_sub("shell", help="Persistent PTP REPL / JSONL stdio session (one USB handshake; supports key/wheel, status --brief)")
+    p_sh.add_argument("--jsonl", action="store_true", help="Read lines from stdin and emit one JSON object per line")
+    p_sh.add_argument("--wait-s", type=float, default=1.5, help="Per-command reply wait seconds (default: 1.5)")
+    p_props = _add_sub("props", help="Read Sony PC Remote camera properties via 0x9209")
+    p_props.add_argument("--all", action="store_true", dest="all_props", help="Include all decoded descriptors")
+    p_pset = _add_sub("prop-set", help="Set a Sony PC Remote camera property by name and integer value")
+    p_pset.add_argument("name")
+    p_pset.add_argument("value", type=lambda x: int(x, 0))
+    _add_sub("usb-state", help="Query camera USB state via debugd")
+    _add_sub("dbg-ping", help="Ping prism_usb_debugd / camera_debugger")
+    p_push = _add_sub("push", help="Upload and reload a .mod (with deps and reload.result verification)")
+    p_push.add_argument("mod_path", type=Path)
+    p_push.add_argument("--no-auto-on", action="store_true", help="Do not set SMOD_V2_FLAG_AUTO_ON")
+    p_push.add_argument("--core", type=Path, default=None, help="Local core.bin to capability-check before pushing")
+    p_push.add_argument("--target", dest="watch_target", default=None, help="Target id for build/dep resolution")
+    p_push.add_argument("--allow-old-core", action="store_true", help="Downgrade core capability gate to a warning")
+    p_push.add_argument("--strict-align8", action="store_true", help="Require SMOD code_size to be 8-byte aligned")
+    p_push.add_argument("--wifi", default=None, help="Push mod via Wi-Fi TCP listener (<ip>[:<port>])")
+    p_push.add_argument("--watch", action="store_true", help="Watch source directory, rebuild with build_mod.py, and push")
+    p_push.add_argument("--watch-src", type=Path, default=None, help="Directory to watch (default: mod parent)")
+    p_push.add_argument("--watch-target", dest="watch_target", default=None, help="Alias for --target")
+    p_push.add_argument("--watch-interval", type=float, default=1.0, help="Watch poll interval seconds")
+    p_push.add_argument("--watch-cycles", type=int, default=0, help="0 = infinite")
+    p_push.add_argument("--no-build", action="store_true", help="Skip build_mod.py in watch mode")
+    p_push.add_argument("--watch-skip-tests", action="store_true", help="Pass --skip-tests to build_mod.py")
+    p_push.add_argument("--shot-out", type=Path, default=None, help="Capture OSD shot after each watch push")
+    p_push.add_argument("--receipt", type=Path, default=None, help="Write JSON push receipt")
+    p_peek = _add_sub("peek", help="Read virtual memory bytes from im.elf")
+    p_peek.add_argument("va")
+    p_peek.add_argument("length", type=int)
+    p_peek.add_argument("--fmt", choices=["hex", "words", "hexdump"], default="hex", help="Output format")
+    p_peek.add_argument("--symbolicate", action="store_true", help="Annotate VA with symbol_index (lib!sym+0xoff)")
+    p_peek.add_argument("--out", type=Path, default=None, help="Write raw bytes to file")
+    p_diff = _add_sub("diff", help="Diff two snapshots of im.elf virtual memory")
+    p_diff.add_argument("va")
+    p_diff.add_argument("length", type=int)
+    p_diff.add_argument("--wait", type=float, default=2.0, help="Seconds between reads")
+    p_diff.add_argument("--symbolicate", action="store_true", help="Annotate changed VAs with symbol_index")
+    p_watch = _add_sub("watch", help="Repeatedly poll and diff im.elf virtual memory")
+    p_watch.add_argument("va")
+    p_watch.add_argument("length", type=int)
+    p_watch.add_argument("--interval", type=float, default=1.0, help="Seconds between polls")
+    p_watch.add_argument("--count", type=int, default=5, help="Number of polls")
+    p_watch.add_argument("--symbolicate", action="store_true", help="Annotate changed VAs with symbol_index")
+    p_read = _add_sub("read", help="Read an allowlisted file (/proc/*, /tmp_bt/*)")
+    p_read.add_argument("path")
+    p_read.add_argument("offset", type=int, nargs="?", default=0)
+    p_read.add_argument("length", type=int, nargs="?", default=65536)
+    p_read.add_argument("--out", type=Path, default=None, help="Write read bytes to file")
+    p_wgt = _add_sub("widget", help="Inspect a UI widget object by (grp, lay, wid)")
+    p_wgt.add_argument("grp", type=int)
+    p_wgt.add_argument("lay", type=int)
+    p_wgt.add_argument("wid", type=int)
+    p_emit = _add_sub("emit", help="Emit a UI event onto the camera event queue")
+    p_emit.add_argument("event_hex")
+    p_emit.add_argument("type", type=int, nargs="?", default=0)
+    p_emit.add_argument("flag", type=int, nargs="?", default=0)
+    p_tap = _add_sub("tap", help="Inject a touch down/up tap at (x, y)")
+    p_tap.add_argument("x", type=int)
+    p_tap.add_argument("y", type=int)
+    p_ev = _add_sub("events", help="Capture or flush UI/key/touch/UXC events ring")
+    p_ev.add_argument("action", choices=["off", "keys", "touch", "uxc", "all", "flush"])
+    p_ev.add_argument("--tail", type=int, default=None, help="Keep only last N event lines on flush")
+    p_ev.add_argument("--kind", default=None, help="Filter event kind on flush (KEY, TCH, UXC)")
+    p_shot = _add_sub("shot", help="Capture OSD framebuffer (zero-tmpfs --buf over PTP or RAM/SD)")
+    p_shot.add_argument("--ram", action="store_true", help="Capture via volatile RAM file")
+    p_shot.add_argument("--half", action="store_true", help="2x2 decimated 320x240 PPM (~225 KiB, fits in 1 MiB /tmp_bt)")
+    p_shot.add_argument("--buf", action="store_true", help="Zero-tmpfs RAM capture streamed via PTP 0x9209")
+    p_shot.add_argument("--ppm", action="store_true", help="Emit P6 PPM instead of transparent RGBA PNG")
+    p_shot.add_argument("--out", type=Path, default=None, help="Save image to file")
+    p_batch = _add_sub("batch", help="Run multiple commands over one persistent session")
+    p_batch.add_argument("commands", nargs="*")
+    p_batch.add_argument("--stdin", action="store_true", help="Read one command per line from stdin")
+    p_batch.add_argument("--fail-fast", action="store_true", help="Stop on first non-OK command")
+    p_batch.add_argument("--wait-s", type=float, default=1.5, help="Per-command reply wait seconds (default: 1.5)")
+    p_gfx = _add_sub("gfx-off", help="Override gfx_ctx_off for OSD discovery")
+    p_gfx.add_argument("offset_hex")
+    _add_sub("dump", help="Write diagnostic dump to SD card prism_diag/")
+    _add_sub("prepare-off", help="Safely disable other mods and debugger before teardown")
+    p_maps = _add_sub("maps", help="Read /proc/self/maps with optional filtering and summary")
+    p_maps.add_argument("--filter", dest="maps_filter", default=None, help="Regex filter on mapping lines")
+    p_maps.add_argument("--summary", action="store_true", help="Print compact summary of tracked libraries & OSD")
+    p_maps.add_argument("--out", type=Path, default=None, help="Write raw maps text to file")
+    p_usb = _add_sub("usb", help="Switch or override USB mode (stock, pcremote, msc)")
+    p_usb.add_argument("mode", choices=["stock", "pcremote", "msc"])
+    p_usb.add_argument("--apply", action="store_true", help="Trigger synthetic USB disconnect/reconnect to apply mode")
+    p_usb.add_argument("--debugger", action="store_true", help="Start prism_usb_debugd.elf automatically after switching to MSC")
+    p_usb.add_argument("--wait-s", type=float, default=20.0, help="Seconds to wait for USB re-enumeration")
+    p_usb.add_argument("--no-wait", action="store_true", help="Do not wait for USB re-enumeration")
+    p_usb.add_argument("--receipt", type=Path, default=None, help="Write JSON switch receipt")
+    p_hud = _add_sub("hud", help="Set on-screen telemetry HUD mode")
+    p_hud.add_argument("mode", choices=["off", "corner", "full"])
+    p_dbg = _add_sub("debugger", help="Start or stop prism_usb_debugd.elf (MSC mode)")
+    p_dbg.add_argument("action", choices=["on", "off"])
+    p_dbg.add_argument("--bin", type=Path, default=None, help="Stage prism_usb_debugd.elf over Senser before launching")
+    p_dbg.add_argument(
+        "--allow-senser-debugger",
+        action="store_true",
+        help="Override the safety guard against launching debugd while Senser (054C:0336) holds /dev/usb/usb_extcmd",
+    )
+    p_kp = _add_sub("keypad", help="Enable or disable virtual PTP keypad interception")
+    p_kp.add_argument("action", choices=["on", "off"])
+    p_bc = _add_sub("breadcrumbs", help="Enable or disable diagnostic breadcrumb logging")
+    p_bc.add_argument("action", choices=["on", "off"])
+    p_rl = _add_sub("reload", help="Reload one or all mods in /tmp_bt/mods/")
+    p_rl.add_argument("mod", nargs="?", default="all")
+    _add_sub("unload-all", help="Disable all other loaded mods in RAM")
+    p_stage = _add_sub("stage", help="Stage core.bin + PrismLink.mod over Senser and optionally hop to PC Remote")
+    p_stage.add_argument("--core", type=Path, default=None, help="Path to core.bin (auto-detected per body)")
+    p_stage.add_argument("--mod", type=Path, default=ROOT / "mods" / "prism_link" / "PrismLink.mod", help="Path to PrismLink.mod")
+    p_stage.add_argument("--target", default=None, help="Target id for core gate remediation messages")
+    p_stage.add_argument("--allow-old-core", action="store_true", help="Downgrade core capability gate to a warning")
+    p_stage.add_argument("--strict-align8", action="store_true", help="Require SMOD code_size to be 8-byte aligned")
+    p_stage.add_argument("--stage-debugger", type=Path, default=None, help="Path to prism_usb_debugd.elf to stage")
+    p_stage.add_argument("--no-stage-debugger", action="store_true", help="Do not auto-stage default prism_usb_debugd.elf")
+    p_stage.add_argument("--usb-switch-bin", type=Path, default=None, help="Path to usb_pc_remote_arm for touchless cold-boot a2 auto_boot")
+    p_stage.add_argument("--autoboot-jit", type=Path, default=None, help="Path to volatile prism-autoboot libJit.so for touchless cold-boot without ram_launch watcher")
+    p_stage.add_argument("--manual-menu", action="store_true", help="Wait for manual MENU press instead of touchless a2 auto_boot on cold boot")
+    p_stage.add_argument("--no-hop", action="store_true", help="Stay in MSC after staging instead of switching to PC Remote")
+    p_stage.add_argument("--wait-s", type=float, default=25.0, help="Seconds to wait for PC Remote enumeration")
+    p_stage.add_argument("--receipt", type=Path, default=None, help="Write JSON stage receipt")
+    p_td = _add_sub("teardown", help="Cleanly disable Prism Link, remove volatile /tmp_bt files, and write receipt")
+    p_td.add_argument("--receipt", type=Path, default=None, help="Write JSON teardown receipt")
+    p_st = _add_sub("selftest", help="Run Prism Link self-test (unicorn, qemu, or live)")
+    p_st.add_argument("--mode", choices=["unicorn", "qemu", "live"], default="unicorn")
+    p_logs = _add_sub("logs", help="Read mod_loader.log, a mod log, or dmesg")
+    p_logs_g = p_logs.add_mutually_exclusive_group()
+    p_logs_g.add_argument("--loader", action="store_true", help="Read /tmp_bt/mods/mod_loader.log (channel 9)")
+    p_logs_g.add_argument("--mod", dest="mod_log", default=None, help="Read /tmp_bt/mods/<file>")
+    p_logs_g.add_argument("--dmesg", action="store_true", help="Read kernel dmesg via prism_usb_debugd")
+    p_logs.add_argument("--tail", type=int, default=None, help="Keep only last N lines")
+    p_logs.add_argument("--grep", default=None, help="Case-insensitive regex filter")
+    _add_sub("recover", help="Send PTP 0x9282 SonyReqReconnect to force camera back to MSC")
+    p_lv = _add_sub("liveview", help="Fetch a PC Remote live-view JPEG frame")
+    p_lv.add_argument("--out", type=Path, default=None)
+    p_comp = _add_sub("composite", help="Composite 640x480 OSD shot --buf over PC Remote live-view JPEG")
+    p_comp.add_argument("--out", type=Path, default=None)
+    p_shoot = _add_sub("shoot", help="Trigger shutter S1/S2 over PC Remote PTP")
+    p_shoot.add_argument("--wait-s", type=float, default=0.5)
+    p_snap = _add_sub("snapshot-bundle", help="Capture SHA-256-pinned live-to-emulator receipt bundle")
+    p_snap.add_argument("--out", type=Path, default=None)
+    _add_sub("preflight", help="Check /tmp_bt free space, RAM floor, and target readiness")
+    p_pull = _add_sub("pull-latest", help="Pull latest still/video object over PC Remote PTP")
+    p_pull.add_argument("--out", type=Path, default=None)
+    p_pp = _add_sub("phys-peek", help="Policy-gated single-page /dev/mem read (E0647, <=256 B)")
+    p_pp.add_argument("pa")
+    p_pp.add_argument("length", type=int)
+    p_pp.add_argument("--go-ahead", action="store_true")
+    p_uxc = _add_sub("uxc-push", help="Upload a .uxc/.uxd file to /tmp_bt/mods/uxc/ via PLU0 or Senser")
+    p_uxc.add_argument("uxc_path", type=Path)
+    p_lb = _add_sub("lcc-bank", help="Upload a binary LCC bank file via Wi-Fi TCP listener")
+    p_lb.add_argument("wifi", help="<ip>[:<port>]")
+    p_lb.add_argument("bank", help="Path to 2,140-byte binary LCC bank file")
+    p_lbp = _add_sub("lcc-bypass", help="Send LCC_BYPASS command via Wi-Fi TCP listener")
+    p_lbp.add_argument("wifi", help="<ip>[:<port>]")
+    p_lbp.add_argument("mode", choices=["0", "1", "on", "off"])
+    p_ls = _add_sub("lcc-stat", help="Send LCC_STAT command via Wi-Fi TCP listener")
+    p_ls.add_argument("wifi", help="<ip>[:<port>]")
+
+    args = ap.parse_args(argv)
+    for _k, _v in _GLOBAL_DEFAULTS.items():
+        if not hasattr(args, _k):
+            setattr(args, _k, _v)
+
+    if args.reset_state and args.state_file.exists():
+        try:
+            args.state_file.unlink()
+        except PermissionError as exc:
+            print(
+                f"Cannot remove state file {args.state_file}: {exc}. "
+                f"Run with sudo or fix ownership: sudo chown $USER {args.state_file}",
+                file=sys.stderr,
+            )
+            return 2
+
+    if args.command == "selftest" and args.mode == "unicorn":
+        return _cmd_selftest_unicorn()
+    if args.command == "selftest" and args.mode == "qemu":
+        print("Use the QEMU harness under artifacts/tests/prism-link-qemu/ for mode=qemu.", file=sys.stderr)
+        return 2
+    dbg_kwargs: dict[str, Any] = {}
+    if args.dbg_host:
+        dbg_kwargs["host"] = args.dbg_host
+        dbg_kwargs["port"] = args.dbg_port
+    if args.dbg_socket:
+        dbg_kwargs["socket_path"] = args.dbg_socket
+
+    if args.command == "phys-peek":
+        pa = int(args.pa, 0)
+        ok, level, reason = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
+        if not ok:
+            if args.json:
+                print(json.dumps({"ok": False, "error": "policy_denied", "level": level, "pa": f"{pa:#x}", "len": args.length, "reason": reason}, indent=2))
+            else:
+                print(f"PHYS_PEEK_DENIED level={level} pa={pa:#x} len={args.length}: {reason}", file=sys.stderr)
+            return 2
+        if not args.no_auto_usb_switch:
+            _ensure_msc_mode(
+                args.msc_pid, start_debugger=True, quiet=args.quiet,
+                dbg_host=args.dbg_host, dbg_port=args.dbg_port, dbg_socket=args.dbg_socket,
+            )
+        from tools.ro_page import read_page
+
+        page_pa = pa & ~0xFFF
+        off = pa & 0xFFF
+        rp_transport = "qemu" if args.dbg_socket else ("tcp" if args.dbg_host else "auto")
+        try:
+            data = read_page(page_pa, off, args.length, go_ahead=args.go_ahead, transport=rp_transport, **dbg_kwargs)
+        except PermissionError as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": "policy_denied", "level": level, "pa": f"{pa:#x}", "len": args.length, "reason": str(exc)}, indent=2))
+            else:
+                print(f"PHYS_PEEK_DENIED level={level} pa={pa:#x} len={args.length}: {exc}", file=sys.stderr)
+            return 2
+        except (Exception, SystemExit) as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": "phys_peek_failed", "level": level, "pa": f"{pa:#x}", "len": args.length, "reason": str(exc)}, indent=2))
+            else:
+                print(f"PHYS_PEEK_FAILED level={level} pa={pa:#x} len={args.length}: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps({"ok": True, "pa": f"{pa:#x}", "len": len(data), "level": level, "hex": data.hex()}, indent=2))
+        else:
+            print(data.hex())
+        return 0
+    if args.command == "logs" and args.dmesg:
+        # Dispatch before opening SenserSession (which drops MSC/extcmd debugger access).
+        # Do NOT wrap in _host_lock(): camera_debugger.connect() acquires host_lock() internally.
+        if not args.no_auto_usb_switch:
+            _ensure_msc_mode(
+                args.msc_pid, start_debugger=True, quiet=args.quiet,
+                dbg_host=args.dbg_host, dbg_port=args.dbg_port, dbg_socket=args.dbg_socket,
+            )
+        from tools import camera_debugger
+
+        with camera_debugger.connect(**dbg_kwargs) as dbg:
+            dm_res = dbg.dmesg()
+        raw_dm = dm_res[0] if isinstance(dm_res, tuple) else dm_res
+        txt_dm = raw_dm.decode("utf-8", errors="replace") if isinstance(raw_dm, (bytes, bytearray)) else str(raw_dm)
+        if args.tail is not None or args.grep:
+            txt_dm = _filter_text_lines(txt_dm, tail=args.tail, grep=args.grep)
+        if args.json:
+            print(json.dumps({"ok": True, "source": "dmesg", "text": txt_dm}, indent=2))
+        else:
+            print(txt_dm)
+        return 0
+    if args.command in ("usb-state", "dbg-ping"):
+        if not args.no_auto_usb_switch:
+            _ensure_msc_mode(
+                args.msc_pid, start_debugger=True, quiet=args.quiet,
+                dbg_host=args.dbg_host, dbg_port=args.dbg_port, dbg_socket=args.dbg_socket,
+            )
+        from tools import camera_debugger
+
+        try:
+            with camera_debugger.connect(**dbg_kwargs) as dbg:
+                if args.command == "dbg-ping":
+                    info = dbg.ping()
+                    if args.json:
+                        print(json.dumps({"ok": True, "ping": info}, indent=2))
+                    else:
+                        print(info)
+                else:
+                    st_u = dbg.usb_state()
+                    print(json.dumps(st_u, indent=2))
+            return 0
+        except Exception as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, indent=2))
+            else:
+                print(f"{args.command.upper()}_FAILED: {exc}", file=sys.stderr)
+            return 1
+    if args.command in ("lcc-bank", "lcc-bypass", "lcc-stat"):
+        import socket
+
+        host_s, _, port_s = args.wifi.partition(":")
+        port = int(port_s) if port_s else 49152
+        if args.command == "lcc-bank":
+            bank_path = Path(str(args.bank))
+            if not bank_path.is_file():
+                print(
+                    f"LCC_BANK_ERROR: file not found: {bank_path} "
+                    "(liro_cc_ctl write-bank requires an exact 2,140-byte bionz_cc_bank_t file).",
+                    file=sys.stderr,
+                )
+                return 2
+            body = bank_path.read_bytes()
+            if len(body) != 2140:
+                print(
+                    f"LCC_BANK_ERROR: invalid bank size {len(body)} B for {bank_path} "
+                    "(expected exact 2,140 bytes).",
+                    file=sys.stderr,
+                )
+                return 2
+            with socket.create_connection((host_s, port), timeout=5.0) as sock:
+                sock.sendall(b"LCC_BANK\n" + body)
+            print(f"LCC_BANK_SENT host={host_s}:{port} bytes={len(body)}")
+            return 0
+        if args.command == "lcc-bypass":
+            if args.mode in ("0", "off"):
+                print(
+                    "lcc-bypass off is not supported by the on-camera listener; "
+                    "restore a saved bank with `lcc-bank <wifi> <bank.bin>`.",
+                    file=sys.stderr,
+                )
+                return 2
+            with socket.create_connection((host_s, port), timeout=5.0) as sock:
+                sock.sendall(b"LCC_BYPASS\n")
+            print(f"LCC_BYPASS_SENT host={host_s}:{port}")
+            return 0
+        # LCC_STAT uses a reverse TCP callback: camera connects back to `<local_ip> <ephemeral_port>`.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+            srv.bind(("", 0))
+            srv.listen(1)
+            srv.settimeout(5.0)
+            cb_port = srv.getsockname()[1]
+            with socket.create_connection((host_s, port), timeout=5.0) as sock:
+                local_ip = sock.getsockname()[0]
+                sock.sendall(f"LCC_STAT {local_ip} {cb_port}\n".encode("ascii"))
+            try:
+                conn, _ = srv.accept()
+                with conn:
+                    conn.settimeout(5.0)
+                    chunks: list[bytes] = []
+                    while True:
+                        part = conn.recv(65536)
+                        if not part:
+                            break
+                        chunks.append(part)
+                    reply = b"".join(chunks).decode("utf-8", errors="replace").strip()
+            except OSError as exc:
+                print(f"LCC_STAT_TIMEOUT waiting for callback on {local_ip}:{cb_port}: {exc}", file=sys.stderr)
+                return 1
+        print(reply)
+        return 0
+    if args.command == "push" and args.wifi:
+        if args.watch:
+            print("Use flash_ram_fast --watch --wifi for Wi-Fi watch loops.", file=sys.stderr)
+            return 2
+        from tools.native_camera.mlv2.flash_ram_fast import wifi_push_mod
+
+        check_mod_allowed(args.mod_path)
+        all_paths, _auto_deps = resolve_mod_dependencies([args.mod_path], target_id=args.watch_target, deps_first=True)
+        core_bytes = args.core.read_bytes() if args.core else None
+        for p in all_paths:
+            prepare_mod_bytes(p, auto_on=not args.no_auto_on, strict_align8=args.strict_align8)
+            mod_name, nbytes, elapsed = wifi_push_mod(
+                p,
+                args.wifi,
+                auto_on=not args.no_auto_on,
+                core_bytes=core_bytes,
+                allow_old_core=args.allow_old_core,
+                target=args.watch_target or "a7c_203",
+            )
+            print(f"WIFI_PUSHED name={mod_name!r} bytes={nbytes} elapsed_s={elapsed:.3f}")
+        return 0
+    if args.command == "recover":
+        # 1. Preferred when camera is in PC Remote with Prism Link live: RAM-only usb msc apply.
+        kind_r, pid_r = _detect_sony_usb()
+        if kind_r == "ptp" and pid_r is not None:
+            try:
+                with _host_lock():
+                    sess_rec = PtpLinkSession(pid=pid_r)
+                    try:
+                        res_r = sess_rec.cmd(["usb msc apply"], wait_s=1.5)
+                    finally:
+                        sess_rec.close()
+                if parse_cmd_reply(res_r)[0]:
+                    found_r = _wait_for_usb_mode("msc", timeout_s=20.0)
+                    if found_r is not None:
+                        if args.json:
+                            print(json.dumps({"ok": True, "via": "prism_link", "pid": f"{found_r:#06x}"}, indent=2))
+                        else:
+                            print(f"RECOVER_PRISM_LINK pid={found_r:#06x}")
+                        return 0
+            except Exception as exc:
+                if not args.quiet:
+                    print(f"Note: Prism Link usb msc apply unavailable ({exc}); falling back to 0x9282.", file=sys.stderr)
+        from tools.camera_debugger import recover_to_msc
+
+        # Do NOT wrap in _host_lock(): recover_to_msc() acquires host_lock() internally.
+        if sys.platform == "darwin":
+            _reclaim_macos_ptp()
+        res_rec = recover_to_msc(timeout=30, transport="auto")
+        ok_rec = bool(res_rec.get("msc_present")) if isinstance(res_rec, dict) else bool(res_rec)
+        if args.json:
+            print(json.dumps({"ok": ok_rec, "via": "0x9282", "result": res_rec}, indent=2, default=str))
+        else:
+            print(f"RECOVER_0x9282 result={res_rec!r}")
+        return 0 if ok_rec else 1
+
+    use_ptp = args.ptp or (args.qemu_socket is not None)
+    ptp_pid = args.ptp_pid
+    msc_pid = args.msc_pid
+    if args.command == "stage" and args.qemu_socket is None:
+        # stage is always a Senser/MSC operation; ignore --ptp and auto-switch from PC Remote.
+        use_ptp = False
+        if not args.no_auto_usb_switch:
+            msc_pid = _ensure_msc_mode(msc_pid, wait_s=args.wait_s, quiet=args.quiet)
+    elif args.command == "debugger" and args.bin is not None and args.qemu_socket is None:
+        # debugger --bin stages over Senser/MSC; ignore --ptp and auto-switch from PC Remote.
+        use_ptp = False
+        if not args.no_auto_usb_switch:
+            msc_pid = _ensure_msc_mode(msc_pid, quiet=args.quiet)
+    elif not use_ptp and args.command == "teardown" and not args.no_auto_usb_switch:
+        msc_pid = _ensure_msc_mode(msc_pid, quiet=args.quiet)
+    if not use_ptp and msc_pid is None and ptp_pid is None:
+        kind, det_pid = _detect_sony_usb()
+        if kind == "ptp":
+            use_ptp = True
+            ptp_pid = det_pid
+        elif kind == "msc":
+            msc_pid = det_pid
+    elif ptp_pid is not None and args.command != "stage" and not (args.command == "debugger" and args.bin is not None):
+        use_ptp = True
+    # Single-transition MSC -> PC Remote auto-switch for PTP-only commands (never loops back).
+    if (
+        not use_ptp
+        and not args.no_auto_usb_switch
+        and args.qemu_socket is None
+        and (
+            args.command in _PTP_ONLY_COMMANDS
+            or (args.command == "push" and args.watch)
+            or (args.command == "shot" and args.buf)
+        )
+    ):
+        switched = _ensure_ptp_mode(ptp_pid, quiet=args.quiet)
+        if switched is not None:
+            use_ptp = True
+            ptp_pid = switched
+
+    if use_ptp and args.command == "push" and args.watch:
+        core_bytes_p = args.core.read_bytes() if args.core else None
+        return _run_ptp_watch_loop(
+            args,
+            ptp_pid=ptp_pid,
+            auto_menu=not args.no_auto_menu,
+            core_bytes_p=core_bytes_p,
+        )
+
+    if use_ptp:
+        lock_ctx = _host_lock() if args.qemu_socket is None else _noop_ctx()
+        with lock_ctx:
+            wire_obj = QemuSocketPtpWire.from_socket(args.qemu_socket) if args.qemu_socket is not None else None
+            sess_p = PtpLinkSession(pid=ptp_pid, wire=wire_obj) if wire_obj is not None else PtpLinkSession(pid=ptp_pid)
+            auto_menu = not args.no_auto_menu
+            try:
+                if args.command == "status":
+                    st = sess_p.get_status()
+                    rebooted = check_warm_reboot(st, args.state_file)
+                    if rebooted and not args.quiet:
+                        print("WARM_REBOOT_DETECTED", file=sys.stderr)
+                    out_obj = _format_status_brief(st) if args.brief else st
+                    print(json.dumps(out_obj, indent=2))
+                    return 1 if rebooted else 0
+                if args.command == "doctor":
+                    st = sess_p.get_status()
+                    mem_txt = sess_p.read_file("/proc/meminfo", 0, 4096).decode("utf-8", errors="replace")
+                    mounts_txt = sess_p.read_file("/proc/mounts", 0, 4096).decode("utf-8", errors="replace")
+                    return _run_health_check(
+                        transport="qemu" if args.qemu_socket is not None else "ptp",
+                        st=st,
+                        mem_txt=mem_txt,
+                        mounts_txt=mounts_txt,
+                        state_file=args.state_file,
+                        full=args.full,
+                        pid_label="ptp_pid",
+                        pid_value=ptp_pid,
+                        json_mode=args.json,
+                        quiet=args.quiet,
+                        doctor_mode=True,
+                    )
+                if args.command == "key":
+                    rc = sess_p.press_key(args.name, count=args.count, delay_s=args.delay)
+                    ok = rc == PTP_RC_OK
+                    if args.json:
+                        print(json.dumps({"ok": ok, "key": args.name, "code": f"{PTP_KEYS[args.name]:#x}", "count": args.count, "rc": f"{rc:#x}"}))
+                    elif not args.quiet or not ok:
+                        print(f"KEY {args.name} ({PTP_KEYS[args.name]:#x}) x{args.count} -> rc={rc:#x}", file=(sys.stdout if ok else sys.stderr))
+                    return 0 if ok else 1
+                if args.command == "wheel":
+                    rc = sess_p.turn_wheel(args.which, args.steps)
+                    ok = rc == PTP_RC_OK
+                    if args.json:
+                        print(json.dumps({"ok": ok, "which": args.which, "steps": args.steps, "rc": f"{rc:#x}"}))
+                    elif not args.quiet or not ok:
+                        print(f"WHEEL {args.which} ({args.steps:+d}) -> rc={rc:#x}", file=(sys.stdout if ok else sys.stderr))
+                    return 0 if ok else 1
+                if args.command == "props":
+                    ss = sess_p.sony_settings()
+                    snap = ss.refresh()
+                    if args.all_props:
+                        decoded = {f"{k:#06x}": v.__dict__ if hasattr(v, "__dict__") else v for k, v in ss.decoded_properties().items()}
+                        print(json.dumps(decoded, indent=2, default=str))
+                    else:
+                        print(json.dumps(snap, indent=2))
+                    return 0
+                if args.command == "prop-set":
+                    ss = sess_p.sony_settings()
+                    ss.apply(args.name, args.value)
+                    print(json.dumps({"ok": True, "name": args.name, "value": args.value}) if args.json else f"PROP_SET {args.name}={args.value}")
+                    return 0
+                if args.command == "shell":
+                    jsonl_mode = bool(args.jsonl or args.json)
+                    had_err = False
+                    while True:
+                        try:
+                            raw_ln = sys.stdin.readline()
+                        except KeyboardInterrupt:
+                            break
+                        if not raw_ln:
+                            break
+                        ln = raw_ln.strip()
+                        if not ln or ln.startswith("#"):
+                            continue
+                        if ln in ("quit", "exit"):
+                            break
+                        rec_s = _dispatch_session_line(sess_p, ln, auto_menu=auto_menu, wait_s=args.wait_s)
+                        if not rec_s["ok"]:
+                            had_err = True
+                        if jsonl_mode:
+                            print(json.dumps(rec_s), flush=True)
+                        else:
+                            tag = "OK" if rec_s["ok"] else "ERR"
+                            stream = sys.stdout if rec_s["ok"] else sys.stderr
+                            print(f"{tag} ({rec_s['elapsed_ms']:.0f}ms) {rec_s['reply']}", file=stream, flush=True)
+                            if "data" in rec_s:
+                                d = rec_s["data"]
+                                print(json.dumps(d) if isinstance(d, (dict, list)) else str(d), flush=True)
+                            if not rec_s["ok"] and rec_s.get("hint"):
+                                print(f"HINT: {rec_s['hint']}", file=sys.stderr, flush=True)
+                    return 1 if had_err else 0
+                if args.command == "cmd":
+                    return _emit_reply_or_err(sess_p.cmd([" ".join(args.text)]), json_mode=args.json, quiet=args.quiet)
+                if args.command == "batch":
+                    cmds = list(args.commands or [])
+                    if args.stdin:
+                        cmds.extend(ln.strip() for ln in sys.stdin if ln.strip() and not ln.strip().startswith("#"))
+                    results_b: list[dict[str, Any]] = []
+                    all_ok = True
+                    for line in cmds:
+                        rec_b = _dispatch_session_line(sess_p, line, auto_menu=auto_menu, wait_s=args.wait_s)
+                        results_b.append(rec_b)
+                        if not rec_b["ok"]:
+                            all_ok = False
+                        if not args.json:
+                            print(f">>> {line}")
+                            print(rec_b["reply"], file=(sys.stdout if rec_b["ok"] else sys.stderr))
+                            if "data" in rec_b:
+                                d = rec_b["data"]
+                                print(json.dumps(d) if isinstance(d, (dict, list)) else str(d))
+                            if not rec_b["ok"] and rec_b.get("hint"):
+                                print(f"HINT: {rec_b['hint']}", file=sys.stderr)
+                        if not rec_b["ok"] and args.fail_fast:
+                            break
+                    if args.json:
+                        print(json.dumps({"ok": all_ok, "results": results_b}, indent=2))
+                    return 0 if all_ok else 1
+                if args.command == "mods":
+                    res = sess_p.ui_cmd("mods", auto_menu=auto_menu, wait_s=1.0)
+                    ok_m, rc_m, hint_m = parse_cmd_reply(res)
+                    if not ok_m:
+                        return _emit_reply_or_err(res, json_mode=args.json, quiet=args.quiet)
+                    if not args.quiet:
+                        print(res.strip(), file=sys.stderr)
+                    txt = ""
+                    deadline = time.monotonic() + 1.5
+                    while time.monotonic() < deadline:
+                        txt = sess_p.read_channel(PL_CH_MODS).decode("utf-8", errors="replace").strip()
+                        if txt:
+                            break
+                        time.sleep(0.1)
+                    if not txt:
+                        if args.json:
+                            print(json.dumps({"ok": False, "rc": rc_m, "error": "mods.json empty"}, indent=2))
+                        return 1
+                    print(txt)
+                    return 0
+                if args.command in ("enable", "disable", "set"):
+                    c = (
+                        f"mod-on {args.mod}"
+                        if args.command == "enable"
+                        else (f"mod-off {args.mod}" if args.command == "disable" else f"mod-set {args.mod} {args.sub_idx} {args.val}")
+                    )
+                    return _emit_reply_or_err(sess_p.ui_cmd(c, auto_menu=auto_menu, wait_s=1.0), json_mode=args.json, quiet=args.quiet)
+                if args.command == "push":
+                    core_bytes_p = args.core.read_bytes() if args.core else None
+                    eff_target = args.watch_target or infer_target_for_usb_pid(ptp_pid)
+                    try:
+                        st_pre_p = sess_p.get_status()
+                        if check_warm_reboot(st_pre_p, args.state_file) and not args.quiet:
+                            print("WARM_REBOOT_DETECTED", file=sys.stderr)
+                    except Exception:
+                        pass
+                    timings_p: dict[str, float] = {}
+                    with timed_step(timings_p, "push"):
+                        res = sess_p.push_mod(
+                            args.mod_path,
+                            auto_on=not args.no_auto_on,
+                            auto_menu=auto_menu,
+                            strict_align8=args.strict_align8,
+                            target=eff_target,
+                            allow_old_core=args.allow_old_core,
+                            core_bytes=core_bytes_p,
+                        )
+                    rec_dig: str | None = None
+                    if args.receipt is not None:
+                        _, rec_dig = write_receipt(
+                            args.receipt,
+                            {
+                                "ts_utc": utc_now_iso(),
+                                "transport": "ptp",
+                                "mod": str(args.mod_path),
+                                "target": eff_target,
+                                "result": res.strip(),
+                                "elapsed_ms": timings_p.get("push", 0.0),
+                            },
+                        )
+                    if args.json:
+                        obj_p: dict[str, Any] = {
+                            "ok": parse_cmd_reply(res)[0],
+                            "transport": "ptp",
+                            "mod": str(args.mod_path),
+                            "reply": res.strip(),
+                            "elapsed_ms": timings_p.get("push", 0.0),
+                        }
+                        if rec_dig is not None:
+                            obj_p["receipt"] = str(args.receipt)
+                            obj_p["receipt_sha256"] = rec_dig
+                        print(json.dumps(obj_p, indent=2))
+                    else:
+                        print(res)
+                        if rec_dig is not None:
+                            print(f"RECEIPT sha256={rec_dig} saved={args.receipt}")
+                    return 0 if parse_cmd_reply(res)[0] else 1
+                if args.command == "uxc-push":
+                    safe_name = validate_safe_rel_filename(args.uxc_path.name, suffixes=(".uxc", ".uxd"))
+                    raw_uxc = args.uxc_path.read_bytes()
+                    want_sha = hashlib.sha256(raw_uxc).hexdigest()
+                    sess_p.upload_named_file(safe_name, raw_uxc, is_uxc=True)
+                    r_res = sess_p.cmd([f"read /tmp_bt/mods/uxc/{safe_name} 0 {_PLU0_MAX_BYTES}"], wait_s=1.0)
+                    if not parse_cmd_reply(r_res)[0]:
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "readback_cmd_failed", "name": safe_name, "reply": r_res.strip()}, indent=2))
+                        else:
+                            print(f"uxc-push readback failed for {safe_name}: {r_res.strip()!r}", file=sys.stderr)
+                        return 1
+                    rb = sess_p.read_channel(PL_CH_READ)
+                    if not rb or hashlib.sha256(rb).hexdigest() != want_sha:
+                        msg_u = (
+                            f"uxc-push readback SHA-256 mismatch for {safe_name}; "
+                            f"re-run `prism_link uxc-push {args.uxc_path}` (or delete /tmp_bt/mods/uxc/{safe_name} over Senser)."
+                        )
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "sha256_mismatch", "name": safe_name, "hint": msg_u}, indent=2))
+                        else:
+                            print(msg_u, file=sys.stderr)
+                        return 1
+                    if args.json:
+                        print(json.dumps({"ok": True, "name": safe_name, "bytes": len(raw_uxc), "sha256": want_sha}, indent=2))
+                    else:
+                        print(f"UXC_PUSHED name={safe_name} bytes={len(raw_uxc)} sha256={want_sha}")
+                    return 0
+                if args.command == "logs":
+                    if args.mod_log:
+                        safe_log = validate_safe_rel_filename(args.mod_log, suffixes=(".log", ".txt", ".json"))
+                        rep_l = sess_p.cmd([f"read /tmp_bt/mods/{safe_log} 0 65536"], wait_s=1.0)
+                        ok_l, _rc_l, hint_l = parse_cmd_reply(rep_l)
+                        if not args.quiet or not ok_l:
+                            print(rep_l.strip(), file=sys.stderr)
+                            if not ok_l and hint_l:
+                                print(f"HINT: {hint_l}", file=sys.stderr)
+                        if not ok_l:
+                            return 1
+                        raw_log = sess_p.read_channel(PL_CH_READ)
+                    else:
+                        seek_off = 0
+                        if args.tail is not None and not args.grep:
+                            try:
+                                total_sz = sess_p.get_channel_size(PL_CH_LOADER_LOG)
+                                seek_off = max(0, total_sz - max(4096, args.tail * 256))
+                            except Exception:
+                                seek_off = 0
+                        raw_log = sess_p.read_channel(PL_CH_LOADER_LOG, offset=seek_off)
+                    if args.json:
+                        txt_out = (
+                            _filter_text_lines(raw_log.decode("utf-8", errors="replace"), tail=args.tail, grep=args.grep)
+                            if (args.tail is not None or args.grep)
+                            else raw_log.decode("utf-8", errors="replace")
+                        )
+                        print(json.dumps({"ok": True, "source": args.mod_log or "mod_loader.log", "text": txt_out}, indent=2))
+                    elif args.tail is not None or args.grep:
+                        txt_log = _filter_text_lines(
+                            raw_log.decode("utf-8", errors="replace"), tail=args.tail, grep=args.grep
+                        )
+                        print(txt_log)
+                    else:
+                        sys.stdout.buffer.write(raw_log)
+                    return 0
+                if args.command == "liveview":
+                    jpeg = sess_p.get_liveview_jpeg()
+                    if jpeg is None:
+                        print("No live-view JPEG frame returned.", file=sys.stderr)
+                        return 1
+                    return _emit_binary_or_save(jpeg, args.out, "jpeg", json_mode=args.json)
+                if args.command == "composite":
+                    jpeg = sess_p.get_liveview_jpeg()
+                    if jpeg is None:
+                        print("No live-view JPEG frame returned.", file=sys.stderr)
+                        return 1
+                    osd = sess_p.capture_shot_buf(wait_s=2.0)
+                    png = alpha_composite_osd_over_liveview(jpeg, osd)
+                    return _emit_binary_or_save(png, args.out, "composite_png", json_mode=args.json)
+                if args.command == "shoot":
+                    rc1 = sess_p._set_prop_u8(0xD2C1, 2)  # S1 down
+                    rc2 = sess_p._set_prop_u8(0xD2C2, 2)  # S2 down
+                    time.sleep(max(0.05, args.wait_s))
+                    rc3 = sess_p._set_prop_u8(0xD2C2, 1)  # S2 up
+                    rc4 = sess_p._set_prop_u8(0xD2C1, 1)  # S1 up
+                    ok_sh = all(r == PTP_RC_OK for r in (rc1, rc2, rc3, rc4))
+                    if args.json:
+                        print(json.dumps({"ok": ok_sh, "s1_down": f"{rc1:#x}", "s2_down": f"{rc2:#x}", "s2_up": f"{rc3:#x}", "s1_up": f"{rc4:#x}"}, indent=2))
+                    else:
+                        print(f"SHOOT s1_down={rc1:#x} s2_down={rc2:#x} s2_up={rc3:#x} s1_up={rc4:#x}")
+                    return 0 if ok_sh else 1
+                if args.command == "pull-latest":
+                    from tools.research.filmsim_auto_eval import _parse_ptp_object_filename, _read_ptp_object_chunked
+
+                    objs = sess_p.list_still_objects()
+                    if not objs:
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "no_objects"}, indent=2))
+                        else:
+                            print("No storage objects found over PC Remote PTP.", file=sys.stderr)
+                        return 1
+                    handle, name, sz = objs[-1]
+                    if not name:
+                        rc_i, i_data = sess_p.wire.send_read(PTP_OC_GET_OBJECT_INFO, [handle])
+                        if int(rc_i) == PTP_RC_OK and i_data:
+                            name = _parse_ptp_object_filename(i_data)
+                    if sess_p.client is not None:
+                        rc_o, blob = _read_ptp_object_chunked(sess_p.client, handle)
+                    else:
+                        rc_o, blob = sess_p.get_object(handle)
+                    if int(rc_o) != PTP_RC_OK or not blob:
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "get_object_failed", "handle": f"{handle:#x}", "rc": _fmt_ptp_rc(int(rc_o))}, indent=2))
+                        else:
+                            print(f"GetObject({handle:#x} {name}) failed rc={_fmt_ptp_rc(int(rc_o))}", file=sys.stderr)
+                        return 1
+                    default_dir = ROOT / "artifacts" / "tests" / "prism-link-session"
+                    out_p = args.out or (default_dir / (name or f"object_{handle:08x}.bin"))
+                    atomic_write_bytes(out_p, blob)
+                    digest_o = hashlib.sha256(blob).hexdigest()
+                    if args.json:
+                        print(json.dumps({"ok": True, "handle": f"{handle:#x}", "name": name, "bytes": len(blob), "expected": sz, "sha256": digest_o, "saved": str(out_p)}, indent=2))
+                    else:
+                        print(f"PULLED handle={handle:#x} name={name} bytes={len(blob)} expected={sz} sha256={digest_o} saved={out_p}")
+                    return 0
+                if args.command == "preflight":
+                    st = sess_p.get_status()
+                    mem_txt = sess_p.read_file("/proc/meminfo", 0, 4096).decode("utf-8", errors="replace")
+                    mounts_txt = sess_p.read_file("/proc/mounts", 0, 4096).decode("utf-8", errors="replace")
+                    return _run_health_check(
+                        transport="qemu" if args.qemu_socket is not None else "ptp",
+                        st=st,
+                        mem_txt=mem_txt,
+                        mounts_txt=mounts_txt,
+                        state_file=args.state_file,
+                        full=True,
+                        pid_label="ptp_pid",
+                        pid_value=ptp_pid,
+                        json_mode=args.json,
+                        quiet=args.quiet,
+                        doctor_mode=False,
+                    )
+                if args.command == "snapshot-bundle":
+                    out_dir = args.out or (ROOT / "artifacts" / "tests" / "prism-link-session" / f"bundle-{int(time.time())}")
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    hashes: dict[str, str] = {}
+                    errors_sb: dict[str, str] = {}
+                    r_st = sess_p.cmd(["status"], wait_s=1.0)
+                    if parse_cmd_reply(r_st)[0]:
+                        st_b = sess_p.read_channel(PL_CH_STATUS)
+                        atomic_write_bytes(out_dir / "status.json", st_b)
+                        hashes["status.json"] = hashlib.sha256(st_b).hexdigest()
+                        try:
+                            if check_warm_reboot(json.loads(st_b.decode("utf-8", errors="replace")), args.state_file) and not args.quiet:
+                                print("WARM_REBOOT_DETECTED", file=sys.stderr)
+                        except Exception:
+                            pass
+                    else:
+                        errors_sb["status.json"] = r_st.strip()
+                    r_mp = sess_p.cmd(["maps"], wait_s=1.5)
+                    if parse_cmd_reply(r_mp)[0]:
+                        mp_b = sess_p.read_channel(PL_CH_MAPS)
+                        atomic_write_bytes(out_dir / "maps.txt", mp_b)
+                        hashes["maps.txt"] = hashlib.sha256(mp_b).hexdigest()
+                    else:
+                        errors_sb["maps.txt"] = r_mp.strip()
+                    r_md = sess_p.ui_cmd("mods", auto_menu=auto_menu, wait_s=1.0)
+                    if parse_cmd_reply(r_md)[0]:
+                        md_b = sess_p.read_channel(PL_CH_MODS)
+                        atomic_write_bytes(out_dir / "mods.json", md_b)
+                        hashes["mods.json"] = hashlib.sha256(md_b).hexdigest()
+                    else:
+                        errors_sb["mods.json"] = r_md.strip()
+                    try:
+                        sh_b = sess_p.capture_shot_buf(wait_s=2.0)
+                    except RuntimeError as exc:
+                        sh_b = b""
+                        errors_sb["osd.bin"] = str(exc)
+                    if sh_b:
+                        atomic_write_bytes(out_dir / "osd.bin", sh_b)
+                        hashes["osd.bin"] = hashlib.sha256(sh_b).hexdigest()
+                    lv = sess_p.get_liveview_jpeg()
+                    if lv:
+                        atomic_write_bytes(out_dir / "liveview.jpg", lv)
+                        hashes["liveview.jpg"] = hashlib.sha256(lv).hexdigest()
+                    for proc_name, fname in (("/proc/uptime", "uptime.txt"), ("/proc/udm/dmm_units", "dmm_units.txt"), ("/proc/udm/dmm_extents", "dmm_extents.txt")):
+                        r = sess_p.cmd([f"read {proc_name} 0 65536"], wait_s=1.0)
+                        if parse_cmd_reply(r)[0]:
+                            pb = sess_p.read_channel(PL_CH_READ)
+                            atomic_write_bytes(out_dir / fname, pb)
+                            hashes[fname] = hashlib.sha256(pb).hexdigest()
+                        else:
+                            errors_sb[fname] = r.strip()
+                    manifest_p, m_sha = write_receipt(
+                        out_dir / "manifest.json",
+                        {"ts_utc": utc_now_iso(), "transport": "ptp", "files": hashes, "errors": errors_sb},
+                    )
+                    if args.json:
+                        print(json.dumps({"ok": "status.json" in hashes, "dir": str(out_dir), "files": hashes, "errors": errors_sb, "manifest_sha256": m_sha}, indent=2))
+                    else:
+                        print(f"BUNDLE_SAVED dir={out_dir} files={len(hashes)} manifest_sha256={m_sha}")
+                    return 0 if "status.json" in hashes else 1
+                if args.command == "maps":
+                    rep_mp = sess_p.cmd(["maps"], wait_s=1.5)
+                    ok_mp, _rc_mp, hint_mp = parse_cmd_reply(rep_mp)
+                    if not ok_mp:
+                        return _emit_reply_or_err(rep_mp, json_mode=args.json, quiet=args.quiet)
+                    if not args.quiet:
+                        print(rep_mp.strip(), file=sys.stderr)
+                    data = sess_p.read_channel(PL_CH_MAPS)
+                    if args.out:
+                        return _emit_binary_or_save(data, args.out, "maps", json_mode=args.json)
+                    txt_mp = data.decode("utf-8", errors="replace")
+                    if args.summary:
+                        from tools.camera_telemetry import parse_im_maps
+
+                        parsed_mp = parse_im_maps(txt_mp)
+                        print(json.dumps(parsed_mp, indent=2))
+                    elif args.json:
+                        print(json.dumps({"ok": True, "text": _filter_text_lines(txt_mp, grep=args.maps_filter)}, indent=2))
+                    else:
+                        print(_filter_text_lines(txt_mp, grep=args.maps_filter))
+                    return 0
+                if args.command == "peek":
+                    va_p = int(args.va, 0)
+                    rep_pk = sess_p.cmd([f"peek {va_p:#x} {args.length}"])
+                    ok_pk, _rc_pk, hint_pk = parse_cmd_reply(rep_pk)
+                    if not ok_pk:
+                        return _emit_reply_or_err(rep_pk, json_mode=args.json, quiet=args.quiet)
+                    if not args.quiet:
+                        print(rep_pk.strip(), file=sys.stderr)
+                    data = sess_p.read_channel(PL_CH_PEEK)
+                    sym_val: str | None = None
+                    if args.symbolicate:
+                        try:
+                            maps_txt = sess_p.get_maps()
+                            body_hint = infer_target_for_usb_pid(ptp_pid)
+                            sym_val = _symbolicate_lines(maps_txt, [va_p], body=body_hint).get(va_p)
+                            if sym_val and not args.json:
+                                print(f"# {va_p:#010x} -> {sym_val}")
+                        except Exception:
+                            pass
+                    if args.out:
+                        return _emit_binary_or_save(data, args.out, "bytes", json_mode=args.json)
+                    if args.json:
+                        obj_pk: dict[str, Any] = {"ok": True, "va": f"{va_p:#x}", "length": len(data), "hex": data.hex()}
+                        if sym_val:
+                            obj_pk["symbol"] = sym_val
+                        print(json.dumps(obj_pk, indent=2))
+                    elif args.fmt == "words":
+                        print(format_peek_words(data, va_p))
+                    elif args.fmt == "hexdump":
+                        print(format_peek_hexdump(data, va_p))
+                    else:
+                        print(data.hex())
+                    return 0
+                if args.command == "diff":
+                    va = int(args.va, 0)
+                    before = sess_p.peek(va, args.length)
+                    time.sleep(args.wait)
+                    after = sess_p.peek(va, args.length)
+                    diffs = format_diff(before, after, va)
+                    if args.symbolicate and diffs:
+                        try:
+                            body_hint = infer_target_for_usb_pid(ptp_pid)
+                            diffs = _annotate_diff_lines(diffs, sess_p.get_maps(), body=body_hint)
+                        except Exception:
+                            pass
+                    if args.json:
+                        print(json.dumps({"ok": True, "va": f"{va:#x}", "length": args.length, "diffs": diffs}, indent=2))
+                    else:
+                        print("\n".join(diffs) if diffs else "NO_CHANGES")
+                    return 0
+                if args.command == "watch":
+                    va = int(args.va, 0)
+                    prev = sess_p.peek(va, args.length)
+                    samples_w: list[dict[str, Any]] = []
+                    maps_cache = ""
+                    body_hint = infer_target_for_usb_pid(ptp_pid)
+                    for idx in range(args.count):
+                        time.sleep(args.interval)
+                        cur = sess_p.peek(va, args.length)
+                        diffs = format_diff(prev, cur, va)
+                        if getattr(args, "symbolicate", False) and diffs:
+                            if not maps_cache:
+                                try:
+                                    maps_cache = sess_p.get_maps()
+                                except Exception:
+                                    pass
+                            diffs = _annotate_diff_lines(diffs, maps_cache, body=body_hint)
+                        if args.json:
+                            samples_w.append({"step": idx + 1, "diffs": diffs})
+                        else:
+                            print(f"[{idx + 1}/{args.count}] " + ("; ".join(diffs) if diffs else "NO_CHANGES"))
+                        prev = cur
+                    if args.json:
+                        print(json.dumps({"ok": True, "va": f"{va:#x}", "length": args.length, "samples": samples_w}, indent=2))
+                    return 0
+                if args.command == "read":
+                    rep_rd = sess_p.cmd([f"read {args.path} {args.offset} {args.length}"])
+                    ok_rd, _rc_rd, hint_rd = parse_cmd_reply(rep_rd)
+                    if not args.quiet or not ok_rd:
+                        print(rep_rd.strip(), file=sys.stderr)
+                        if not ok_rd and hint_rd:
+                            print(f"HINT: {hint_rd}", file=sys.stderr)
+                    if not ok_rd:
+                        return 1
+                    return _emit_binary_or_save(sess_p.read_channel(PL_CH_READ), args.out, "bytes", json_mode=args.json)
+                if args.command == "widget":
+                    return _emit_reply_or_err(sess_p.ui_cmd(f"widget {args.grp} {args.lay} {args.wid}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
+                if args.command == "emit":
+                    return _emit_reply_or_err(sess_p.ui_cmd(f"emit {args.event_hex} {args.type} {args.flag}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
+                if args.command == "tap":
+                    return _emit_reply_or_err(sess_p.ui_cmd(f"tap {args.x} {args.y}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
+                if args.command == "gfx-off":
+                    return _emit_reply_or_err(sess_p.cmd([f"gfx-off {args.offset_hex}"]), json_mode=args.json, quiet=args.quiet)
+                if args.command == "dump":
+                    return _emit_reply_or_err(sess_p.cmd(["dump"], wait_s=3.0), json_mode=args.json, quiet=args.quiet)
+                if args.command == "prepare-off":
+                    return _emit_reply_or_err(sess_p.ui_cmd("prepare-off", auto_menu=auto_menu, wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.command == "reload":
+                    if args.mod != "all":
+                        check_mod_allowed(Path(args.mod))
+                    line = "reload" if args.mod == "all" else f"reload {args.mod}"
+                    return _emit_reply_or_err(sess_p.ui_cmd(line, auto_menu=auto_menu, wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.command == "unload-all":
+                    return _emit_reply_or_err(sess_p.ui_cmd("unload-all", auto_menu=auto_menu, wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.command == "hud":
+                    return _emit_reply_or_err(sess_p.cmd([f"hud {args.mode}"]), json_mode=args.json, quiet=args.quiet)
+                if args.command == "keypad":
+                    return _emit_reply_or_err(sess_p.cmd([f"keypad {args.action}"]), json_mode=args.json, quiet=args.quiet)
+                if args.command == "breadcrumbs":
+                    return _emit_reply_or_err(sess_p.cmd([f"breadcrumbs {args.action}"]), json_mode=args.json, quiet=args.quiet)
+                if args.command == "debugger":
+                    if args.bin is not None:
+                        print("Note: --bin staging is only supported over Senser (MSC mode).", file=sys.stderr)
+                        return 2
+                    return _emit_reply_or_err(sess_p.cmd([f"debugger {args.action}"]), json_mode=args.json, quiet=args.quiet)
+                if args.command == "events":
+                    rep_ev = sess_p.cmd([f"events {args.action}"])
+                    ok_ev, _rc_ev, hint_ev = parse_cmd_reply(rep_ev)
+                    if args.action == "flush":
+                        if not ok_ev:
+                            return _emit_reply_or_err(rep_ev, json_mode=args.json, quiet=args.quiet)
+                        if not args.quiet:
+                            print(rep_ev.strip(), file=sys.stderr)
+                        ev_txt = sess_p.read_channel(PL_CH_EVENTS).decode("utf-8", errors="replace")
+                        filt_ev = _filter_text_lines(ev_txt, tail=args.tail, kind=args.kind)
+                        if args.json:
+                            print(json.dumps({"ok": True, "events": filt_ev.splitlines()}, indent=2))
+                        else:
+                            print(filt_ev)
+                        return 0
+                    return _emit_reply_or_err(rep_ev, json_mode=args.json, quiet=args.quiet)
+                if args.command == "usb":
+                    want_dbg = bool(args.apply and args.debugger and args.mode == "msc")
+                    line = f"usb {args.mode} apply dbg" if want_dbg else (f"usb {args.mode} apply" if args.apply else f"usb {args.mode}")
+                    rep_u = ""
+                    interrupted = False
+                    if args.apply:
+                        try:
+                            rep_u = sess_p.cmd([line], wait_s=1.5)
+                        except Exception as exc:
+                            interrupted = True
+                            if not args.quiet:
+                                print(f"Note: PTP reply interrupted during USB switch ({exc}).", file=sys.stderr)
+                        if not interrupted:
+                            ok_u, _rc_u, _hint_u = parse_cmd_reply(rep_u)
+                            if not ok_u:
+                                return _emit_reply_or_err(rep_u, json_mode=args.json, quiet=args.quiet)
+                            if not args.quiet:
+                                print(rep_u.strip(), file=sys.stderr if args.json else sys.stdout)
+                    else:
+                        return _emit_reply_or_err(sess_p.cmd([line], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                    if args.apply and not args.no_wait:
+                        sess_p.close()
+                        want = "ptp" if args.mode == "pcremote" else ("msc" if args.mode == "msc" else None)
+                        if want is not None:
+                            found = _wait_for_usb_mode(want, timeout_s=args.wait_s)
+                            if found is None:
+                                if args.json:
+                                    print(json.dumps({"ok": False, "error": "usb_enum_timeout", "want": want}, indent=2))
+                                else:
+                                    print(f"Timed out waiting for {want} USB enumeration.", file=sys.stderr)
+                                return 1
+                            dbg_ok: bool | None = None
+                            if want_dbg:
+                                if sys.platform == "darwin":
+                                    _cl_unmount_sony_disks()
+                                time.sleep(1.5)
+                                dbg_ok = _wait_debugger_ping(timeout_s=8.0, host=args.dbg_host, port=args.dbg_port, socket_path=args.dbg_socket)
+                            if args.receipt is not None:
+                                write_receipt(
+                                    args.receipt,
+                                    {
+                                        "ts_utc": utc_now_iso(),
+                                        "transport": "ptp",
+                                        "mode": args.mode,
+                                        "debugger": want_dbg,
+                                        "debugger_verified": dbg_ok,
+                                        "pid": f"{found:#06x}",
+                                    },
+                                )
+                            if args.json:
+                                print(json.dumps({"ok": True if (dbg_ok is not False) else False, "kind": want, "pid": f"{found:#06x}", "debugger": dbg_ok}, indent=2))
+                            elif want_dbg:
+                                print(f"USB_MODE_SWITCHED kind={want} pid={found:#06x} debugger={'armed' if dbg_ok else 'unverified'}")
+                            else:
+                                print(f"USB_MODE_SWITCHED kind={want} pid={found:#06x}")
+                            return 0 if (dbg_ok is not False) else 1
+                    elif args.json:
+                        print(json.dumps({"ok": True, "reply": rep_u.strip(), "interrupted": interrupted}, indent=2))
+                    return 0
+                if args.command == "teardown":
+                    pre: dict[str, Any] = {}
+                    post: dict[str, Any] = {}
+                    res = ""
+                    try:
+                        r_pre = sess_p.cmd(["status"], wait_s=1.0)
+                        if parse_cmd_reply(r_pre)[0]:
+                            pre = json.loads(sess_p.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace"))
+                        else:
+                            pre = {"error": r_pre.strip()}
+                    except Exception as exc:
+                        pre = {"error": f"{type(exc).__name__}: {exc}"}
+                    try:
+                        res = sess_p.ui_cmd("prepare-off", auto_menu=auto_menu, wait_s=1.5)
+                    except Exception as exc:
+                        res = f"ERR_PREPARE_OFF {type(exc).__name__}: {exc}"
+                    try:
+                        r_post = sess_p.cmd(["status"], wait_s=1.0)
+                        if parse_cmd_reply(r_post)[0]:
+                            post = json.loads(sess_p.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace"))
+                        else:
+                            post = {"error": r_post.strip()}
+                    except Exception as exc:
+                        post = {"error": f"{type(exc).__name__}: {exc}"}
+                    rebooted = _compare_reboot(pre, post)
+                    out_path = args.receipt or (ROOT / "artifacts" / "tests" / "prism-link-session" / f"teardown-{int(time.time())}.json")
+                    _, digest = write_receipt(
+                        out_path,
+                        {
+                            "ts_utc": utc_now_iso(),
+                            "transport": "ptp",
+                            "tmp_bt_cleanup": "n/a_over_ptp",
+                            "pre": pre,
+                            "post": post,
+                            "prepare_off_result": res.strip(),
+                            "warm_reboot_detected": rebooted,
+                        },
+                    )
+                    ok_td = rebooted is False
+                    if args.json:
+                        print(json.dumps({"ok": ok_td, "sha256": digest, "warm_reboot": rebooted, "saved": str(out_path)}, indent=2))
+                    else:
+                        print(f"TEARDOWN_DONE sha256={digest} warm_reboot={rebooted} saved={out_path}")
+                    return 0 if ok_td else 1
+                if args.command == "shot":
+                    if (args.half or args.ram) and not args.buf:
+                        print(
+                            "shot --half/--ram write files to /tmp_bt and require Senser (MSC); "
+                            "over PC Remote use `shot --buf` (zero-tmpfs RGBA PNG).",
+                            file=sys.stderr,
+                        )
+                        return 2
+                    data = sess_p.capture_shot_buf(wait_s=2.0)
+                    payload, fmt = save_shot_output(data, args.out, raw_ppm=args.ppm)
+                    if args.out is not None:
+                        if args.json:
+                            print(json.dumps({"ok": True, "saved": str(args.out), "bytes": len(payload), "format": fmt}))
+                        else:
+                            print(f"SAVED {args.out} ({len(payload)} B, {fmt})")
+                        return 0
+                    return _emit_binary_or_save(payload, None, fmt, json_mode=args.json)
+                if args.command == "selftest":
+                    rep_st = sess_p.cmd(["selftest"], wait_s=1.5)
+                    ok_st, rc_st, hint_st = parse_cmd_reply(rep_st)
+                    if not ok_st:
+                        return _emit_reply_or_err(rep_st, json_mode=args.json, quiet=args.quiet)
+                    if not args.quiet:
+                        print(rep_st.strip(), file=sys.stderr)
+                    st_txt = sess_p.read_channel(PL_CH_SELFTEST).decode("utf-8", errors="replace")
+                    if args.json:
+                        print(json.dumps({"ok": True, "rc": rc_st, "text": st_txt}, indent=2))
+                    else:
+                        print(st_txt)
+                    return 0
+                print(f"Command {args.command!r} is not mapped over PTP.", file=sys.stderr)
+                return 2
+            finally:
+                sess_p.close()
+
+    if args.command in _PTP_ONLY_COMMANDS:
+        print(f"Command {args.command!r} requires PC Remote PTP (--ptp or --qemu-socket).", file=sys.stderr)
+        return 2
+    if args.command == "push" and args.watch:
+        print("Use --ptp or flash_ram_fast --watch for watch loops.", file=sys.stderr)
+        return 2
+
+    with _host_lock(), _temporary_msc_winusb_swap(msc_pid, enabled=not args.no_driver_swap):
+        sess = _open_senser(msc_pid)
+        try:
+            if args.command == "status":
+                rep_st = _senser_cmd(sess, ["status"])
+                ok_st, _rc_st, hint_st = parse_cmd_reply(rep_st)
+                if not ok_st:
+                    return _emit_reply_or_err(rep_st, json_mode=args.json, quiet=args.quiet)
+                txt = _senser_read_text(sess, PL_STATUS)
+                st = json.loads(txt)
+                rebooted = check_warm_reboot(st, args.state_file)
+                if rebooted and not args.quiet:
+                    print("WARM_REBOOT_DETECTED", file=sys.stderr)
+                out_obj = _format_status_brief(st) if args.brief else st
+                print(json.dumps(out_obj, indent=2))
+                return 1 if rebooted else 0
+            if args.command == "cmd":
+                return _emit_reply_or_err(_senser_cmd(sess, [" ".join(args.text)]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "mods":
+                rep_m = _senser_cmd(sess, ["mods"])
+                ok_m, rc_m, hint_m = parse_cmd_reply(rep_m)
+                if not ok_m:
+                    return _emit_reply_or_err(rep_m, json_mode=args.json, quiet=args.quiet)
+                if not args.quiet:
+                    print(rep_m.strip(), file=sys.stderr)
+                st, data = _senser_read_bytes(sess, PL_MODS_JSON)
+                if st == 0 and data:
+                    print(data.decode("utf-8", errors="replace"))
+                    return 0
+                if args.json:
+                    print(json.dumps({"ok": False, "rc": rc_m, "error": f"mods.json read status=0x{st:08x}"}, indent=2))
+                return 1
+            if args.command == "enable":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"mod-on {args.mod}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "disable":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"mod-off {args.mod}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "set":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"mod-set {args.mod} {args.sub_idx} {args.val}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "push":
+                check_mod_allowed(args.mod_path)
+                try:
+                    st_pre_s, raw_pre_s = _senser_read_bytes(sess, PL_STATUS)
+                    if st_pre_s == 0 and raw_pre_s:
+                        if check_warm_reboot(json.loads(raw_pre_s.decode("utf-8", errors="replace")), args.state_file) and not args.quiet:
+                            print("WARM_REBOOT_DETECTED", file=sys.stderr)
+                except Exception:
+                    pass
+                live_core: bytes | None = args.core.read_bytes() if args.core else None
+                if live_core is None:
+                    try:
+                        st_lc, raw_lc = _senser_read_bytes(sess, "/tmp_bt/mlv2/core.bin")
+                        if st_lc == 0 and raw_lc:
+                            live_core = raw_lc
+                    except Exception:
+                        live_core = None
+                push_target = args.watch_target or _default_target_for_msc_pid(msc_pid)
+                all_paths, _auto_deps = resolve_mod_dependencies([args.mod_path], target_id=args.watch_target, deps_first=True)
+                reload_cmds: list[str] = []
+                mod_names: list[str] = []
+                last_sha = ""
+                for p in all_paths:
+                    if live_core is not None:
+                        check_core_gate(p, live_core, target=push_target, allow_old_core=args.allow_old_core)
+                    mod_bytes, _info = prepare_mod_bytes(p, auto_on=not args.no_auto_on, strict_align8=args.strict_align8)
+                    dst = f"/tmp_bt/mods/{p.name}"
+                    try:
+                        last_sha = _senser_write_verified(sess, dst, mod_bytes, p.name)
+                    except RuntimeError as exc:
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "readback_mismatch", "mod": p.name, "detail": str(exc)}, indent=2))
+                        else:
+                            print(f"push failed: {exc}", file=sys.stderr)
+                        return 1
+                    reload_cmds.append(f"reload {p.name}")
+                    mod_names.append(p.name)
+                try:
+                    sess.j_delete(senser_path("/tmp_bt/mlv2/reload.result"))
+                except Exception:
+                    pass
+                res = _senser_cmd(sess, reload_cmds, wait_s=1.5)
+                ok_push, _rc_p, hint_p = parse_cmd_reply(res)
+                if not ok_push:
+                    return _emit_reply_or_err(res, json_mode=args.json, quiet=args.quiet)
+                if not args.quiet and not args.json:
+                    print(res.strip(), file=sys.stderr)
+                rr_ok, rr_txt = _poll_reload_result_senser(sess, mod_names, wait_s=3.0)
+                if not rr_ok:
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": "reload_failed", "mod": str(args.mod_path), "reload_result": rr_txt, "reply": res.strip()}, indent=2))
+                    else:
+                        print(f"On-camera reload failed: {rr_txt}", file=sys.stderr)
+                    return 1
+                if args.receipt is not None:
+                    write_receipt(
+                        args.receipt,
+                        {
+                            "ts_utc": utc_now_iso(),
+                            "transport": "senser",
+                            "mod": str(args.mod_path),
+                            "sha256": last_sha,
+                            "result": res.strip(),
+                            "reload_result": rr_txt,
+                        },
+                    )
+                if args.json:
+                    print(json.dumps({"ok": True, "mod": str(args.mod_path), "sha256": last_sha, "reply": res.strip(), "reload_result": rr_txt}, indent=2))
+                return 0
+            if args.command == "uxc-push":
+                safe_name = validate_safe_rel_filename(args.uxc_path.name, suffixes=(".uxc", ".uxd"))
+                raw_uxc = args.uxc_path.read_bytes()
+                dst = f"/tmp_bt/mods/uxc/{safe_name}"
+                try:
+                    want_sha = _senser_write_verified(sess, dst, raw_uxc, safe_name)
+                except RuntimeError as exc:
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": "readback_mismatch", "name": safe_name, "detail": str(exc)}, indent=2))
+                    else:
+                        print(f"uxc-push failed: {exc}", file=sys.stderr)
+                    return 1
+                if args.json:
+                    print(json.dumps({"ok": True, "name": safe_name, "bytes": len(raw_uxc), "sha256": want_sha}, indent=2))
+                else:
+                    print(f"UXC_PUSHED name={safe_name} bytes={len(raw_uxc)} sha256={want_sha}")
+                return 0
+            if args.command == "logs":
+                if args.mod_log:
+                    safe_log = validate_safe_rel_filename(args.mod_log, suffixes=(".log", ".txt", ".json"))
+                    txt_sl = _senser_read_text(sess, f"/tmp_bt/mods/{safe_log}")
+                else:
+                    txt_sl = _senser_read_text(sess, "/tmp_bt/mods/mod_loader.log")
+                if args.tail is not None or args.grep:
+                    txt_sl = _filter_text_lines(txt_sl, tail=args.tail, grep=args.grep)
+                if args.json:
+                    print(json.dumps({"ok": True, "source": args.mod_log or "mod_loader.log", "text": txt_sl}, indent=2))
+                else:
+                    print(txt_sl)
+                return 0
+            if args.command in ("doctor", "preflight"):
+                rep_s = _senser_cmd(sess, ["status"], wait_s=0.8)
+                if not parse_cmd_reply(rep_s)[0]:
+                    return _emit_reply_or_err(rep_s, json_mode=args.json, quiet=args.quiet)
+                st = json.loads(_senser_read_text(sess, PL_STATUS))
+                rep_mem = _senser_cmd(sess, ["read /proc/meminfo 0 4096"], wait_s=1.0)
+                if not parse_cmd_reply(rep_mem)[0]:
+                    return _emit_reply_or_err(rep_mem, json_mode=args.json, quiet=args.quiet)
+                mem_txt = _senser_read_text(sess, PL_READ)
+                rep_mnt = _senser_cmd(sess, ["read /proc/mounts 0 4096"], wait_s=1.0)
+                if not parse_cmd_reply(rep_mnt)[0]:
+                    return _emit_reply_or_err(rep_mnt, json_mode=args.json, quiet=args.quiet)
+                mounts_txt = _senser_read_text(sess, PL_READ)
+                return _run_health_check(
+                    transport="senser",
+                    st=st,
+                    mem_txt=mem_txt,
+                    mounts_txt=mounts_txt,
+                    state_file=args.state_file,
+                    full=getattr(args, "full", True),
+                    pid_label="msc_pid",
+                    pid_value=msc_pid,
+                    json_mode=args.json,
+                    quiet=args.quiet,
+                    doctor_mode=(args.command == "doctor"),
+                )
+            if args.command == "peek":
+                va_p = int(args.va, 0)
+                rep_pk = _senser_cmd(sess, [f"peek {va_p:#x} {args.length}"])
+                ok_pk, _rc_pk, hint_pk = parse_cmd_reply(rep_pk)
+                if not ok_pk:
+                    return _emit_reply_or_err(rep_pk, json_mode=args.json, quiet=args.quiet)
+                if not args.quiet:
+                    print(rep_pk.strip(), file=sys.stderr)
+                st, data = _senser_read_bytes(sess, PL_PEEK)
+                if st != 0:
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": f"peek read failed: 0x{st:08x}"}, indent=2))
+                    else:
+                        print(f"peek read failed: 0x{st:08x}", file=sys.stderr)
+                    return 1
+                sym_val_s: str | None = None
+                if args.symbolicate:
+                    try:
+                        rep_ms = _senser_cmd(sess, ["maps"], wait_s=1.5)
+                        if parse_cmd_reply(rep_ms)[0]:
+                            st_ms, raw_ms = _senser_read_bytes(sess, PL_MAPS)
+                            if st_ms == 0:
+                                body_s = infer_target_for_usb_pid(msc_pid)
+                                sym_val_s = _symbolicate_lines(raw_ms.decode("utf-8", errors="replace"), [va_p], body=body_s).get(va_p)
+                                if sym_val_s and not args.json:
+                                    print(f"# {va_p:#010x} -> {sym_val_s}")
+                    except Exception:
+                        pass
+                if args.out:
+                    return _emit_binary_or_save(data, args.out, "bytes", json_mode=args.json)
+                if args.json:
+                    obj_pks: dict[str, Any] = {"ok": True, "va": f"{va_p:#x}", "length": len(data), "hex": data.hex()}
+                    if sym_val_s:
+                        obj_pks["symbol"] = sym_val_s
+                    print(json.dumps(obj_pks, indent=2))
+                elif args.fmt == "words":
+                    print(format_peek_words(data, va_p))
+                elif args.fmt == "hexdump":
+                    print(format_peek_hexdump(data, va_p))
+                else:
+                    print(data.hex())
+                return 0
+            if args.command == "diff":
+                va = int(args.va, 0)
+                rep1 = _senser_cmd(sess, [f"peek {va:#x} {args.length}"])
+                if not parse_cmd_reply(rep1)[0]:
+                    return _emit_reply_or_err(rep1, json_mode=args.json, quiet=args.quiet)
+                st1, before = _senser_read_bytes(sess, PL_PEEK)
+                if st1 != 0:
+                    print(f"diff read failed: 0x{st1:08x}", file=sys.stderr)
+                    return 1
+                time.sleep(args.wait)
+                rep2 = _senser_cmd(sess, [f"peek {va:#x} {args.length}"])
+                if not parse_cmd_reply(rep2)[0]:
+                    return _emit_reply_or_err(rep2, json_mode=args.json, quiet=args.quiet)
+                st2, after = _senser_read_bytes(sess, PL_PEEK)
+                if st2 != 0:
+                    print(f"diff read failed: 0x{st2:08x}", file=sys.stderr)
+                    return 1
+                diffs = format_diff(before, after, va)
+                if args.symbolicate and diffs:
+                    try:
+                        rep_md = _senser_cmd(sess, ["maps"], wait_s=1.5)
+                        if parse_cmd_reply(rep_md)[0]:
+                            st_md, raw_md = _senser_read_bytes(sess, PL_MAPS)
+                            if st_md == 0:
+                                diffs = _annotate_diff_lines(diffs, raw_md.decode("utf-8", errors="replace"), body=infer_target_for_usb_pid(msc_pid))
+                    except Exception:
+                        pass
+                if args.json:
+                    print(json.dumps({"ok": True, "va": f"{va:#x}", "length": args.length, "diffs": diffs}, indent=2))
+                else:
+                    print("\n".join(diffs) if diffs else "NO_CHANGES")
+                return 0
+            if args.command == "watch":
+                va = int(args.va, 0)
+                rep_w0 = _senser_cmd(sess, [f"peek {va:#x} {args.length}"])
+                if not parse_cmd_reply(rep_w0)[0]:
+                    return _emit_reply_or_err(rep_w0, json_mode=args.json, quiet=args.quiet)
+                st_w0, prev = _senser_read_bytes(sess, PL_PEEK)
+                if st_w0 != 0:
+                    print(f"watch read failed: 0x{st_w0:08x}", file=sys.stderr)
+                    return 1
+                samples_ws: list[dict[str, Any]] = []
+                maps_cache_s = ""
+                body_s = infer_target_for_usb_pid(msc_pid)
+                for idx in range(args.count):
+                    time.sleep(args.interval)
+                    rep_wi = _senser_cmd(sess, [f"peek {va:#x} {args.length}"])
+                    if not parse_cmd_reply(rep_wi)[0]:
+                        return _emit_reply_or_err(rep_wi, json_mode=args.json, quiet=args.quiet)
+                    st_wi, cur = _senser_read_bytes(sess, PL_PEEK)
+                    if st_wi != 0:
+                        print(f"watch read failed: 0x{st_wi:08x}", file=sys.stderr)
+                        return 1
+                    diffs = format_diff(prev, cur, va)
+                    if getattr(args, "symbolicate", False) and diffs:
+                        if not maps_cache_s:
+                            try:
+                                rep_mw = _senser_cmd(sess, ["maps"], wait_s=1.5)
+                                if parse_cmd_reply(rep_mw)[0]:
+                                    st_mw, raw_mw = _senser_read_bytes(sess, PL_MAPS)
+                                    if st_mw == 0:
+                                        maps_cache_s = raw_mw.decode("utf-8", errors="replace")
+                            except Exception:
+                                pass
+                        diffs = _annotate_diff_lines(diffs, maps_cache_s, body=body_s)
+                    if args.json:
+                        samples_ws.append({"step": idx + 1, "diffs": diffs})
+                    else:
+                        print(f"[{idx + 1}/{args.count}] " + ("; ".join(diffs) if diffs else "NO_CHANGES"))
+                    prev = cur
+                if args.json:
+                    print(json.dumps({"ok": True, "va": f"{va:#x}", "length": args.length, "samples": samples_ws}, indent=2))
+                return 0
+            if args.command == "read":
+                rep_rd = _senser_cmd(sess, [f"read {args.path} {args.offset} {args.length}"])
+                ok_rd, _rc_rd, hint_rd = parse_cmd_reply(rep_rd)
+                if not args.quiet or not ok_rd:
+                    print(rep_rd.strip(), file=sys.stderr)
+                    if not ok_rd and hint_rd:
+                        print(f"HINT: {hint_rd}", file=sys.stderr)
+                if not ok_rd:
+                    return 1
+                st, data = _senser_read_bytes(sess, PL_READ)
+                if st != 0:
+                    return 1
+                return _emit_binary_or_save(data, args.out, "bytes", json_mode=args.json)
+            if args.command == "widget":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"widget {args.grp} {args.lay} {args.wid}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "emit":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"emit {args.event_hex} {args.type} {args.flag}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "tap":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"tap {args.x} {args.y}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "events":
+                rep_ev = _senser_cmd(sess, [f"events {args.action}"])
+                ok_ev, _rc_ev, hint_ev = parse_cmd_reply(rep_ev)
+                if args.action == "flush":
+                    if not ok_ev:
+                        return _emit_reply_or_err(rep_ev, json_mode=args.json, quiet=args.quiet)
+                    if not args.quiet:
+                        print(rep_ev.strip(), file=sys.stderr)
+                    st, data = _senser_read_bytes(sess, PL_EVENTS)
+                    if st == 0:
+                        ev_txt = data.decode("utf-8", errors="replace")
+                        filt_ev = _filter_text_lines(ev_txt, tail=args.tail, kind=args.kind)
+                        if args.json:
+                            print(json.dumps({"ok": True, "events": filt_ev.splitlines()}, indent=2))
+                        else:
+                            print(filt_ev)
+                        return 0
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": f"events read status=0x{st:08x}"}, indent=2))
+                    return 1
+                return _emit_reply_or_err(rep_ev, json_mode=args.json, quiet=args.quiet)
+            if args.command == "batch":
+                cmds_s = list(args.commands or [])
+                if args.stdin:
+                    cmds_s.extend(ln.strip() for ln in sys.stdin if ln.strip() and not ln.strip().startswith("#"))
+                results_s: list[dict[str, Any]] = []
+                all_ok_s = True
+                for line in cmds_s:
+                    rec_sb = _dispatch_senser_line(sess, line, wait_s=args.wait_s)
+                    results_s.append(rec_sb)
+                    if not rec_sb["ok"]:
+                        all_ok_s = False
+                    if not args.json:
+                        print(f">>> {line}")
+                        print(rec_sb["reply"], file=(sys.stdout if rec_sb["ok"] else sys.stderr))
+                        if "data" in rec_sb:
+                            d = rec_sb["data"]
+                            print(json.dumps(d) if isinstance(d, (dict, list)) else str(d))
+                        if not rec_sb["ok"] and rec_sb.get("hint"):
+                            print(f"HINT: {rec_sb['hint']}", file=sys.stderr)
+                    if not rec_sb["ok"] and args.fail_fast:
+                        break
+                if args.json:
+                    print(json.dumps({"ok": all_ok_s, "results": results_s}, indent=2))
+                return 0 if all_ok_s else 1
+            if args.command == "shot":
+                if args.buf:
+                    return _emit_reply_or_err(_senser_cmd(sess, ["shot buf"], wait_s=1.2), json_mode=args.json, quiet=args.quiet)
+                if args.half:
+                    cmd_txt = "shot ram half"
+                    remote_shot = PL_SHOT
+                elif args.ram:
+                    cmd_txt = "shot ram ppm" if args.ppm else "shot ram"
+                    remote_shot = PL_SHOT if args.ppm else PL_SHOT_RAW
+                else:
+                    cmd_txt = "shot"
+                    remote_shot = ""
+                rep_sh = _senser_cmd(sess, [cmd_txt], wait_s=1.2)
+                ok_sh, _rc_sh, _hint_sh = parse_cmd_reply(rep_sh)
+                if not ok_sh:
+                    return _emit_reply_or_err(rep_sh, json_mode=args.json, quiet=args.quiet)
+                if not remote_shot:
+                    return _emit_reply_or_err(rep_sh, json_mode=args.json, quiet=args.quiet)
+                if not args.quiet:
+                    print(rep_sh.strip(), file=sys.stderr)
+                st, data = _senser_read_bytes(sess, remote_shot)
+                if st != 0:
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": f"shot read failed: 0x{st:08x}"}, indent=2))
+                    else:
+                        print(f"shot read failed: 0x{st:08x}", file=sys.stderr)
+                    return 1
+                try:
+                    sess.j_delete(senser_path(remote_shot))
+                    sess.j_delete(senser_path(remote_shot + ".tmp"))
+                except Exception:
+                    pass
+                payload, fmt = save_shot_output(data, args.out, raw_ppm=args.ppm)
+                if args.out:
+                    if args.json:
+                        print(json.dumps({"ok": True, "saved": str(args.out), "bytes": len(payload), "format": fmt}))
+                    else:
+                        print(f"SAVED {args.out} ({len(payload)} B, {fmt})")
+                    return 0
+                return _emit_binary_or_save(payload, None, fmt, json_mode=args.json)
+            if args.command == "gfx-off":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"gfx-off {args.offset_hex}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "dump":
+                return _emit_reply_or_err(_senser_cmd(sess, ["dump"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command == "maps":
+                rep_mp = _senser_cmd(sess, ["maps"], wait_s=1.5)
+                ok_mp, _rc_mp, hint_mp = parse_cmd_reply(rep_mp)
+                if not ok_mp:
+                    return _emit_reply_or_err(rep_mp, json_mode=args.json, quiet=args.quiet)
+                if not args.quiet:
+                    print(rep_mp.strip(), file=sys.stderr)
+                st, data = _senser_read_bytes(sess, PL_MAPS)
+                if st != 0:
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": f"maps read failed: 0x{st:08x}"}, indent=2))
+                    else:
+                        print(f"maps read failed: 0x{st:08x}", file=sys.stderr)
+                    return 1
+                if args.out:
+                    return _emit_binary_or_save(data, args.out, "maps", json_mode=args.json)
+                txt_mp = data.decode("utf-8", errors="replace")
+                if args.summary:
+                    from tools.camera_telemetry import parse_im_maps
+
+                    print(json.dumps(parse_im_maps(txt_mp), indent=2))
+                elif args.json:
+                    print(json.dumps({"ok": True, "text": _filter_text_lines(txt_mp, grep=args.maps_filter)}, indent=2))
+                else:
+                    print(_filter_text_lines(txt_mp, grep=args.maps_filter))
+                return 0
+            if args.command == "hud":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"hud {args.mode}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "keypad":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"keypad {args.action}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "breadcrumbs":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"breadcrumbs {args.action}"]), json_mode=args.json, quiet=args.quiet)
+            if args.command == "reload":
+                if args.mod != "all":
+                    check_mod_allowed(Path(args.mod))
+                line = "reload" if args.mod == "all" else f"reload {args.mod}"
+                return _emit_reply_or_err(_senser_cmd(sess, [line], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command == "unload-all":
+                return _emit_reply_or_err(_senser_cmd(sess, ["unload-all"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command == "debugger":
+                if args.action == "on" and not getattr(args, "allow_senser_debugger", False):
+                    msg = (
+                        "Refusing `debugger on` over an active Senser (054C:0336) session: "
+                        "prism_usb_debugd.elf contends with Senser on /dev/usb/usb_extcmd and drops USB (E2600008). "
+                        "Use `prism_link --ptp usb msc --apply --debugger` from PC Remote instead "
+                        "(or pass --allow-senser-debugger to override)."
+                    )
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": "senser_debugger_contention", "detail": msg}, indent=2))
+                    else:
+                        print(msg, file=sys.stderr)
+                    return 2
+                dbg_bin = args.bin if args.bin is not None else (_default_debugger_bin() if args.action == "on" else None)
+                if args.action == "on" and dbg_bin is not None:
+                    dbg_bytes = dbg_bin.read_bytes()
+                    dbg_sha = hashlib.sha256(dbg_bytes).hexdigest()
+                    prev_dbg_sha = None
+                    try:
+                        st_pd, raw_pd = _senser_read_bytes(sess, "/tmp_bt/prism_usb_debugd.elf")
+                        if st_pd == 0 and raw_pd:
+                            prev_dbg_sha = hashlib.sha256(raw_pd).hexdigest()
+                    except Exception:
+                        prev_dbg_sha = None
+                    if prev_dbg_sha != dbg_sha:
+                        try:
+                            _senser_write_verified(sess, "/tmp_bt/prism_usb_debugd.elf", dbg_bytes, "prism_usb_debugd.elf")
+                        except RuntimeError as exc:
+                            if args.json:
+                                print(json.dumps({"ok": False, "error": "debugger_upload_failed", "detail": str(exc)}, indent=2))
+                            else:
+                                print(f"debugger upload failed: {exc}", file=sys.stderr)
+                            return 1
+                rep_dbg = _senser_cmd(sess, [f"debugger {args.action}"], wait_s=1.5)
+                ok_dbg = parse_cmd_reply(rep_dbg)[0]
+                if not ok_dbg:
+                    return _emit_reply_or_err(rep_dbg, json_mode=args.json, quiet=args.quiet)
+                return _emit_reply_or_err(rep_dbg, json_mode=args.json, quiet=args.quiet)
+            if args.command == "usb":
+                want_dbg = bool(args.apply and args.debugger and args.mode == "msc")
+                line = f"usb {args.mode} apply dbg" if want_dbg else (f"usb {args.mode} apply" if args.apply else f"usb {args.mode}")
+                rep_us = ""
+                interrupted_s = False
+                if args.apply:
+                    try:
+                        rep_us = _senser_cmd(sess, [line], wait_s=0.4)
+                    except Exception as exc:
+                        interrupted_s = True
+                        if not args.quiet:
+                            print(f"Note: Senser reply interrupted during USB switch ({exc}).", file=sys.stderr)
+                    if not interrupted_s:
+                        ok_us, rc_us, _hint_us = parse_cmd_reply(rep_us)
+                        if not ok_us and rc_us not in ("ERR_TIMEOUT", "ERR_STALE_SEQ"):
+                            return _emit_reply_or_err(rep_us, json_mode=args.json, quiet=args.quiet)
+                        if not args.quiet:
+                            print(rep_us.strip(), file=sys.stderr if args.json else sys.stdout)
+                else:
+                    return _emit_reply_or_err(_senser_cmd(sess, [line], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.apply and not args.no_wait:
+                    _close_senser_bounded(sess)
+                    sess = None
+                    want = "ptp" if args.mode == "pcremote" else ("msc" if args.mode == "msc" else None)
+                    if want is not None:
+                        found = _wait_for_usb_mode(want, timeout_s=args.wait_s)
+                        if found is None:
+                            if args.json:
+                                print(json.dumps({"ok": False, "error": "usb_enum_timeout", "want": want}, indent=2))
+                            else:
+                                print(f"Timed out waiting for {want} USB enumeration.", file=sys.stderr)
+                            return 1
+                        dbg_ok_s: bool | None = None
+                        if want_dbg:
+                            if sys.platform == "darwin":
+                                _cl_unmount_sony_disks()
+                            time.sleep(1.5)
+                            dbg_ok_s = _wait_debugger_ping(timeout_s=8.0, host=args.dbg_host, port=args.dbg_port, socket_path=args.dbg_socket)
+                        if args.receipt is not None:
+                            write_receipt(
+                                args.receipt,
+                                {
+                                    "ts_utc": utc_now_iso(),
+                                    "transport": "senser",
+                                    "mode": args.mode,
+                                    "debugger": want_dbg,
+                                    "debugger_verified": dbg_ok_s,
+                                    "pid": f"{found:#06x}",
+                                },
+                            )
+                        if args.json:
+                            print(json.dumps({"ok": dbg_ok_s is not False, "kind": want, "pid": f"{found:#06x}", "debugger": dbg_ok_s}, indent=2))
+                        elif want_dbg:
+                            print(f"USB_MODE_SWITCHED kind={want} pid={found:#06x} debugger={'armed' if dbg_ok_s else 'unverified'}")
+                        else:
+                            print(f"USB_MODE_SWITCHED kind={want} pid={found:#06x}")
+                        return 0 if (dbg_ok_s is not False) else 1
+                elif args.json:
+                    print(json.dumps({"ok": True, "reply": rep_us.strip(), "interrupted": interrupted_s}, indent=2))
+                return 0
+            if args.command == "stage":
+                core_path = args.core or _default_core_for_msc_pid(msc_pid)
+                if core_path is None or not core_path.is_file():
+                    body_name = _default_target_for_msc_pid(msc_pid)
+                    print(
+                        f"Missing core.bin for {body_name}; pass --core <path> "
+                        f"(build via `tools/native_camera/mlv2/build_macos.sh` or `build_wsl.sh`).",
+                        file=sys.stderr,
+                    )
+                    return 2
+                core_bytes = core_path.read_bytes()
+                core_sha = hashlib.sha256(core_bytes).hexdigest()
+                prev_core_sha: str | None = None
+                try:
+                    st_prev_c, raw_prev_c = _senser_read_bytes(sess, "/tmp_bt/mlv2/core.bin")
+                    if st_prev_c == 0 and raw_prev_c:
+                        prev_core_sha = hashlib.sha256(raw_prev_c).hexdigest()
+                except Exception:
+                    prev_core_sha = None
+                core_changed = prev_core_sha != core_sha
+                check_mod_allowed(args.mod)
+                stage_target = args.target or _default_target_for_msc_pid(msc_pid)
+                mod_bytes, _mod_info = prepare_mod_bytes(
+                    args.mod, auto_on=True, strict_align8=args.strict_align8
+                )
+                check_core_gate(args.mod, core_bytes, target=stage_target, allow_old_core=args.allow_old_core)
+                mod_sha = hashlib.sha256(mod_bytes).hexdigest()
+                mod_dst = f"/tmp_bt/mods/{args.mod.name}"
+                skipped: list[str] = []
+                try:
+                    if core_changed:
+                        _senser_write_verified(sess, "/tmp_bt/mlv2/core.bin", core_bytes, "core.bin")
+                    else:
+                        skipped.append("core.bin")
+                    prev_mod_sha: str | None = None
+                    try:
+                        st_pm, raw_pm = _senser_read_bytes(sess, mod_dst)
+                        if st_pm == 0 and raw_pm:
+                            prev_mod_sha = hashlib.sha256(raw_pm).hexdigest()
+                    except Exception:
+                        prev_mod_sha = None
+                    if prev_mod_sha != mod_sha:
+                        _senser_write_verified(sess, mod_dst, mod_bytes, args.mod.name)
+                    else:
+                        skipped.append(args.mod.name)
+                    dbg_stage_bin = args.stage_debugger
+                    if dbg_stage_bin is None and not args.no_stage_debugger:
+                        dbg_stage_bin = _default_debugger_bin()
+                    if dbg_stage_bin is not None:
+                        dbg_bytes = dbg_stage_bin.read_bytes()
+                        dbg_sha = hashlib.sha256(dbg_bytes).hexdigest()
+                        prev_dbg_sha: str | None = None
+                        try:
+                            st_pd, raw_pd = _senser_read_bytes(sess, "/tmp_bt/prism_usb_debugd.elf")
+                            if st_pd == 0 and raw_pd:
+                                prev_dbg_sha = hashlib.sha256(raw_pd).hexdigest()
+                        except Exception:
+                            prev_dbg_sha = None
+                        if prev_dbg_sha != dbg_sha:
+                            _senser_write_verified(sess, "/tmp_bt/prism_usb_debugd.elf", dbg_bytes, "prism_usb_debugd.elf")
+                        else:
+                            skipped.append("prism_usb_debugd.elf")
+                except RuntimeError as exc:
+                    if args.json:
+                        print(json.dumps({"ok": False, "error": "stage_upload_failed", "detail": str(exc)}, indent=2))
+                    else:
+                        print(f"stage failed: {exc}", file=sys.stderr)
+                    return 1
+                skip_note = f" skipped={','.join(skipped)}" if skipped else ""
+                if not args.json:
+                    print(f"STAGED core={core_path.name} ({len(core_bytes)} B) mod={args.mod.name} ({len(mod_bytes)} B){skip_note}")
+                if args.receipt is not None:
+                    write_receipt(
+                        args.receipt,
+                        {
+                            "ts_utc": utc_now_iso(),
+                            "transport": "senser",
+                            "core": str(core_path),
+                            "core_sha256": core_sha,
+                            "mod": str(args.mod),
+                            "mod_sha256": mod_sha,
+                            "skipped_unchanged": skipped,
+                        },
+                    )
+                if args.no_hop:
+                    if args.json:
+                        print(json.dumps({"ok": True, "core": core_path.name, "core_sha256": core_sha, "mod": args.mod.name, "mod_sha256": mod_sha, "skipped": skipped, "hopped": False}, indent=2))
+                    return 0
+                st_pre, raw_pre_st = _senser_read_bytes(sess, PL_STATUS)
+                if st_pre == 0 and raw_pre_st:
+                    try:
+                        if check_warm_reboot(json.loads(raw_pre_st.decode("utf-8", errors="replace")), args.state_file) and not args.quiet:
+                            print("WARM_REBOOT_DETECTED", file=sys.stderr)
+                    except Exception:
+                        pass
+                if st_pre != 0:
+                    try:
+                        st_rec, raw_rec = _senser_read_bytes(sess, "/tmp_bt/mlv2/receipt")
+                    except Exception:
+                        st_rec, raw_rec = -1, b""
+                    sw_bin = args.usb_switch_bin or _default_usb_switch_bin(msc_pid)
+                    jit_bin = args.autoboot_jit or _default_autoboot_jit()
+                    if (
+                        not args.manual_menu
+                        and sw_bin is not None
+                        and sw_bin.is_file()
+                        and ((st_rec == 0 and b"A7M3_RAM_WATCH_READY" in raw_rec) or (jit_bin is not None and jit_bin.is_file()))
+                    ):
+                        use_watcher = st_rec == 0 and b"A7M3_RAM_WATCH_READY" in raw_rec
+                        try:
+                            sess.j_delete(senser_path("/tmp_bt/mlv2/usb_pc_remote_bin"))
+                        except Exception:
+                            pass
+                        sw_bytes = sw_bin.read_bytes()
+                        try:
+                            _senser_write_verified(sess, "/tmp_bt/mlv2/usb_pc_remote_bin", sw_bytes, "usb_pc_remote_bin")
+                        except RuntimeError as exc:
+                            print(f"usb_pc_remote_bin stage failed: {exc}", file=sys.stderr)
+                            return 1
+                        if use_watcher:
+                            sess.j_write(senser_path("/tmp_bt/mlv2/usb_switch_req"), b"a2 2\n")
+                            if not args.json:
+                                print("Triggered touchless cold-boot (a2 auto_boot -> PC Remote)...", flush=True)
+                            mode_tag = "touchless_a2"
+                        else:
+                            assert jit_bin is not None
+                            jit_bytes = jit_bin.read_bytes()
+                            from tools.research.camlink.usb_host import is_senser_enospc
+
+                            for j_attempt in range(2):
+                                try:
+                                    sess.j_set_path("/tmp/jiritsu/libJit.so")
+                                    sess.jiritsu(0x10, b"\x00\xff\x00" + jit_bytes)
+                                    break
+                                except Exception as j_exc:
+                                    if j_attempt == 0 and is_senser_enospc(j_exc):
+                                        _cleanup_senser_tmp_bt(sess)
+                                        continue
+                                    try:
+                                        sess.j_delete("/tmp/jiritsu/libJit.so")
+                                    except Exception:
+                                        pass
+                                    raise
+                            try:
+                                sess.j_delete("/tmp/jiritsu/libJit.so")
+                            except Exception:
+                                pass
+                            if not args.json:
+                                print("Triggered touchless cold-boot (libJit.so a2 auto_boot -> PC Remote)...", flush=True)
+                            mode_tag = "touchless_jit_a2"
+                        time.sleep(1.5)
+                        _close_senser_bounded(sess)
+                        sess = None
+                        ptp_found = _wait_for_usb_mode("ptp", timeout_s=max(args.wait_s, 25.0))
+                        if ptp_found is None:
+                            print("Timed out waiting for PC Remote USB enumeration.", file=sys.stderr)
+                            return 1
+                        st_hop: dict[str, Any] | None = None
+                        deadline = time.monotonic() + 6.0
+                        last_err: Exception | None = None
+                        while time.monotonic() < deadline:
+                            sess_hop = None
+                            try:
+                                sess_hop = PtpLinkSession(pid=ptp_found)
+                                r_hop = sess_hop.cmd(["status"], wait_s=1.0)
+                                if parse_cmd_reply(r_hop)[0]:
+                                    raw_st = sess_hop.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace").strip()
+                                    if raw_st:
+                                        st_hop = json.loads(raw_st)
+                                        break
+                            except Exception as exc:
+                                last_err = exc
+                            finally:
+                                if sess_hop is not None:
+                                    sess_hop.close()
+                            time.sleep(0.5)
+                        if st_hop is None:
+                            print(f"Timed out waiting for PrismLink status over PC Remote ({last_err}).", file=sys.stderr)
+                            return 1
+                        if args.json:
+                            print(json.dumps({"ok": True, "pid": f"{ptp_found:#06x}", "mode": mode_tag, "status": st_hop}, indent=2))
+                        else:
+                            print(json.dumps(st_hop, indent=2))
+                            print(f"STAGE_AND_HOP_OK pid={ptp_found:#06x} mode={mode_tag}")
+                        return 0
+                    if not args.manual_menu and (sw_bin is None or not sw_bin.is_file()):
+                        print(
+                            f"Note: usb_pc_remote_arm not present for {stage_target}; falling back to manual MENU wait.",
+                            file=sys.stderr,
+                        )
+                    print("Press MENU once on camera to load PrismLink (waiting...)...", file=(sys.stderr if args.json else sys.stdout), flush=True)
+                    deadline = time.monotonic() + args.wait_s
+                    while time.monotonic() < deadline:
+                        st_chk, _ = _senser_read_bytes(sess, PL_STATUS)
+                        if st_chk == 0:
+                            break
+                        time.sleep(0.5)
+                    else:
+                        print("Timed out waiting for PrismLink status.json.", file=sys.stderr)
+                        return 1
+                else:
+                    try:
+                        sess.j_delete(senser_path("/tmp_bt/mlv2/reload.result"))
+                    except Exception:
+                        pass
+                    r_wrl = _senser_cmd(sess, [f"reload {args.mod.name}"], wait_s=1.2)
+                    if not parse_cmd_reply(r_wrl)[0]:
+                        return _emit_reply_or_err(r_wrl, json_mode=args.json, quiet=args.quiet)
+                    rr_ok_s, rr_txt_s = _poll_reload_result_senser(sess, [args.mod.name], wait_s=3.0)
+                    if not rr_ok_s:
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "warm_reload_failed", "reload_result": rr_txt_s}, indent=2))
+                        else:
+                            print(f"Warm stage reload failed: {rr_txt_s}", file=sys.stderr)
+                        return 1
+                try:
+                    rep_sw = _senser_cmd(sess, ["usb pcremote apply"], wait_s=0.4)
+                    if not args.json and not args.quiet:
+                        print(rep_sw.strip())
+                except Exception as exc:
+                    if not args.quiet:
+                        print(f"Note: Senser reply interrupted during USB switch ({exc}).", file=sys.stderr)
+                _close_senser_bounded(sess)
+                sess = None
+                ptp_found = _wait_for_usb_mode("ptp", timeout_s=args.wait_s)
+                if ptp_found is None:
+                    print("Timed out waiting for PC Remote USB enumeration.", file=sys.stderr)
+                    return 1
+                st_hop = None
+                deadline = time.monotonic() + 6.0
+                last_err = None
+                while time.monotonic() < deadline:
+                    sess_hop = None
+                    try:
+                        sess_hop = PtpLinkSession(pid=ptp_found)
+                        r_hop = sess_hop.cmd(["status"], wait_s=1.0)
+                        if not parse_cmd_reply(r_hop)[0]:
+                            last_err = RuntimeError(r_hop.strip())
+                            time.sleep(0.35)
+                            continue
+                        st_hop = json.loads(sess_hop.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace"))
+                        if st_pre == 0 and (core_changed or not (int(st_hop.get("bus_caps", 0)) & 0x40)):
+                            sess_hop.pulse_menu()
+                            time.sleep(0.5)
+                            r_hop2 = sess_hop.cmd(["status"], wait_s=1.0)
+                            if parse_cmd_reply(r_hop2)[0]:
+                                st_hop = json.loads(sess_hop.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace"))
+                        break
+                    except Exception as exc:
+                        last_err = exc
+                        time.sleep(0.4)
+                    finally:
+                        if sess_hop is not None:
+                            sess_hop.close()
+                if st_hop is None:
+                    print(f"Timed out waiting for PrismLink status over PC Remote ({last_err}).", file=sys.stderr)
+                    return 1
+                if args.json:
+                    print(json.dumps({"ok": True, "pid": f"{ptp_found:#06x}", "mode": "warm_hop", "status": st_hop}, indent=2))
+                else:
+                    print(json.dumps(st_hop, indent=2))
+                    print(f"STAGE_AND_HOP_OK pid={ptp_found:#06x}")
+                return 0
+            if args.command == "prepare-off":
+                return _emit_reply_or_err(_senser_cmd(sess, ["prepare-off"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command == "selftest":
+                rep_st = _senser_cmd(sess, ["selftest"], wait_s=1.0)
+                ok_st, rc_st, _hint_st = parse_cmd_reply(rep_st)
+                if not ok_st:
+                    return _emit_reply_or_err(rep_st, json_mode=args.json, quiet=args.quiet)
+                if not args.quiet:
+                    print(rep_st.strip(), file=sys.stderr)
+                st_txt = _senser_read_text(sess, PL_SELFTEST)
+                if args.json:
+                    print(json.dumps({"ok": True, "rc": rc_st, "text": st_txt}, indent=2))
+                else:
+                    print(st_txt)
+                return 0
+            if args.command == "teardown":
+                pre: dict[str, Any] = {}
+                post: dict[str, Any] = {}
+                res = ""
+                try:
+                    pre_txt = _senser_read_text(sess, PL_STATUS)
+                    pre = json.loads(pre_txt)
+                except Exception as exc:
+                    pre = {"error": f"{type(exc).__name__}: {exc}"}
+                try:
+                    res = _senser_cmd(sess, ["prepare-off"], wait_s=1.5)
+                except Exception as exc:
+                    res = f"ERR_PREPARE_OFF {type(exc).__name__}: {exc}"
+                ok_po, rc_po, _hint_po = parse_cmd_reply(res)
+                try:
+                    post_txt = _senser_read_text(sess, PL_STATUS)
+                    post = json.loads(post_txt)
+                except Exception as exc:
+                    post = {"error": f"{type(exc).__name__}: {exc}"}
+                rebooted = _compare_reboot(pre, post)
+                cleaned = False
+                if ok_po or rc_po in ("ERR_TIMEOUT", "ERR_STALE_SEQ") or "error" in pre:
+                    for remote in (
+                        PL_CMD,
+                        PL_STATUS,
+                        PL_RESULTS,
+                        PL_SELFTEST,
+                        PL_EVENTS,
+                        PL_MAPS,
+                        PL_PEEK,
+                        PL_READ,
+                        PL_MODS_JSON,
+                        PL_SHOT,
+                        PL_SHOT_RAW,
+                        "/tmp_bt/prism/shot.ppm.tmp",
+                        "/tmp_bt/prism/shot.bin.tmp",
+                        "/tmp_bt/mods/PrismLink.mod",
+                        "/tmp_bt/prism_usb_debugd.elf",
+                        "/tmp_bt/mlv2/usb_pc_remote_bin",
+                        "/tmp_bt/mlv2/usb_pc_remote",
+                        "/tmp_bt/mlv2/usb_switch_req",
+                        "/tmp_bt/mlv2/reload.result",
+                        "/tmp_bt/mlv2/prism_autoboot.log",
+                        "/tmp_bt/mlv2/prism_autoboot.lock",
+                        "/tmp_bt/mlv2/usb_switch.log",
+                        "/tmp_bt/ro_page",
+                    ):
+                        try:
+                            sess.j_delete(senser_path(remote))
+                        except Exception:
+                            pass
+                    _cleanup_senser_tmp_bt(sess)
+                    cleaned = True
+                else:
+                    print(
+                        f"Warning: prepare-off returned {res.strip()!r}; skipping destructive /tmp_bt unlink.",
+                        file=sys.stderr,
+                    )
+                out_path = args.receipt or (ROOT / "artifacts" / "tests" / "prism-link-session" / f"teardown-{int(time.time())}.json")
+                _, digest = write_receipt(
+                    out_path,
+                    {
+                        "ts_utc": utc_now_iso(),
+                        "pre": pre,
+                        "post": post,
+                        "prepare_off_result": res.strip(),
+                        "tmp_bt_cleaned": cleaned,
+                        "warm_reboot_detected": rebooted,
+                    },
+                )
+                ok_td = (rebooted is False) and cleaned
+                if args.json:
+                    print(json.dumps({"ok": ok_td, "sha256": digest, "warm_reboot": rebooted, "cleaned": cleaned, "saved": str(out_path)}, indent=2))
+                else:
+                    print(f"TEARDOWN_DONE sha256={digest} warm_reboot={rebooted} cleaned={cleaned} saved={out_path}")
+                return 0 if ok_td else 1
+        finally:
+            if sess is not None:
+                _close_senser_bounded(sess)
+    print(f"Command {args.command!r} is not supported over Senser.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

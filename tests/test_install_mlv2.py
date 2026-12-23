@@ -199,6 +199,28 @@ class InstallMlv2Phase2Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Malformed mlv2.req"):
                 install_over_debugger(cam, bdir)
 
+    def test_main_returns_nonzero_when_stopped(self) -> None:
+        from contextlib import nullcontext
+        from unittest import mock
+        from tools.research import install_mlv2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = Path(tmp) / "build"
+            bdir.mkdir()
+            with (
+                mock.patch("tools.camera_debugger.connect", return_value=nullcontext(object())),
+                mock.patch.object(install_mlv2, "install_over_debugger", return_value={"stopped": "bad build"}),
+            ):
+                rc = install_mlv2.main(["--build", str(bdir), "--transport", "auto"])
+            self.assertEqual(rc, 1)
+
+            with (
+                mock.patch("tools.camera_debugger.connect", return_value=nullcontext(object())),
+                mock.patch.object(install_mlv2, "install_over_debugger", return_value={"stopped": "check only"}),
+            ):
+                rc_chk = install_mlv2.main(["--build", str(bdir), "--transport", "auto", "--check-only"])
+            self.assertEqual(rc_chk, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

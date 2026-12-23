@@ -138,6 +138,32 @@ class BootLayoutSpec:
 
 
 @dataclass(frozen=True)
+class RuntimeFidelitySpec:
+    """Verified on-device runtime constraints used by camera-faithful QEMU staging.
+
+    Per-body fields that have not yet been physically observed on that specific body
+    should remain ``None`` rather than asserting unverified parity.
+    """
+
+    tmp_bt_kib: int
+    senser_upload_mode: int | None = None
+    strict_align8: bool | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.tmp_bt_kib, bool) or not isinstance(self.tmp_bt_kib, int) or self.tmp_bt_kib <= 0:
+            raise ValueError(f"tmp_bt_kib must be a positive int, got {self.tmp_bt_kib!r}")
+        if self.senser_upload_mode is not None:
+            if (
+                isinstance(self.senser_upload_mode, bool)
+                or not isinstance(self.senser_upload_mode, int)
+                or not 0 <= self.senser_upload_mode <= 0o777
+            ):
+                raise ValueError(f"senser_upload_mode out of range: {self.senser_upload_mode!r}")
+        if self.strict_align8 is not None and not isinstance(self.strict_align8, bool):
+            raise ValueError(f"strict_align8 must be bool or None, got {self.strict_align8!r}")
+
+
+@dataclass(frozen=True)
 class TargetProfile:
     """Verified per-body invariants and the evidence that backs each claim."""
 
@@ -156,6 +182,7 @@ class TargetProfile:
     usb: UsbIdentity | None = None
     modules: Mapping[str, ModuleComponent] = field(default_factory=dict)
     boot_layout: BootLayoutSpec | None = None
+    runtime_fidelity: RuntimeFidelitySpec | None = None
     sources: Mapping[str, tuple[EvidenceRef, ...]] = field(default_factory=dict)
     boundaries: tuple[str, ...] = ()
     notes: str = ""
@@ -233,6 +260,8 @@ class TargetProfile:
             found[f"modules.{name}"] = component
         if self.boot_layout is not None:
             found["boot_layout"] = self.boot_layout
+        if self.runtime_fidelity is not None:
+            found["runtime_fidelity"] = self.runtime_fidelity
         return found
 
     def as_dict(self) -> dict[str, object]:
@@ -273,6 +302,15 @@ class TargetProfile:
                 "boot_params": self.boot_layout.boot_params,
                 "ram_banks": [list(bank) for bank in self.boot_layout.ram_banks],
                 "uart_base": self.boot_layout.uart_base,
+            },
+            "runtime_fidelity": None
+            if self.runtime_fidelity is None
+            else {
+                "tmp_bt_kib": self.runtime_fidelity.tmp_bt_kib,
+                "senser_upload_mode": None
+                if self.runtime_fidelity.senser_upload_mode is None
+                else f"{self.runtime_fidelity.senser_upload_mode:04o}",
+                "strict_align8": self.runtime_fidelity.strict_align8,
             },
             "sources": {
                 claim: [{"path": ref.path, "detail": ref.detail} for ref in refs]

@@ -1201,6 +1201,33 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         warning=_WIFISYNC_WARNING,
         default_enabled=False,
     ),
+    BuiltinModSpec(
+        id="open_gate",
+        title="Open Gate 3:2 (Tier A 4K)",
+        filename="OpenGate.mod",
+        summary="Records 4K video tagged with exact 3:2 DAR (3840x2560) and 3:2 LCD/EVF framing (no letterbox).",
+        details=(
+            "RAM-only SMOD v2 + RLC1 + 2-row SMNU build for ILCE-7C FW 2.03 (E1300005, "
+            "av-cam.bin 0c77df57..., libmpr.so 1ea528de...): 4 static sites (SyncRCCalc tbb[0] "
+            "and VphCalcPanelAutoAspectBars LCD/EVF/3:2 LCD) plus 1 libmpr.so tkhd hook. "
+            "Verified on live physical ILCE-7C FW 2.03 silicon (C0007.MP4: coded 3840x2160, "
+            "tkhd 3840x2560 = 1.5000 DAR, playback confirmed)."
+        ),
+        status="verified",
+        target_note="ILCE-7C (FW 2.03) · Camera Verified (Tier A)",
+        candidate_paths=(
+            "bundled_mods/ilce_7c_203/OpenGate.mod",
+            "mods/ilce_7c_203/OpenGate.mod",
+        ),
+        artifact_globs=("artifacts/tests/og-v3-a7c203/OpenGate.mod",),
+        exclusive_group="open_gate",
+        requires_ack=True,
+        warning=(
+            "Tier A changes aspect/DAR framing only (0 sensor/FE/VTOTAL bytes). "
+            "Turn OpenGate OFF in MENU -> Mods before power-off. HD 3:2 DAR is gated off."
+        ),
+        default_enabled=False,
+    ),
 )
 
 BUILTIN_RUNTIME_MODS_ILCE7M3: tuple[BuiltinModSpec, ...] = (

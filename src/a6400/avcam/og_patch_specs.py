@@ -311,6 +311,24 @@ TARGET_PINS: Dict[str, TargetPin] = {
             / "libmpr.so"
         ),
     ),
+    "ilce_7c_203": TargetPin(
+        name="ilce_7c_203",
+        description="ILCE-7C FW 2.03 (8.2.7.6, IMX410) Tier A 5.1K 3:2 + LCD/EVF desqueeze",
+        avcam_build_id="0c77df57",
+        avcam_sha256="0c77df5708ce672306a431ec26f4bce41765598b487402fe32eb887f3169c3b9",
+        avcam_size=17_398_676,
+        oril_pa=AVCAM_PHYS_BASE,
+        oril_data_va=0x64588400,
+        oril_data_sz=0x000CA5C4,
+        libmpr_sha256="1ea528de5f459ea96a29b76bdb0fb5e3154d92fcad9f703b8d64510e6205b3b2",
+        libmpr_ref_base=LIBMPR_REF_BASE,
+        libmpr_tkhd_hook_off=0x0085D2C4,
+        libmpr_tkhd_hook_va=LIBMPR_REF_BASE + 0x0085D2C4,
+        libmpr_tkhd_ret_va=LIBMPR_REF_BASE + 0x0085D2C4 + 12 + 1,
+        libmpr_tkhd_prologue=LIBMPR_TKHD_PROLOGUE_HEX,
+        avcam_rel_path=Path("artifacts") / "ilce7c-203" / "av-cam.bin",
+        libmpr_rel_path=Path("artifacts") / "ilce7c-203" / "libmpr.so",
+    ),
 }
 
 
@@ -1504,6 +1522,193 @@ def _patch_a_group_mask(site: PatchSite) -> int:
     raise ValueError(f"Unmapped Patch A site group: {site.group!r}")
 
 
+def _build_ilce7c_203_tier_a_entries() -> List[UnifiedPatchEntry]:
+    """Return the verified Tier A OpenGate v3 entries for ILCE-7C FW 2.03 (0c77df57).
+
+    Zero FE/sensor/VTOTAL bytes modified:
+      - SyncRCCalc tbb[0] (16:9 -> 3:2) at PA 0x03964C8E (U16 0x1B14 -> 0x1B0E)
+      - VphCalcPanelAutoAspectBars LCD (pa=1, 16:9) 16:9 -> 3:2 at PA 0x03DDEB38 (U16 0xD007 -> 0xD005)
+      - VphCalcPanelAutoAspectBars EVF (pa=0) 16:9 -> 3:2 at PA 0x03DDEB52 (U16 0xD003 -> 0xD005)
+      - VphCalcPanelAutoAspectBars 3:2 LCD (pa=2, ia=1) letterbox bypass at PA 0x03DDEB6E (U16 0xD103 -> 0xE003)
+    """
+    return [
+        UnifiedPatchEntry(
+            pa=0x03964C8E,
+            stock=0x1B14,
+            patched=0x1B0E,
+            width=2,
+            optional=0,
+            group_mask=OG_GRP_4K_5K1,
+            note="SyncRCCalc tbb[0] 16:9->3:2 redirect (ILCE-7C 2.03, 0 FE bytes)",
+        ),
+        UnifiedPatchEntry(
+            pa=0x03DDEB38,
+            stock=0xD007,
+            patched=0xD005,
+            width=2,
+            optional=0,
+            group_mask=OG_GRP_LCD_DESQUEEZE,
+            note="VphCalcPanelAutoAspectBars LCD pa=1 16:9->3:2 (ILCE-7C 2.03)",
+        ),
+        UnifiedPatchEntry(
+            pa=0x03DDEB52,
+            stock=0xD003,
+            patched=0xD005,
+            width=2,
+            optional=0,
+            group_mask=OG_GRP_LCD_DESQUEEZE,
+            note="VphCalcPanelAutoAspectBars EVF pa=0 16:9->3:2 (ILCE-7C 2.03)",
+        ),
+        UnifiedPatchEntry(
+            pa=0x03DDEB6E,
+            stock=0xD103,
+            patched=0xE003,
+            width=2,
+            optional=0,
+            group_mask=OG_GRP_LCD_DESQUEEZE,
+            note="VphCalcPanelAutoAspectBars 3:2 LCD pa=2 ia=1 bypass letterbox (ILCE-7C 2.03)",
+        ),
+    ]
+
+
+ILCE7C_203_FE_REC_0A_VA = 0x63E7D06C
+ILCE7C_203_FE_REC_19_VA = 0x63E8246C
+ILCE7C_203_TIER_C_DY = 624
+ILCE7C_203_TIER_C_VSTEP_STOCK = 5818
+ILCE7C_203_TIER_C_VSTEP_6K = 6888
+
+# (val_va, mmio_reg, stock_u32, patched_u32) on DFE descriptor 0x645e2f80
+ILCE7C_203_DFE_TIER_C_U32_SITES: Tuple[Tuple[int, int, int, int], ...] = (
+    # Ifmt1 (13 sites, descriptor +0x00 = 0x63e86318)
+    (0x63E8632C, 0xFC0A1420, 0x035A0D71, 0x035A0FE1),
+    (0x63E86344, 0xFC0A1434, 0x02FB0D71, 0x02FB0FE1),
+    (0x63E86354, 0xFC0A143C, 0x02C60D6C, 0x02C60FDC),
+    (0x63E86384, 0xFC0A1454, 0x02FB0D61, 0x02FB0FD1),
+    (0x63E863CC, 0xFC0A1D14, 0x01440101, 0x000C0101),
+    (0x63E863D4, 0xFC0A1D20, 0x0D710000, 0x0FE10000),
+    (0x63E86404, 0xFC0A1D44, 0x0D3F0000, 0x0FAF0000),
+    (0x63E8641C, 0xFC0A1D50, 0x0D710000, 0x0FE10000),
+    (0x63E8644C, 0xFC0A1D74, 0x0D3F0000, 0x0FAF0000),
+    (0x63E8648C, 0xFC0A1E74, 0x0D710000, 0x0FE10000),
+    (0x63E864B4, 0xFC0A1E88, 0x02FB0D3F, 0x02FB0FAF),
+    (0x63E864C4, 0xFC0A1E90, 0x0D710000, 0x0FE10000),
+    (0x63E8653C, 0xFC0A1ECC, 0x02FB0D3F, 0x02FB0FAF),
+    # Ifmt2 (13 mirror sites, descriptor +0x04 = 0x63e8711c)
+    (0x63E87130, 0xFC0A2420, 0x03910D71, 0x03910FE1),
+    (0x63E87148, 0xFC0A2434, 0x03320D71, 0x03320FE1),
+    (0x63E87158, 0xFC0A243C, 0x03320D6C, 0x03320FDC),
+    (0x63E87188, 0xFC0A2454, 0x032A0D61, 0x032A0FD1),
+    (0x63E871D0, 0xFC0A2D14, 0x01440101, 0x000C0101),
+    (0x63E871D8, 0xFC0A2D20, 0x0D710000, 0x0FE10000),
+    (0x63E87208, 0xFC0A2D44, 0x0D3F0000, 0x0FAF0000),
+    (0x63E87220, 0xFC0A2D50, 0x0D710000, 0x0FE10000),
+    (0x63E87250, 0xFC0A2D74, 0x0D3F0000, 0x0FAF0000),
+    (0x63E87290, 0xFC0A2E74, 0x0D710000, 0x0FE10000),
+    (0x63E872B8, 0xFC0A2E88, 0x032A0D3F, 0x032A0FAF),
+    (0x63E872C8, 0xFC0A2E90, 0x0D710000, 0x0FE10000),
+    (0x63E87340, 0xFC0A2ECC, 0x032A0D3F, 0x032A0FAF),
+    # DFE_D6 (3 sites, descriptor +0x0C = 0x63e86bc4)
+    (0x63E86BD8, 0xFC0AD620, 0x02F80D6C, 0x02F80FDC),
+    (0x63E86BE8, 0xFC0AD62C, 0x02F70D6C, 0x02F70FDC),
+    (0x63E86BF8, 0xFC0AD63C, 0x3FFE0D62, 0x3FFE0FD2),
+    # DFE_70 (1 site, descriptor +0x20 = 0x63e8a290: 760*3426 -> 760*4050)
+    (0x63E8A2AC, 0xFC0A7018, 0x0027BAF0, 0x002EF770),
+    # DFE_15 (2 sites, descriptor +0x30 = 0x63e8a558: 3436 -> 4060)
+    (0x63E8A574, 0xFC0A1520, 0x03360D6C, 0x03360FDC),
+    (0x63E8A5EC, 0xFC0A1564, 0x0D6C0000, 0x0FDC0000),
+)
+
+# Pipe-height U16 descriptors on 0x645e2f80 (+0x44 left, +0x48 right, +0x54 full)
+ILCE7C_203_DFE_PIPE_H_SITES: Tuple[Tuple[int, int, int, str], ...] = (
+    (0x63E8AFA4, 3437, 4061, "DFE descriptor +0x44 left-pipe height 3437->4061 (ILCE-7C 2.03)"),
+    (0x63E8BD54, 3437, 4061, "DFE descriptor +0x48 right-pipe height 3437->4061 (ILCE-7C 2.03)"),
+    (0x63E8C49C, 3437, 4061, "DFE descriptor +0x54 full-width height 3437->4061 (ILCE-7C 2.03)"),
+)
+
+# FUN_63bbc330 movw #0x1296 -> #0x1496 VTOTAL sites (split into aligned U16 halves)
+ILCE7C_203_VTOTAL_MOVW_SITES: Tuple[Tuple[int, int, int, str], ...] = (
+    (0x63BBC774, 0xF241, 0x1296, "FUN_63bbc330 VTOTAL mode 4 movw r1,#0x1296->#0x1496"),
+    (0x63BBC7A4, 0xF241, 0x1296, "FUN_63bbc330 VTOTAL mode 5 movw r1,#0x1296->#0x1496"),
+    (0x63BBC81C, 0xF241, 0x1296, "FUN_63bbc330 VTOTAL default movw ip,#0x1296->#0x1496"),
+)
+
+
+def _encode_thumb2_movw_hw2(rd: int, imm16: int) -> int:
+    imm3 = (imm16 >> 8) & 7
+    imm8 = imm16 & 0xFF
+    return (imm3 << 12) | (rd << 8) | imm8
+
+
+def _build_ilce7c_203_tier_c_entries(image: bytes) -> List[UnifiedPatchEntry]:
+    """Return the 168-site opt-in Tier C 6K Full-Gate entries for ILCE-7C FW 2.03 (OG_GRP_4K_6K)."""
+    av_base = 0x635C6000
+    entries: List[UnifiedPatchEntry] = []
+
+    for rec_label, rec_va in (("FE_REC_0A", ILCE7C_203_FE_REC_0A_VA), ("FE_REC_19", ILCE7C_203_FE_REC_19_VA)):
+        rec_off = rec_va - av_base
+        for d in FE_ALL_OFFSETS:
+            if d == 0x0FA:
+                continue  # IMX410 has +0x0FA == 0
+            stock_val = struct.unpack_from("<H", image, rec_off + d)[0]
+            patched_val = _compute_fe_value(d, stock_val, ILCE7C_203_TIER_C_DY)
+            entries.append(
+                UnifiedPatchEntry(
+                    pa=(rec_va + d) - AVCAM_PHYS_DELTA,
+                    stock=stock_val,
+                    patched=patched_val,
+                    width=2,
+                    optional=0,
+                    group_mask=OG_GRP_4K_6K,
+                    note=f"{rec_label}+0x{d:03x} {stock_val}->{patched_val} (ILCE-7C 2.03 Tier C)",
+                )
+            )
+
+    for val_va, reg, stock_u32, patched_u32 in ILCE7C_203_DFE_TIER_C_U32_SITES:
+        entries.append(
+            UnifiedPatchEntry(
+                pa=val_va - AVCAM_PHYS_DELTA,
+                stock=stock_u32,
+                patched=patched_u32,
+                width=4,
+                optional=0,
+                group_mask=OG_GRP_4K_6K,
+                note=f"DFE 0x{reg:08x} 0x{stock_u32:08x}->0x{patched_u32:08x} (ILCE-7C 2.03 Tier C)",
+            )
+        )
+
+    for va, stock_u16, patched_u16, note in ILCE7C_203_DFE_PIPE_H_SITES:
+        entries.append(
+            UnifiedPatchEntry(
+                pa=va - AVCAM_PHYS_DELTA,
+                stock=stock_u16,
+                patched=patched_u16,
+                width=2,
+                optional=0,
+                group_mask=OG_GRP_4K_6K,
+                note=note,
+            )
+        )
+
+    # Note: movw #0x1296 -> #0x1496 only changes hw2 (imm3: 2 -> 4), keeping hw1 (0xF241) identical!
+    for va, _hw1, _stk, note in ILCE7C_203_VTOTAL_MOVW_SITES:
+        rd = 12 if va == 0x63BBC81C else 1
+        stk_hw2 = _encode_thumb2_movw_hw2(rd, 0x1296)
+        pat_hw2 = _encode_thumb2_movw_hw2(rd, 0x1496)
+        entries.append(
+            UnifiedPatchEntry(
+                pa=(va + 2) - AVCAM_PHYS_DELTA,
+                stock=stk_hw2,
+                patched=pat_hw2,
+                width=2,
+                optional=0,
+                group_mask=OG_GRP_4K_6K,
+                note=note,
+            )
+        )
+
+    return entries
+
+
 def build_unified_entries(
     target: str,
     *,
@@ -1514,9 +1719,25 @@ def build_unified_entries(
     translator=None,
     verify_libmpr: bool = True,
     libmpr_bytes: Optional[bytes] = None,
+    include_tier_c: bool = False,
 ) -> Tuple[UnifiedPatchEntry, ...]:
     """Build and fail-closed verify the unified OpenGate v3 scalar patch table for ``target``."""
     get_target_pin(target)
+
+    if target == "ilce_7c_203":
+        if target_image is None:
+            target_image = (PROJECT_ROOT / TARGET_PINS["ilce_7c_203"].avcam_rel_path).read_bytes()
+        verify_oril_for_target(target_image, "ilce_7c_203")
+        raw_7c = list(_build_ilce7c_203_tier_a_entries())
+        if include_tier_c:
+            raw_7c.extend(_build_ilce7c_203_tier_c_entries(target_image))
+        final_entries = _merge_and_validate_entries(raw_7c)
+        verify_unified_entries_against_image(final_entries, target_image, "ilce_7c_203")
+        if verify_libmpr:
+            if libmpr_bytes is None:
+                libmpr_bytes = (PROJECT_ROOT / TARGET_PINS["ilce_7c_203"].libmpr_rel_path).read_bytes()
+            verify_libmpr_for_target(libmpr_bytes, "ilce_7c_203")
+        return final_entries
 
     if dd8f_image is None:
         dd8f_image = resolve_target_avcam_path("ilce_6400").read_bytes()
@@ -1628,6 +1849,7 @@ def export_c_header(
     translator=None,
     verify_libmpr: bool = True,
     libmpr_bytes: Optional[bytes] = None,
+    include_tier_c: bool = False,
 ) -> str:
     """Generate a deterministic, self-contained OpenGate v3 C header for ``target``."""
     pin = get_target_pin(target)
@@ -1640,6 +1862,7 @@ def export_c_header(
         translator=translator,
         verify_libmpr=verify_libmpr,
         libmpr_bytes=libmpr_bytes,
+        include_tier_c=include_tier_c,
     )
 
     cnt_4k_6k = sum(1 for e in entries if e.group_mask & OG_GRP_4K_6K)
@@ -1759,6 +1982,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_hdr.add_argument("--out", type=Path, required=True, help="Output .h path")
     p_hdr.add_argument("--no-bss", action="store_true", help="Exclude runtime .bss slots")
     p_hdr.add_argument("--skip-libmpr-verify", action="store_true", help="Skip local libmpr.so verification")
+    p_hdr.add_argument("--include-tier-c", action="store_true", help="Include opt-in Tier C 6K entries (ilce_7c_203)")
 
     args = parser.parse_args(argv)
     if args.cmd == "export-c-header":
@@ -1767,6 +1991,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             out_path=args.out,
             include_bss=not args.no_bss,
             verify_libmpr=not args.skip_libmpr_verify,
+            include_tier_c=args.include_tier_c,
         )
         return 0
     return 2

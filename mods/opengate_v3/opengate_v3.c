@@ -28,7 +28,11 @@
  */
 #include <stdint.h>
 
-#ifdef TARGET_ILCE6400_8257
+#if defined(TARGET_ILCE7C_203_TIERC)
+#include "generated_tables_ilce_7c_203_tierc.h"
+#elif defined(TARGET_ILCE7C_203)
+#include "generated_tables_ilce_7c_203.h"
+#elif defined(TARGET_ILCE6400_8257)
 #include "generated_tables_ilce_6400_8257.h"
 #else
 #include "generated_tables_ilce_6400.h"
@@ -281,23 +285,49 @@ static char write_phys(long fd, uint32_t pa, uint8_t width, uint32_t exp_v, uint
 
 static uint32_t compute_want_mask(volatile ogv3_state_t *st, uint32_t *dar_4k, uint32_t *dar_hd) {
     uint8_t c_4k = st->cfg[0];
+#if defined(TARGET_ILCE7C_203) || defined(TARGET_ILCE7C_203_TIERC)
+    /* Tier A / Tier C SMNU exposes 2 rows: cfg[0]=4K Gate, cfg[1]=3/2 DAR.
+     * On TARGET_ILCE7C_203_TIERC: 0=5.1K OpenGate (Tier A), 1=6K Full (Tier C), 2=OFF. */
+    uint8_t c_hd = CFG_HD_OFF;
+    uint8_t c_tim = CFG_TIM_STK;
+    uint8_t c_out = st->cfg[1];
+#else
     uint8_t c_hd = st->cfg[1];
     uint8_t c_tim = st->cfg[2];
     uint8_t c_out = st->cfg[3];
+#endif
 
     uint32_t mask = 0u;
+#if defined(TARGET_ILCE7C_203_TIERC)
+    if (c_4k == 0u) {
+        mask |= OG_GRP_4K_5K1 | OG_GRP_LCD_DESQUEEZE;
+    } else if (c_4k == 1u) {
+        mask |= OG_GRP_4K_6K | OG_GRP_4K_5K1 | OG_GRP_LCD_DESQUEEZE;
+    }
+#else
     if (c_4k == CFG_4K_5K1) {
         mask |= OG_GRP_4K_5K1;
     }
+#endif
 
     if (c_hd == CFG_HD_M10) {
+#if OG_PATCH_COUNT_HD_M10_CORE > 0
         mask |= OG_HD_M10_MASK;
         if (c_tim == CFG_TIM_24P) {
             mask |= OG_GRP_HD_M10_24P_TIME;
         } else if (c_tim == CFG_TIM_25P) {
             mask |= OG_GRP_HD_M10_25P_TIME;
         }
+#else
+        (void)c_tim;
+#endif
     }
+
+#ifdef TARGET_ILCE7C_203
+    if (c_4k == CFG_4K_5K1) {
+        mask |= OG_GRP_LCD_DESQUEEZE;
+    }
+#endif
 
     /* OG_GRP_HD_SYNCRCCALC (0x0392F93E: 0xD01E -> 0xBF00) overwrites [r4+0xCC..0xD2]
      * with full 3912x2376 after SyncRCCalc computes the 3:2 crop, defeating 4K 5.1K OpenGate.
@@ -307,8 +337,16 @@ static uint32_t compute_want_mask(volatile ogv3_state_t *st, uint32_t *dar_4k, u
         mask &= ~OG_GRP_HD_SYNCRCCALC;
     }
 
+#if defined(TARGET_ILCE7C_203_TIERC)
+    uint32_t gate_4k_on = (c_4k == 0u || c_4k == 1u) ? 1u : 0u;
+#else
     uint32_t gate_4k_on = (c_4k == CFG_4K_5K1) ? 1u : 0u;
+#endif
+#if OG_PATCH_COUNT_HD_M10_CORE > 0
     uint32_t gate_hd_on = (c_hd == CFG_HD_M10) ? 1u : 0u;
+#else
+    uint32_t gate_hd_on = 0u;
+#endif
 
     uint32_t dar_on = (c_out == CFG_DAR_ON) ? 1u : 0u;
 

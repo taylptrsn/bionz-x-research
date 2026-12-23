@@ -37,6 +37,8 @@ REMOTE_PATH = "/tmp_bt/ro_page"
 
 def gate(pa: int, go_ahead: bool = False) -> Verdict:
     """Policy gate for one page-aligned /dev/mem read with a SIGBUS-catching reader."""
+    if pa < 0 or pa > 0xFFFFFFFF:
+        raise PermissionError(f"FORBIDDEN PA {pa:#x}: out of 32-bit range")
     v = classify(pa, PAGE, method="mmap", catching=True)
     if v.level == "ALLOWED" or (v.level == "GO" and go_ahead):
         return v

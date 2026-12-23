@@ -3,10 +3,41 @@
 import argparse
 import hashlib
 import io
+import re
 import tarfile
 from pathlib import Path
 
 from project_paths import PROJECT_ROOT
+
+
+_PRISM_AUTOBOOT_BLOCK = """
+# Opt-in touchless Prism Link cold-boot hook (active only when PRISM_AUTOBOOT flag exists
+# on SD and /tmp_bt/mlv2/usb_pc_remote_bin has been staged on-device).
+_pb_sd=""
+for _cand in /mnt/mmca1/PRISM_AUTOBOOT /mnt/sd/PRISM_AUTOBOOT; do
+    if [ -f "$_cand" ]; then _pb_sd="$_cand"; break; fi
+done
+if [ -f /tmp_bt/mlv2/prism_autoboot_en ] || [ -n "$_pb_sd" ]; then
+    if [ -f /tmp_bt/mlv2/usb_pc_remote_bin ]; then
+        "$bb" chmod 700 /tmp_bt/mlv2/usb_pc_remote_bin 2>/dev/null || true
+        if /tmp_bt/mlv2/usb_pc_remote_bin install-a2 >/tmp_bt/mlv2/prism_autoboot.log 2>&1; then
+            : > /tmp_bt/mlv2/usb_pc_remote
+            _pb_i=0; while [ "$_pb_i" -lt 20 ] && [ ! -f /tmp_bt/mlv2/prism_ab_rdy ]; do "$bb" sleep 0.1; _pb_i=$((_pb_i+1)); done
+            : > /tmp_bt/mlv2/usb_pc_remote_discon
+            "$bb" sleep 1
+            : > /tmp_bt/mlv2/usb_pc_remote_go
+            "$bb" sleep 1
+            : > /tmp_bt/mlv2/auto_boot
+            : > /tmp_bt/mlv2/usb_pc_remote_reconn
+            _pb_i=0; while [ "$_pb_i" -lt 30 ] && [ ! -f /tmp_bt/prism/status.json ]; do "$bb" sleep 0.1; _pb_i=$((_pb_i+1)); done
+            "$bb" rm -f /tmp_bt/mlv2/usb_pc_remote /tmp_bt/mlv2/usb_pc_remote_discon /tmp_bt/mlv2/usb_pc_remote_go /tmp_bt/mlv2/usb_pc_remote_reconn /tmp_bt/mlv2/auto_boot 2>/dev/null || true
+            /tmp_bt/mlv2/usb_pc_remote_bin restore-ev >>/tmp_bt/mlv2/prism_autoboot.log 2>&1 || true
+        else
+            "$bb" rm -f /tmp_bt/mlv2/usb_pc_remote /tmp_bt/mlv2/usb_pc_remote_discon /tmp_bt/mlv2/usb_pc_remote_go /tmp_bt/mlv2/usb_pc_remote_reconn /tmp_bt/mlv2/auto_boot 2>/dev/null || true
+        fi
+    fi
+fi
+"""
 
 
 def build_mlv2_sd_package(
@@ -15,19 +46,17 @@ def build_mlv2_sd_package(
     target: str = "ilce_6400",
     include_arrivederci: bool = False,
     slim: bool = False,
+    auto_boot_prism: bool = False,
     mods: list[Path] | None = None,
     dirs: list[Path] | None = None,
     card_out: Path | None = None,
     script_out: Path | None = None,
 ) -> dict[str, object]:
-    norm_target = {
-        "a6100": "ilce_6100",
-        "a7c": "ilce_7c",
-        "a7c_203": "ilce_7c_203",
-        "a7m3": "ilce_7m3",
-        "a7rm3a": "ilce_7rm3a",
-        "zve10": "zv_e10",
-    }.get(target, target)
+    from tools.research.camlink.gates import check_mod_allowed
+    from tools.research.camlink.usb_host import normalize_target_id
+
+    raw_norm = target.strip().lower().replace("-", "_")
+    norm_target = "ilce_7c_203" if raw_norm in ("a7c_203", "ilce_7c_203") else normalize_target_id(raw_norm)
     if norm_target not in ("ilce_6400", "ilce_6400a", "ilce_6100", "ilce_7c", "ilce_7c_203", "ilce_7m3", "ilce_7rm3a", "ilce_7rm4a", "zv_e10"):
         raise ValueError(f"Unsupported SD package target: {target!r}")
 
@@ -42,20 +71,21 @@ def build_mlv2_sd_package(
     mod_list = list(mods or [])
     dir_list = list(dirs or [])
     for mod_path in mod_list:
-        if mod_path.name == "SubmenuTest.mod":
-            raise ValueError("Refusing to package Unicorn-only fixture SubmenuTest.mod for camera use (E0846)")
+        check_mod_allowed(mod_path)
     if mod_list:
         from src.a6400.mod_manager.catalog import resolve_required_mod_paths
 
         mod_list, _auto_deps = resolve_required_mod_paths(mod_list, target_id=norm_target)
+        for mod_path in mod_list:
+            check_mod_allowed(mod_path)
     if mod_list or dir_list or slim:
         for mod_path in mod_list:
             members[mod_path.name] = mod_path.read_bytes()
         for dir_path in dir_list:
             for item in sorted(dir_path.iterdir()):
                 if item.is_file():
-                    if item.name == "SubmenuTest.mod":
-                        raise ValueError("Refusing to package Unicorn-only fixture SubmenuTest.mod for camera use (E0846)")
+                    if item.suffix == ".mod":
+                        check_mod_allowed(item)
                     members[f"{dir_path.name}/{item.name}"] = item.read_bytes()
     elif norm_target == "ilce_7rm4a":
         # No released mods for this body yet (E0828): the build's three hookless demo mods.
@@ -69,12 +99,13 @@ def build_mlv2_sd_package(
             "ilce_7c_203": "mods/ilce_7c_203",
             "ilce_7m3": "mods/ilce_7m3",
         }[norm_target]
-        excluded = {"UsbStreamingTest.mod"}
+        excluded = {"UsbStreamingTest.mod", "SubmenuTest.mod"}
         if not include_arrivederci:
             excluded.add("Arrivederci.mod")
         for mod_path in sorted(mod_dir.glob("*.mod"), key=lambda p: p.name):
             if mod_path.name in excluded:
                 continue
+            check_mod_allowed(mod_path)
             members[mod_path.name] = mod_path.read_bytes()
     else:
         touch = PROJECT_ROOT / "mods/menu_touch_full/MenuTouchFull.mod"
@@ -119,6 +150,16 @@ def build_mlv2_sd_package(
     # ILCE-6400 FW 2.00 (8.2.6.0) ships BusyBox v1.13.4 which has sha1sum (no sha256sum).
     script_digest = hashlib.sha1(payload).hexdigest() if norm_target == "ilce_6400" else digest
     script_text = f"{header}\nset -- {script_digest}\n{body}"
+    if auto_boot_prism:
+        m = re.search(r"^echo (?:MLV2|A7M3|A7RM4A)_SD_INSTALLED$", script_text, re.MULTILINE)
+        if m is None:
+            raise ValueError(f"SD boot template {sh_template} missing *_SD_INSTALLED insertion marker")
+        script_text = (
+            script_text[: m.end()]
+            + "\n"
+            + _PRISM_AUTOBOOT_BLOCK.strip("\n")
+            + script_text[m.end() :]
+        )
 
     dest_tar = card_out if card_out is not None else (build / "card/MLV2.TAR")
     dest_sh = script_out if script_out is not None else (build / "companion/mlv2_sd_boot.sh")
@@ -143,7 +184,13 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument(
         "--target",
-        choices=("ilce_6400", "ilce_6400a", "ilce_6100", "a6100", "ilce_7c", "a7c", "ilce_7c_203", "a7c_203", "ilce_7m3", "a7m3", "ilce_7rm4a"),
+        choices=(
+            "ilce_6400", "a6400", "ilce_6400a", "a6400a", "ilce_6100", "a6100",
+            "ilce_7c", "a7c", "ilce_7c_203", "a7c_203",
+            "ilce_7m3", "a7m3", "a7iii",
+            "ilce_7rm3a", "a7rm3a", "ilce_7rm4a", "a7rm4a",
+            "zv_e10", "zve10",
+        ),
         default="ilce_6400",
     )
     parser.add_argument(
@@ -170,12 +217,18 @@ def main(argv: list[str] | None = None):
         default=[],
         help="Extra directory (e.g. sabin, grain) to include at archive root",
     )
+    parser.add_argument(
+        "--auto-boot-prism",
+        action="store_true",
+        help="Opt-in: append flag-gated touchless Prism Link cold-boot block to mlv2_sd_boot.sh (default: off).",
+    )
     args = parser.parse_args(argv)
     res = build_mlv2_sd_package(
         args.build,
         target=args.target,
         include_arrivederci=args.include_arrivederci,
         slim=args.slim,
+        auto_boot_prism=args.auto_boot_prism,
         mods=args.mod,
         dirs=args.dir,
     )

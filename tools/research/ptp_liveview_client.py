@@ -441,30 +441,19 @@ def _usb_clear_endpoints(udev, drv, ep_intr=None):
             pass
 
 
-KNOWN_PC_REMOTE_PIDS = (0x0D2B, 0x0CAA, 0x0C34, 0x0D9F)
-
-_TARGET_ALIASES = {
-    "a6400": "ilce_6400",
-    "a6400_8257": "ilce_6400",
-    "a6400a": "ilce_6400a",
-    "a6100": "ilce_6100",
-    "a7c": "ilce_7c",
-    "a7c_203": "ilce_7c",
-    "ilce_7c_203": "ilce_7c",
-    "a7m3": "ilce_7m3",
-    "a7m3_404": "ilce_7m3",
-    "a7iii": "ilce_7m3",
-    "a7rm4a": "ilce_7rm4a",
-    "zve10": "zv_e10",
-    "zv-e10": "zv_e10",
-}
+try:
+    from tools.research.camlink.usb_host import known_pc_remote_pids as _known_pc_remote_pids, normalize_target_id as _norm_tid
+    KNOWN_PC_REMOTE_PIDS = _known_pc_remote_pids()
+except Exception:
+    KNOWN_PC_REMOTE_PIDS = (0x0D2B, 0x0CAA, 0x0C34, 0x0D9F, 0x0C93, 0x0D9A)
+    _norm_tid = None
 
 
 def resolve_pc_remote_pid(target: Optional[str] = None) -> Optional[int]:
     """Resolve a body's observed PC Remote USB PID from src/a6400/targets/."""
     if not target:
         return None
-    norm = _TARGET_ALIASES.get(target.lower(), target.lower())
+    norm = _norm_tid(target) if _norm_tid is not None else target.lower()
     try:
         from src.a6400.targets import get_profile
         prof = get_profile(norm)
@@ -498,13 +487,9 @@ def _find_libusb_pc_remote_devices(usb_core, vid: int, pid: Optional[int]):
 
 
 def _detach_linux_kernel_driver(dev) -> None:
-    if not sys.platform.startswith("linux"):
-        return
-    try:
-        if dev.is_kernel_driver_active(0):
-            dev.detach_kernel_driver(0)
-    except Exception:
-        pass
+    from tools.research.camlink.usb_host import detach_linux_kernel_driver
+
+    detach_linux_kernel_driver(dev, interfaces=(0,))
 
 
 class SonyLibusbPTPLiveView:
@@ -533,6 +518,10 @@ class SonyLibusbPTPLiveView:
         from pmca.usb.driver.generic import MtpDriver
         from pmca.usb.driver.generic.libusb import UsbBackend
 
+        from tools.research.camlink.usb_host import reclaim_macos_ptp
+
+        if sys.platform == "darwin":
+            reclaim_macos_ptp()
         devices = _find_libusb_pc_remote_devices(usb.core, self.vid, self.pid)
         if not devices:
             pid_desc = f"{self.pid:04x}" if self.pid is not None else "auto"
@@ -554,7 +543,16 @@ class SonyLibusbPTPLiveView:
                     break
         except Exception:
             self.ep_intr = None
-        self.drv = MtpDriver(UsbBackend(self.udev))
+        try:
+            self.drv = MtpDriver(UsbBackend(self.udev))
+        except Exception as exc:
+            if sys.platform == "darwin" and (
+                getattr(exc, "errno", None) == 13 or "access denied" in str(exc).lower()
+            ):
+                reclaim_macos_ptp()
+                self.drv = MtpDriver(UsbBackend(self.udev))
+            else:
+                raise
 
         def _do_handshake():
             rc = self.drv.sendCommand(PTP_OC_OpenSession, [1])
@@ -635,6 +633,7 @@ class SonyLibusbPTPLiveView:
                             f"USB port reset did not re-enumerate {self.vid:04x}:{self.pid:04x} within 8s"
                         )
                     self.udev = new_dev
+                    _detach_linux_kernel_driver(self.udev)
                     try:
                         import usb.util as _uu
                         _uu.claim_interface(self.udev, 0)
@@ -1077,7 +1076,8 @@ def main():
     global latest_frame, stream_active
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', choices=['ptp', 'uvc'], default='ptp', help='Video source: ptp (PC Remote) or uvc (USB Video Class)')
-    parser.add_argument('--camera-index', type=int, default=None, help='UVC device index for --source uvc (default auto-detect)')
+    parser.add_argument('--backend', choices=['auto', 'wpd', 'libusb'], default='auto', help='PTP backend (default: auto selects WPD on Windows, libusb on macOS/Linux)')
+    parser.add_argument('--camera-index', type=int, default=None, help='UVC/PTP device index (default auto-detect)')
     parser.add_argument('--wpd-device-id', default=None,
                         help='select a specific WPD DeviceID substring (composite MI_00 support, E0355)')
     parser.add_argument('--serve', action='store_true', help='Start HTTP MJPEG / WebGL2 streaming server')
@@ -1091,7 +1091,8 @@ def main():
         client = UvcLiveView(device_index=args.camera_index, auto_launch=not args.no_auto_deploy)
         camera_state['mode'] = "UVC Stream"
     else:
-        client = SonyWpdPTPLiveView()
+        use_libusb = args.backend == 'libusb' or (args.backend == 'auto' and sys.platform != 'win32')
+        client = SonyLibusbPTPLiveView() if use_libusb else SonyWpdPTPLiveView()
 
     try:
         if args.source == 'ptp':

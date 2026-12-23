@@ -21,7 +21,6 @@ from typing import Any
 
 from src.a6400.mod_manager.camera_service import TARGET_MLV2_LAYOUTS
 from src.a6400.mod_manager.catalog import resolve_required_mod_paths
-from src.a6400.mod_manager.smod import parse_smod
 from tools.camera_transport import (
     parse_mlv2_request,
     push_atomic,
@@ -83,7 +82,16 @@ def install_over_debugger(
 ) -> dict[str, Any]:
     """Run the multi-body RAM-only ``mlv2`` install/sync flow over ``dbg``."""
     info = json.loads((build_dir / "build.json").read_text(encoding="utf-8"))
-    resolved_target = target_id or str(info.get("target") or "ilce_6400")
+    inferred_target: str | None = None
+    if target_id is None and not info.get("target"):
+        try:
+            from tools.research.camlink.usb_host import detect_sony_usb, infer_target_for_usb_pid
+
+            _k, _pid = detect_sony_usb()
+            inferred_target = infer_target_for_usb_pid(_pid)
+        except Exception:
+            inferred_target = None
+    resolved_target = target_id or str(info.get("target") or inferred_target or "ilce_6400")
     if resolved_target not in TARGET_MLV2_LAYOUTS:
         raise ValueError(
             f"Unsupported mlv2 target {resolved_target!r}; known: {sorted(TARGET_MLV2_LAYOUTS)}"
@@ -91,30 +99,18 @@ def install_over_debugger(
     core = (build_dir / "core.bin").read_bytes()
     req = (build_dir / "mlv2.req").read_bytes()
     guard = (build_dir / "mlv2_guard_arm").read_bytes()
+    from tools.research.camlink.gates import check_core_gate, check_mod_allowed
+
     for m in (mods or []):
-        if m.name == "SubmenuTest.mod":
-            raise ValueError(
-                "Refusing to install SubmenuTest.mod (triggers known NULL-deref crash on camera; E0846)"
-            )
+        check_mod_allowed(m)
     auto_deps: list[tuple[str, Path]] = []
     if mods:
         mods, auto_deps = resolve_required_mod_paths(list(mods), target_id=resolved_target)
-    tgt1_capable = b"oril_id" in core
-    excl_capable = (b"EXC1" in core) or (tgt1_capable and b"ctx_v4_migrated" in core)
-    aux_capable = b"tgt_aux_nomatch" in core
-    bus_capable = b"BUS1" in core
     for m in (mods or []):
+        check_mod_allowed(m)
         m_bytes = m.read_bytes()
         if len(m_bytes) >= 68 and m_bytes[:4] == b"SMOD":
-            smod_info = parse_smod(m_bytes, filename=m.name)
-            if smod_info.has_targets and not tgt1_capable:
-                raise SystemExit(f"{m.name} requires a TGT1-capable core.bin (oril_id)")
-            if smod_info.has_excl and not excl_capable:
-                raise SystemExit(f"{m.name} requires an EXC1-capable core.bin (EXC1/ctx_v4_migrated)")
-            if any(aux for _b8, _bc, aux in smod_info.target_orils) and not aux_capable:
-                raise SystemExit(f"{m.name} requires a TGT1-aux-capable core.bin (tgt_aux_nomatch)")
-            if smod_info.has_bus and not bus_capable:
-                raise SystemExit(f"{m.name} requires a BUS1-capable core.bin (BUS1)")
+            check_core_gate(m, core, target=resolved_target)
     if sha(core) != info["core"]["sha256"] or sha(req) != info["request"]["sha256"]:
         raise ValueError("build.json does not match core.bin / mlv2.req")
 
@@ -253,34 +249,64 @@ def install_over_debugger(
     return R
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
+def main(argv: list[str] | None = None) -> int:
+    import sys
+
+    ap = argparse.ArgumentParser(description="Install or verify Mod Loader v2 (RAM-only) over the native USB debugger.")
     ap.add_argument("--build", required=True, type=Path)
-    ap.add_argument("--target", default=None, help="target id (default: from build.json or ilce_6400)")
+    ap.add_argument("--target", default=None, help="target id (default: from build.json, USB PID, or ilce_6400)")
     ap.add_argument("--pid", type=int, default=None, help="explicit im.elf PID (default: auto-detect)")
     ap.add_argument("--mod", action="append", type=Path, default=[])
     ap.add_argument("--check-only", action="store_true")
     ap.add_argument(
         "--transport",
         choices=("auto", "extcmd", "winusb", "tcp", "qemu"),
-        default="extcmd",
-        help="debugger transport (default: extcmd)",
+        default="auto",
+        help="debugger transport (default: auto)",
     )
     ap.add_argument("--host", default=None, help="camera IP for --transport tcp")
     ap.add_argument("--port", type=int, default=4640, help="TCP port for --transport tcp (default: 4640)")
-    a = ap.parse_args()
+    ap.add_argument("--socket", default=None, help="QEMU unix socket path for --transport qemu")
+    ap.add_argument("--out", type=Path, default=None, help="Explicit JSON receipt output path")
+    ap.add_argument("-q", "--quiet", action="store_true", help="Suppress non-JSON progress chatter on stderr")
+    a = ap.parse_args(argv)
 
     from tools.camera_debugger import connect
+    from tools.research.camlink.receipts import atomic_write_text
 
-    with connect(a.transport, host=a.host, port=a.port) as d:
-        R = install_over_debugger(
-            d, a.build, target_id=a.target, mods=a.mod, check_only=a.check_only, explicit_pid=a.pid
-        )
-    out = a.build / ("install-receipt-" + time.strftime("%Y%m%d-%H%M%S") + ".json")
-    out.write_text(json.dumps(R, indent=2) + "\n", encoding="utf-8")
+    if a.transport == "auto":
+        try:
+            from tools.research.camlink.usb_host import detect_sony_usb
+            from tools.research.prism_link import _ensure_msc_mode
+
+            kind, _pid = detect_sony_usb()
+            if kind in ("ptp", "msc"):
+                _ensure_msc_mode(None, start_debugger=True, quiet=a.quiet)
+        except Exception:
+            pass
+
+    try:
+        with connect(a.transport, host=a.host, port=a.port, socket_path=a.socket) as d:
+            R = install_over_debugger(
+                d, a.build, target_id=a.target, mods=a.mod, check_only=a.check_only, explicit_pid=a.pid
+            )
+    except (ValueError, RuntimeError) as exc:
+        print(f"install_mlv2 validation/gate failed: {exc}", file=sys.stderr)
+        return 2
+    out = a.out or (a.build / ("install-receipt-" + time.strftime("%Y%m%d-%H%M%S") + ".json"))
+    atomic_write_text(out, json.dumps(R, indent=2) + "\n")
     print(json.dumps({k: v for k, v in R.items() if k != "steps"}, indent=1))
-    print("receipt:", out)
+    if not a.quiet:
+        print(f"receipt: {out}", file=sys.stderr)
+    stopped = R.get("stopped")
+    if a.check_only and stopped == "check only":
+        stopped = None
+    failed = bool(
+        stopped
+        or (not a.check_only and (R.get("installed") is False or R.get("hooks_point_to_v2") is False))
+    )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1262,7 +1262,9 @@ class TestMlBusStaticAndSdBootContracts(unittest.TestCase):
         for needle in (
             "SMOD_V2_FLAG_BUS          256u",
             "MLV2_BUS_API_MAGIC    0x31535542u",
-            "MLV2_BUS_API_VER      1u",
+            "MLV2_BUS_API_VER      2u",
+            "ui_drain_register",
+            "ui_drain_unregister",
             "MLV2_BUS_MAX_SUBS     16u",
             "MLV2_KEY_POWER_OFF     0x15010012u",
             "uint32_t bus_api_magic;",

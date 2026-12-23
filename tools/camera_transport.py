@@ -270,6 +270,25 @@ class ResilientDebugger:
     def dmesg(self) -> Any:
         return self._retry(lambda: self.dbg.dmesg(), True)
 
+    def usb_state(self) -> str:
+        return self._retry(lambda: self.dbg.usb_state(), True)
+
+    def ring_info(self) -> str:
+        return self._retry(lambda: self.dbg.ring_info(), True)
+
+    def ring_dump(self, limit: int = 0x20000) -> Any:
+        return self._retry(lambda: self.dbg.ring_dump(limit), True)
+
+    def ring_capture(self) -> Any:
+        return self._retry(lambda: self.dbg.ring_capture(), True)
+
+    def recover(self) -> str:
+        # Mutating recovery action: never retried automatically.
+        with self._lock:
+            if self._cm is None:
+                self._open()
+            return self.dbg.recover()
+
 
 def read_memory(dbg: Any, pid: int, address: int, size: int, chunk: int = 4000) -> bytes:
     """Read ``size`` bytes of process memory in bounded chunks."""
@@ -317,26 +336,43 @@ def capture_failure_context(
     loader_log: str = "/tmp_bt/mods/mod_loader.log",
     reload_result: str = "/tmp_bt/mlv2/reload.result",
 ) -> dict[str, Any]:
-    """Collect non-blocking read-only diagnostic context (dmesg tail, loader log tail, reload result)."""
+    """Collect non-blocking read-only diagnostic context (uptime, dmesg tail, loader log tail, reload result)."""
     ctx: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    try:
+        ctx["uptime_s"] = read_uptime(dbg)
+    except Exception as exc:
+        errors["uptime"] = f"{type(exc).__name__}: {exc}"
     klog_lines: list[str] = []
     if hasattr(dbg, "dmesg"):
-        with contextlib.suppress(Exception):
+        try:
             res = dbg.dmesg()
             raw = res[0] if isinstance(res, tuple) else res
             txt = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
             klog_lines = tail(txt, 40)
-    if not klog_lines:
-        with contextlib.suppress(Exception):
-            out = exec_text(dbg, "busybox dmesg 2>/dev/null || dmesg 2>/dev/null")
-            klog_lines = tail(out, 40)
+        except Exception as exc:
+            errors["dmesg"] = f"{type(exc).__name__}: {exc}"
+    else:
+        try:
+            klog_lines = tail(exec_text(dbg, "dmesg"), 40)
+        except Exception as exc:
+            errors["dmesg"] = f"{type(exc).__name__}: {exc}"
     ctx["klog_tail"] = klog_lines
-    with contextlib.suppress(Exception):
-        ctx["loader_log_tail"] = tail(read_text(dbg, loader_log, 32768), 20)
-    with contextlib.suppress(Exception):
+    try:
+        txt_l, trunc_l = read_text_checked(dbg, loader_log, 32768)
+        ctx["loader_log_tail"] = tail(txt_l, 20)
+        if trunc_l:
+            ctx["loader_log_truncated"] = True
+    except Exception as exc:
+        errors["loader_log"] = f"{type(exc).__name__}: {exc}"
+    try:
         rr = read_text(dbg, reload_result, 256)
         if rr is not None:
             ctx["reload_result"] = rr.strip()
+    except Exception as exc:
+        errors["reload_result"] = f"{type(exc).__name__}: {exc}"
+    if errors:
+        ctx["errors"] = errors
     return ctx
 
 
@@ -356,7 +392,7 @@ def push_atomic(
     data: bytes,
     *,
     max_attempts: int = 2,
-    check_uptime: bool = False,
+    check_uptime: bool = True,
     unique_part: bool = False,
 ) -> dict[str, Any]:
     """Atomically upload ``data`` to ``path`` via a sibling ``.<name>.part`` file.
@@ -419,6 +455,8 @@ def push_atomic(
                 "readback_verified": True,
             }
         except TransportError:
+            with contextlib.suppress(Exception):
+                exec_text(dbg, f"rm -f {quoted_part}")
             raise
         except Exception as exc:
             last_exc = exc

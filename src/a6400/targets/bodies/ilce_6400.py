@@ -24,6 +24,7 @@ from src.a6400.targets.profile import (
     BootLayoutSpec,
     EvidenceRef,
     ModuleComponent,
+    RuntimeFidelitySpec,
     TargetProfile,
     UsbIdentity,
     UsbPid,
@@ -90,6 +91,11 @@ ILCE_6400 = TargetProfile(
         ram_banks=((0x00000000, 0x40000000), (0x80000000, 0x40000000)),
         uart_base=0xF2000000,
     ),
+    runtime_fidelity=RuntimeFidelitySpec(
+        tmp_bt_kib=1024,
+        senser_upload_mode=None,
+        strict_align8=None,
+    ),
     sources={
         "firmware_version": ref(E0315, "inputs: extracted a6400 8.2.5.7 firmware (nflasha15 image)"),
         "live_build_version": ref(E0348, "live kernel banner gcc tag: Sony CE Linux 8.2.6.0"),
@@ -120,6 +126,12 @@ ILCE_6400 = TargetProfile(
         "modules.devno.ko": ref(E0320, "a6400 devno.ko sha256; major 248 minors 0..31, no video/audio rows"),
         "modules.usbg_buspower.ko": ref(E0068, "usbg_buspower.ko size 14,068 bytes and SHA-256 as mapped by the app"),
         "boot_layout": ref(E0416, "recovered machine_id 0xDA9, loadaddr.txt (0x108000/0x700000/0x103000), kemco.txt RAM banks"),
+        "runtime_fidelity": (
+            EvidenceRef(
+                path="docs/evidence/external-ram-app-runtime-retail-200/README.md",
+                detail="/tmp_bt is a 1,024 KiB tmpfs on retail FW 2.00",
+            ),
+        ),
     },
     boundaries=(
         "Addresses are per-boot kernel/library values; only kallsyms addresses are ASLR-free. "

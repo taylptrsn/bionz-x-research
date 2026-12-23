@@ -27,9 +27,102 @@ BUS_CORE = b"MLCR oril_id tgt_aux_nomatch BUS1"
 
 class TestCoreGate(unittest.TestCase):
     def test_capability_markers(self) -> None:
-        self.assertEqual(flash.core_capability(None), {"present": False, "tgt1": False, "aux": False, "excl": False, "bus": False})
-        self.assertEqual(flash.core_capability(OLD_CORE), {"present": True, "tgt1": True, "aux": False, "excl": False, "bus": False})
-        self.assertEqual(flash.core_capability(AUX_CORE), {"present": True, "tgt1": True, "aux": True, "excl": False, "bus": False})
+        self.assertEqual(
+            flash.core_capability(None),
+            {"present": False, "tgt1": False, "aux": False, "excl": False, "bus": False, "bus_v2": False, "ui_dispatch": False},
+        )
+        self.assertEqual(
+            flash.core_capability(OLD_CORE),
+            {"present": True, "tgt1": True, "aux": False, "excl": False, "bus": False, "bus_v2": False, "ui_dispatch": False},
+        )
+        self.assertEqual(
+            flash.core_capability(AUX_CORE),
+            {"present": True, "tgt1": True, "aux": True, "excl": False, "bus": False, "bus_v2": False, "ui_dispatch": False},
+        )
+
+    def test_bus_v2_and_ui_dispatch_markers(self) -> None:
+        import struct
+
+        v2_core = BUS_CORE + b" bus_upgrade"
+        cap = flash.core_capability(v2_core)
+        self.assertTrue(cap["bus"])
+        self.assertTrue(cap["bus_v2"])
+        self.assertFalse(cap["ui_dispatch"])
+
+        orig_ui_disp = bytes((0xF0, 0xB5, 0xC1, 0xB0, 0x04, 0x46, 0x00, 0xAF, 0x0D, 0x46, 0xA1, 0x64))
+        ui_core = v2_core + orig_ui_disp + struct.pack("<I", 0x150FFF01)
+        cap2 = flash.core_capability(ui_core)
+        self.assertTrue(cap2["ui_dispatch"])
+
+    def test_wifi_ensure_core_checks_excl_and_bus(self) -> None:
+        self.assertTrue(flash._core_insufficient(FILMSIMS, AUX_CORE))  # missing BUS1
+        self.assertFalse(flash._core_insufficient(FILMSIMS, BUS_CORE))
+
+    def test_senser_enospc_cleanup_and_retry(self) -> None:
+        from tools.research.camlink.usb_host import SENSER_ENOSPC_STATUS, cleanup_senser_tmp_bt, is_senser_enospc
+
+        self.assertTrue(is_senser_enospc(SENSER_ENOSPC_STATUS))
+        self.assertTrue(is_senser_enospc(RuntimeError("Jiritsu cmd=0x0010 status=0x10000009")))
+        self.assertFalse(is_senser_enospc(RuntimeError("timeout")))
+        deleted: list[str] = []
+
+        class _CleanSess:
+            def j_delete(self, path: str) -> int:
+                deleted.append(path)
+                return 0
+
+        removed = cleanup_senser_tmp_bt(_CleanSess())
+        self.assertGreaterEqual(len(removed), 8)
+        self.assertTrue(any("shot.ppm" in p for p in deleted))
+        self.assertFalse(any("/p000" in p or "/u000" in p for p in deleted))
+
+    def test_backend_resolution_and_reload_mod_denylist(self) -> None:
+        self.assertEqual(flash._resolve_push_backend("prism-ptp"), ("prism-ptp", None))
+        self.assertEqual(flash._resolve_push_backend("debugger"), ("debugger", None))
+        self.assertEqual(flash._resolve_push_backend("senser"), ("senser", None))
+        with mock.patch.object(flash, "detect_sony_usb", return_value=("ptp", 0x0CAA)):
+            self.assertEqual(flash._resolve_push_backend("auto"), ("prism-ptp", 0x0CAA))
+        with mock.patch.object(flash, "detect_sony_usb", return_value=("msc", 0x0D29)):
+            self.assertEqual(flash._resolve_push_backend("auto"), ("senser", None))
+
+        # reload_mod must enforce SubmenuTest.mod denylist (E0846)
+        from tools.research import reload_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "SubmenuTest.mod"
+            bad.write_bytes(b"SMOD" + b"\x00" * 64)
+            self.assertEqual(reload_mod.main(["--mod", str(bad)]), 2)
+
+    def test_j_write_enospc_retries_without_deleting_chunks_and_raises_on_exhaust(self) -> None:
+        sess = object.__new__(flash.SenserSession)
+        deleted: list[str] = []
+        calls = {"n": 0}
+
+        def _set_path(_p: str) -> None:
+            pass
+
+        def _jiritsu(_cmd: int, _payload: bytes) -> None:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("Jiritsu cmd=0x0010 status=0x10000009")
+
+        def _del(path: str) -> int:
+            deleted.append(path)
+            return 0
+
+        sess.j_set_path = _set_path  # type: ignore[method-assign]
+        sess.jiritsu = _jiritsu  # type: ignore[method-assign]
+        sess.j_delete = _del  # type: ignore[method-assign]
+        sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/p003", b"data")
+        self.assertEqual(calls["n"], 2)
+        self.assertFalse(any("/p000" in p or "/u000" in p for p in deleted))
+
+        def _always_enospc(_cmd: int, _payload: bytes) -> None:
+            raise RuntimeError("Jiritsu cmd=0x0010 status=0x10000009")
+
+        sess.jiritsu = _always_enospc  # type: ignore[method-assign]
+        with self.assertRaises(RuntimeError):
+            sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/p004", b"data")
 
     def test_mod_requirements(self) -> None:
         self.assertEqual(flash.mod_requirements(FILMSIMS), {"tgt1": True, "excl": False, "aux": True, "bus": True})
@@ -40,7 +133,7 @@ class TestCoreGate(unittest.TestCase):
             flash.check_core_gate(FILMSIMS, OLD_CORE, target="ilce_6400")
         msg = str(ctx.exception)
         self.assertIn("tgt_aux_nomatch", msg)
-        self.assertIn("build_wsl.sh", msg)
+        self.assertTrue("build_macos.sh" in msg or "build_wsl.sh" in msg, msg)
         self.assertIn("--stage-dir", msg)
 
     def test_aux_mod_allowed_on_aux_core_and_with_allow_old(self) -> None:
@@ -71,6 +164,12 @@ class TestCoreGate(unittest.TestCase):
         name, payload = flash.prepare_mod_payload(FILMSIMS, core_bytes=BUS_CORE, use_gzip=False)
         self.assertEqual(name, "FilmSimulations.mod")
         self.assertTrue(payload.startswith(b"SMOD"))
+        # Denylisted SubmenuTest.mod must be refused even when core_bytes is None (Wi-Fi bypass closed)
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "SubmenuTest.mod"
+            bad.write_bytes(b"SMOD" + b"\x00" * 64)
+            with self.assertRaisesRegex(ValueError, "SubmenuTest.mod"):
+                flash.prepare_mod_payload(bad, core_bytes=None, use_gzip=False)
 
 
 class _FakeSess:
@@ -246,10 +345,32 @@ class TestWatchLoop(unittest.TestCase):
             root = Path(td)
             (root / "a.c").write_text("x")
             (root / "b.txt").write_text("ignored")
+            (root / "link.ld").write_text("z")
+            (root / "cfg.toml").write_text("w")
             (root / "sub").mkdir()
             (root / "sub" / "c.h").write_text("y")
             snap = flash.snapshot_paths([root])
-            self.assertEqual(sorted(Path(p).name for p in snap), ["a.c", "c.h"])
+            self.assertEqual(sorted(Path(p).name for p in snap), ["a.c", "c.h", "cfg.toml", "link.ld"])
+
+    def test_known_pids_include_unified_camlink_entries(self) -> None:
+        for pid in (0x0C91, 0x0D98):
+            self.assertIn(pid, flash.KNOWN_MSC_PIDS)
+        for pid in (0x0C93, 0x0D9A):
+            self.assertIn(pid, flash.KNOWN_PC_REMOTE_PIDS)
+
+    def test_ilce_7c_alias_and_no_msc_fail_fast(self) -> None:
+        cfg = flash.resolve_flash_config("ilce_7c")
+        self.assertEqual(cfg.target_id, "a7c_203")
+
+        fake_usb = types.SimpleNamespace(core=types.SimpleNamespace(find=lambda **_kw: None))
+        fake_proc = types.SimpleNamespace(returncode=1, stdout="", stderr="RuntimeError: NO_MSC (0x0D29)")
+        with (
+            mock.patch.object(flash, "usb", fake_usb),
+            mock.patch.object(flash.subprocess, "run", return_value=fake_proc) as m_run,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "NO_MSC"):
+                flash.SenserSession(msc_pid=0x0D29)
+        self.assertEqual(m_run.call_count, 1)
 
     def test_loop_runs_initial_then_on_change(self) -> None:
         states = iter([

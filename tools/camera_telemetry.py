@@ -60,31 +60,40 @@ OSD_WIDTH = 640
 OSD_HEIGHT = 480
 OSD_BYTES = OSD_WIDTH * OSD_HEIGHT * 2
 
+from tools.research.camlink.usb_host import (
+    infer_target_for_usb_pid as _infer_target_for_usb_pid,
+    known_msc_pids as _known_msc_pids,
+    known_pc_remote_pids as _known_pc_remote_pids,
+    normalize_target_id as _camlink_normalize_target_id,
+)
+
 KNOWN_USB_PIDS: dict[int, dict[str, str]] = {
     0x0CA7: {"model": "ILCE-6400", "mode": "mtp"},
     0x0CA8: {"model": "ILCE-6400", "mode": "mass_storage"},
     0x0CAA: {"model": "ILCE-6400", "mode": "pc_remote"},
+    0x0C91: {"model": "ILCE-6400A", "mode": "mass_storage"},
+    0x0C93: {"model": "ILCE-6400A", "mode": "pc_remote"},
+    0x0F0F: {"model": "ILCE-6400A", "mode": "mass_storage"},
     0x0D29: {"model": "ILCE-7C", "mode": "mass_storage"},
     0x0D2B: {"model": "ILCE-7C", "mode": "pc_remote"},
     0x0C01: {"model": "ILCE-7M3", "mode": "auto"},
     0x0C02: {"model": "ILCE-7M3", "mode": "mass_storage"},
+    0x0C34: {"model": "ILCE-7M3", "mode": "pc_remote"},
+    0x0D98: {"model": "ILCE-7RM4A", "mode": "mass_storage"},
+    0x0D9A: {"model": "ILCE-7RM4A", "mode": "pc_remote"},
     0x0D9D: {"model": "ILCE-7RM4A", "mode": "mass_storage"},
+    0x0D9F: {"model": "ILCE-7RM4A", "mode": "pc_remote"},
     0x0336: {"model": "Sony Service Mode", "mode": "senser_service"},
+    0x02A9: {"model": "Sony Service Mode", "mode": "senser_service"},
 }
-
-
-TARGET_ID_ALIASES: dict[str, str] = {
-    "a6400": "ilce_6400",
-    "a6400_200": "ilce_6400",
-    "a6400a": "ilce_6400a",
-    "a6100": "ilce_6100",
-    "a7c": "ilce_7c",
-    "a7c_203": "ilce_7c_203",
-    "a7m3": "ilce_7m3",
-    "a7iii": "ilce_7m3",
-    "ilce_7m3_404": "ilce_7m3",
-    "a7rm4a": "ilce_7rm4a",
-}
+for _p in _known_msc_pids():
+    if _p not in KNOWN_USB_PIDS:
+        _b = _infer_target_for_usb_pid(_p) or "unknown"
+        KNOWN_USB_PIDS[_p] = {"model": _b.upper().replace("_", "-"), "mode": "mass_storage"}
+for _p in _known_pc_remote_pids():
+    if _p not in KNOWN_USB_PIDS:
+        _b = _infer_target_for_usb_pid(_p) or "unknown"
+        KNOWN_USB_PIDS[_p] = {"model": _b.upper().replace("_", "-"), "mode": "pc_remote"}
 
 
 def _normalize_target_id(target_id: str | None) -> str | None:
@@ -93,7 +102,7 @@ def _normalize_target_id(target_id: str | None) -> str | None:
     key = target_id.strip().lower().replace("-", "_")
     if not key:
         return None
-    return TARGET_ID_ALIASES.get(key, key)
+    return _camlink_normalize_target_id(key)
 
 
 def _utc_now() -> str:
@@ -545,6 +554,23 @@ def collect_v2_diagnostics(
     return out
 
 
+def encode_rgba_png_stdlib(width: int, height: int, rgba: bytes) -> bytes:
+    """Encode RGBA8888 bytes to PNG using pure stdlib zlib (zero Pillow dependency)."""
+    import struct as _struct
+    import zlib
+
+    if len(rgba) != width * height * 4:
+        raise ValueError(f"RGBA length mismatch: {len(rgba)} != {width * height * 4}")
+
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        return _struct.pack(">I", len(data)) + ctype + data + _struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+    stride = width * 4
+    raw = b"".join(b"\x00" + rgba[y * stride : (y + 1) * stride] for y in range(height))
+    ihdr = _struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw, 6)) + _chunk(b"IEND", b"")
+
+
 def capture_osd_png(
     dbg: Any,
     im_pid: int,
@@ -555,7 +581,7 @@ def capture_osd_png(
     height: int = OSD_HEIGHT,
 ) -> dict[str, str]:
     """Capture RGBA4444 OSD A/B buffers safely from ``im.elf`` via ``OP_MEM`` (E0298)."""
-    from PIL import Image
+    from tools.research.camlink.receipts import atomic_write_bytes
 
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: dict[str, str] = {}
@@ -563,9 +589,16 @@ def capture_osd_png(
     for name, info in osd_buffers.items():
         raw = read_memory(dbg, im_pid, int(info["vaddr"]), size)
         rgba = decode_rgba4444_to_rgba8888(raw, width=width, height=height)
-        img = Image.frombytes("RGBA", (width, height), rgba)
         dest = out_dir / f"{name}.png"
-        img.save(dest)
+        try:
+            import io
+            from PIL import Image
+
+            buf = io.BytesIO()
+            Image.frombytes("RGBA", (width, height), rgba).save(buf, format="PNG")
+            atomic_write_bytes(dest, buf.getvalue())
+        except ImportError:
+            atomic_write_bytes(dest, encode_rgba_png_stdlib(width, height, rgba))
         saved[name] = str(dest)
     return saved
 

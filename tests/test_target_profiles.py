@@ -24,6 +24,7 @@ from src.a6400.targets import (
     STATUS_VERIFIED,
     EvidenceRef,
     ModuleComponent,
+    RuntimeFidelitySpec,
     TargetProfile,
     TargetRegistry,
     UsbIdentity,
@@ -73,6 +74,20 @@ class TestRegistryContents(unittest.TestCase):
         self.assertEqual(get_profile("ilce_6400").status, STATUS_VERIFIED)
         self.assertTrue(get_profile("ilce_6400").soc_verified)
         self.assertEqual(get_profile("zv_e10").status, STATUS_REFERENCE)
+
+    def test_runtime_fidelity_specs_honest_and_validated(self):
+        rf7c = get_profile("ilce_7c").runtime_fidelity
+        self.assertIsInstance(rf7c, RuntimeFidelitySpec)
+        self.assertEqual(rf7c.tmp_bt_kib, 1024)
+        self.assertEqual(rf7c.senser_upload_mode, 0o644)
+        self.assertTrue(rf7c.strict_align8)
+        rf64 = get_profile("ilce_6400").runtime_fidelity
+        self.assertIsInstance(rf64, RuntimeFidelitySpec)
+        self.assertEqual(rf64.tmp_bt_kib, 1024)
+        self.assertIsNone(rf64.senser_upload_mode)
+        self.assertIsNone(rf64.strict_align8)
+        with self.assertRaises(ValueError):
+            RuntimeFidelitySpec(tmp_bt_kib=True)  # type: ignore[arg-type]
 
     def test_unknown_target_raises_with_known_ids(self):
         with self.assertRaises(KeyError) as caught:

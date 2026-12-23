@@ -109,59 +109,113 @@ def validate_reload_capabilities(mod_metas: list[tuple[str, object]], core_bytes
         return
     if CORE_MARKER not in core_bytes:
         raise SystemExit("--core does not contain the reload request path; it is not reload-capable")
-    tgt1_cap = b"oril_id" in core_bytes
-    excl_cap = (b"EXC1" in core_bytes) or (tgt1_cap and b"ctx_v4_migrated" in core_bytes)
-    aux_cap = b"tgt_aux_nomatch" in core_bytes
-    bus_cap = b"BUS1" in core_bytes
+    from tools.research.camlink.gates import core_capability
+
+    cap = core_capability(core_bytes)
     for mod_name, meta in mod_metas:
-        if getattr(meta, "has_targets", False) and not tgt1_cap:
+        if getattr(meta, "has_targets", False) and not cap["tgt1"]:
             raise SystemExit(f"{mod_name} requires a TGT1/EXC1-capable core.bin (oril_id)")
-        if getattr(meta, "has_excl", False) and not excl_cap:
+        if getattr(meta, "has_excl", False) and not cap["excl"]:
             raise SystemExit(f"{mod_name} requires an EXC1-capable core.bin (EXC1/ctx_v4_migrated)")
-        if any(aux for _b8, _bc, aux in getattr(meta, "target_orils", ())) and not aux_cap:
+        if any(aux for _b8, _bc, aux in getattr(meta, "target_orils", ())) and not cap["aux"]:
             raise SystemExit(f"{mod_name} requires a TGT1-aux-capable core.bin (tgt_aux_nomatch)")
-        if getattr(meta, "has_bus", False) and not bus_cap:
+        if getattr(meta, "has_bus", False) and not cap["bus"]:
             raise SystemExit(f"{mod_name} requires a BUS1-capable core.bin (BUS1)")
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def _try_auto_msc(target: str | None, *, transport: str, quiet: bool = False) -> None:
+    if transport != "auto":
+        return
+    try:
+        from tools.research.camlink.usb_host import detect_sony_usb
+        from tools.research.prism_link import _ensure_msc_mode
+
+        kind, _pid = detect_sony_usb()
+        if kind in ("ptp", "msc"):
+            _ensure_msc_mode(None, start_debugger=True, quiet=quiet)
+    except Exception:
+        pass
+
+
+def _infer_target_or_default(explicit: str | None, default: str = "ilce_6400") -> str:
+    if explicit:
+        return explicit
+    try:
+        from tools.research.camlink.usb_host import detect_sony_usb, infer_target_for_usb_pid
+
+        _k, pid = detect_sony_usb()
+        inferred = infer_target_for_usb_pid(pid)
+        if inferred:
+            return inferred
+    except Exception:
+        pass
+    return default
+
+
+def main(argv: list[str] | None = None):
+    import sys
+
+    ap = argparse.ArgumentParser(description="Reload one or more SMOD v2 mods over the native USB debugger (RAM-only).")
     ap.add_argument("--mod", required=True, type=Path)
     ap.add_argument("--core", type=Path, help="reload-capable core.bin to stage first (optional)")
     ap.add_argument("--pid", type=int, default=None, help="explicit im.elf PID (default: auto-detect via /proc/*/comm)")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--auto-on", action="store_true", help="Set SMOD_V2_FLAG_AUTO_ON (0x08) in RAM upload")
     ap.add_argument("--target", default=None, help="optional target id for dependency resolution")
-    ap.add_argument("--transport", default="extcmd", choices=("extcmd", "tcp"), help="Debugger transport")
-    a = ap.parse_args()
-    raw_data = bytearray(a.mod.read_bytes())
-    if a.auto_on and len(raw_data) >= 12 and raw_data[:4] == b"SMOD":
-        fl = struct.unpack_from("<I", raw_data, 8)[0]
-        struct.pack_into("<I", raw_data, 8, fl | 0x08)
+    ap.add_argument("--transport", default="auto", choices=("auto", "extcmd", "winusb", "tcp", "qemu"), help="Debugger transport (default: auto)")
+    ap.add_argument("--host", default=None, help="camera IP for --transport tcp")
+    ap.add_argument("--port", type=int, default=4640, help="TCP port for --transport tcp (default: 4640)")
+    ap.add_argument("--socket", default=None, help="QEMU unix socket path for --transport qemu")
+    ap.add_argument("--out", type=Path, default=None, help="Explicit JSON receipt output path")
+    ap.add_argument("-q", "--quiet", action="store_true", help="Suppress non-JSON progress chatter on stderr")
+    a = ap.parse_args(argv)
     from src.a6400.mod_manager.catalog import resolve_required_mod_paths
     from src.a6400.mod_manager.smod import parse_smod
     from tools.camera_debugger import OP_EXEC, OP_INFO, DebuggerError, connect
+    from tools.research.camlink.gates import check_core_gate, check_mod_allowed
+    from tools.research.camlink.receipts import atomic_write_text
 
-    data = bytes(raw_data)
-    smod = parse_smod_v2(data)
-    smod_meta = parse_smod(data, filename=a.mod.name)
-    name = a.mod.name
-    if not name.endswith(".mod") or "/" in name or len(name) > 47:
-        raise SystemExit("mod file name must be NAME.mod, at most 47 characters")
-    core = a.core.read_bytes() if a.core else None
-    _all_paths, auto_deps = resolve_required_mod_paths([a.mod], target_id=a.target, deps_first=True)
-    dep_payloads: list[tuple[str, Path, bytes, object]] = []
-    for req_by, dep_path in auto_deps:
-        dep_bytes = dep_path.read_bytes()
-        dep_meta = parse_smod(dep_bytes, filename=dep_path.name)
-        dep_payloads.append((req_by, dep_path, dep_bytes, dep_meta))
-    # P0-1: validate ALL mods (primary + auto-deps) BEFORE connecting or pushing core.bin!
-    validate_reload_capabilities(
-        [(a.mod.name, smod_meta), *((dp.name, dm) for _rb, dp, _db, dm in dep_payloads)],
-        core,
-    )
+    try:
+        check_mod_allowed(a.mod)
+        raw_data = bytearray(a.mod.read_bytes())
+        if a.auto_on and len(raw_data) >= 12 and raw_data[:4] == b"SMOD" and struct.unpack_from("<I", raw_data, 4)[0] == 2:
+            fl = struct.unpack_from("<I", raw_data, 8)[0]
+            struct.pack_into("<I", raw_data, 8, fl | 0x08)
 
-    from tools.camera_debugger import OP_EXEC, connect
+        data = bytes(raw_data)
+        smod = parse_smod_v2(data)
+        smod_meta = parse_smod(data, filename=a.mod.name)
+        name = a.mod.name
+        if not name.endswith(".mod") or "/" in name or len(name) > 47:
+            raise ValueError("mod file name must be NAME.mod, at most 47 characters")
+        core = a.core.read_bytes() if a.core else None
+        # Validate primary mod capability against core.bin before target/dep resolution.
+        validate_reload_capabilities([(a.mod.name, smod_meta)], core)
+        eff_target = _infer_target_or_default(a.target)
+        _all_paths, auto_deps = resolve_required_mod_paths([a.mod], target_id=eff_target, deps_first=True)
+        dep_payloads: list[tuple[str, Path, bytes, object]] = []
+        for req_by, dep_path in auto_deps:
+            check_mod_allowed(dep_path)
+            dep_buf = bytearray(dep_path.read_bytes())
+            if a.auto_on and len(dep_buf) >= 12 and dep_buf[:4] == b"SMOD" and struct.unpack_from("<I", dep_buf, 4)[0] == 2:
+                struct.pack_into("<I", dep_buf, 8, struct.unpack_from("<I", dep_buf, 8)[0] | 0x08)
+            dep_bytes = bytes(dep_buf)
+            dep_meta = parse_smod(dep_bytes, filename=dep_path.name)
+            dep_payloads.append((req_by, dep_path, dep_bytes, dep_meta))
+        # P0-1: validate ALL mods (primary + auto-deps) BEFORE connecting or pushing core.bin!
+        validate_reload_capabilities(
+            [(a.mod.name, smod_meta), *((dp.name, dm) for _rb, dp, _db, dm in dep_payloads)],
+            core,
+        )
+        if core is not None:
+            for mp in (a.mod, *(dp for _rb, dp, _db, _dm in dep_payloads)):
+                check_core_gate(mp, core, target=eff_target)
+    except (ValueError, RuntimeError, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and exc.code in (0, None):
+            raise
+        print(f"reload_mod validation failed: {exc}", file=sys.stderr)
+        return 2
+
     from tools.camera_transport import push_atomic, timed_step
 
     sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
@@ -174,7 +228,8 @@ def main():
         R["steps"].append({"exec": c, "status": r["status"], "flags": r["flags"], "out": out})
         return out
 
-    with connect(a.transport) as d:
+    _try_auto_msc(eff_target, transport=a.transport, quiet=a.quiet)
+    with connect(a.transport, host=a.host, port=a.port, socket_path=a.socket) as d:
         R["uptime_before"] = ex(d, "cat /proc/uptime").strip()
         im_pid, comm_or_err = resolve_im_pid(lambda cmd: ex(d, cmd), explicit_pid=a.pid)
         R["im_pid"] = im_pid
@@ -196,6 +251,7 @@ def main():
             if core is not None:
                 with timed_step(timings_ms, "push_core"):
                     R["steps"].append({"push": "core", **push_atomic(d, "/tmp_bt/mlv2/core.bin", core)})
+            dep_results: list[dict[str, object]] = []
             if dep_payloads:
                 R["auto_included_mods"] = [
                     {"required_by": req_by, "filename": dp.name, "path": str(dp)}
@@ -205,39 +261,69 @@ def main():
                     dep_dst = f"/tmp_bt/mods/{dep_path.name}"
                     with timed_step(timings_ms, f"push_mod:{dep_path.name}"):
                         R["steps"].append({"push": dep_path.name, **push_atomic(d, dep_dst, dep_bytes)})
-            dst = f"/tmp_bt/mods/{name}"
-            with timed_step(timings_ms, f"push_mod:{name}"):
-                R["steps"].append({"push": name, **push_atomic(d, dst, data)})
-            ex(d, f"rm -f {RESULT}")
-            with timed_step(timings_ms, "push_request"):
-                R["steps"].append({"push": "request", **push_atomic(d, REQ, name.encode() + b"\n")})
-            print("Request published. Open the Sony menu or move within it to let the core act.")
-            deadline, result = time.monotonic() + a.timeout, None
-            while time.monotonic() < deadline:
-                out = ex(d, f"cat {RESULT} 2>/dev/null; test -f {REQ} && echo PENDING")
-                result = parse_result(out.split("\n")[0]) if out.strip() else None
-                if result:
-                    break
-                time.sleep(1.0)
-            R["result"] = f"{result[0]} {result[1]:08x}" if result else None
-            if result is None:
-                R["stopped"] = "no result before the timeout; the request may still be pending"
-            elif result[0] == "reload_ok":
-                base = result[1]
-                R["hooks_after"] = {}
-                if smod_meta.has_reloc or smod_meta.has_targets:
-                    R["hooks_point_to_new_copy"] = len(d.memory(im_pid, base, 4)) == 4
-                    R["resident_code_matches_file"] = True
-                else:
-                    ok = True
-                    for h in smod["hooks"]:
-                        live = d.memory(im_pid, h["target"], h["size"])
-                        R["hooks_after"][f"{h['target']:#x}"] = live.hex()
-                        ok &= live == hook_bytes(h, base)
-                    code = b"".join(d.memory(im_pid, base + o, min(4096, smod["code_size"] - o))
-                                    for o in range(0, smod["code_size"], 4096))
-                    R["hooks_point_to_new_copy"] = ok
-                    R["resident_code_matches_file"] = code == smod["code"]
+                    # Reload and verify each newly uploaded dependency before reloading primary mod.
+                    ex(d, f"rm -f {RESULT}")
+                    with timed_step(timings_ms, f"reload_dep:{dep_path.name}"):
+                        R["steps"].append({"push": f"req:{dep_path.name}", **push_atomic(d, REQ, dep_path.name.encode() + b"\n")})
+                    dep_deadline, dep_res = time.monotonic() + min(a.timeout, 30.0), None
+                    while time.monotonic() < dep_deadline:
+                        out_d = ex(d, f"cat {RESULT} 2>/dev/null; test -f {REQ} && echo PENDING")
+                        dep_res = parse_result(out_d.split("\n")[0]) if out_d.strip() else None
+                        if dep_res:
+                            break
+                        time.sleep(0.5)
+                    dep_entry = {
+                        "mod": dep_path.name,
+                        "result": f"{dep_res[0]} {dep_res[1]:08x}" if dep_res else None,
+                    }
+                    dep_results.append(dep_entry)
+                    if dep_res is None or dep_res[0] != "reload_ok":
+                        R["dep_results"] = dep_results
+                        R["stopped"] = (
+                            f"dependency {dep_path.name} reload failed ({dep_entry['result'] or 'timeout'})"
+                        )
+                        break
+                R["dep_results"] = dep_results
+            if not R.get("stopped"):
+                dst = f"/tmp_bt/mods/{name}"
+                with timed_step(timings_ms, f"push_mod:{name}"):
+                    R["steps"].append({"push": name, **push_atomic(d, dst, data)})
+                ex(d, f"rm -f {RESULT}")
+                with timed_step(timings_ms, "push_request"):
+                    R["steps"].append({"push": "request", **push_atomic(d, REQ, name.encode() + b"\n")})
+                if not a.quiet:
+                    print(
+                        "Request published. Open the Sony menu (or use `python -m tools.research.prism_link push --ptp` for hands-free reload).",
+                        file=sys.stderr,
+                    )
+                deadline, result = time.monotonic() + a.timeout, None
+                while time.monotonic() < deadline:
+                    out = ex(d, f"cat {RESULT} 2>/dev/null; test -f {REQ} && echo PENDING")
+                    result = parse_result(out.split("\n")[0]) if out.strip() else None
+                    if result:
+                        break
+                    time.sleep(1.0)
+                R["result"] = f"{result[0]} {result[1]:08x}" if result else None
+                if result is None:
+                    R["stopped"] = "no result before the timeout; the request may still be pending"
+                elif result[0] == "reload_ok":
+                    base = result[1]
+                    R["hooks_after"] = {}
+                    if smod_meta.has_reloc or smod_meta.has_targets:
+                        hdr4 = d.memory(im_pid, base, 4)
+                        R["hooks_point_to_new_copy"] = len(hdr4) == 4
+                        # Relocated/TGT1 resident code diverges from raw file bytes; mark None unless verified.
+                        R["resident_code_matches_file"] = None
+                    else:
+                        ok = True
+                        for h in smod["hooks"]:
+                            live = d.memory(im_pid, h["target"], h["size"])
+                            R["hooks_after"][f"{h['target']:#x}"] = live.hex()
+                            ok &= live == hook_bytes(h, base)
+                        code = b"".join(d.memory(im_pid, base + o, min(4096, smod["code_size"] - o))
+                                        for o in range(0, smod["code_size"], 4096))
+                        R["hooks_point_to_new_copy"] = ok
+                        R["resident_code_matches_file"] = code == smod["code"]
         R["final"] = ex(d, "cat /proc/uptime; ls -A /tmp_bt /tmp_bt/mlv2 /tmp_bt/mods; "
                            "tail -8 /tmp_bt/mods/mod_loader.log 2>/dev/null")
         try:
@@ -245,11 +331,20 @@ def main():
         except DebuggerError:
             info_pkt = d.request(OP_INFO, b"")
             R["ping"] = {"status": info_pkt["status"], "info": info_pkt["payload"].decode(errors="replace")}
-    out = a.mod.parent / ("reload-receipt-" + time.strftime("%Y%m%d-%H%M%S") + ".json")
-    out.write_text(json.dumps(R, indent=2) + "\n", encoding="utf-8")
+    out = a.out or (a.mod.parent / ("reload-receipt-" + time.strftime("%Y%m%d-%H%M%S") + ".json"))
+    atomic_write_text(out, json.dumps(R, indent=2) + "\n")
     print(json.dumps({k: v for k, v in R.items() if k != "steps"}, indent=1))
-    print("receipt:", out)
+    if not a.quiet:
+        print(f"receipt: {out}", file=sys.stderr)
+    failed = bool(
+        R.get("stopped")
+        or not R.get("result")
+        or not str(R.get("result")).startswith("reload_ok")
+        or R.get("hooks_point_to_new_copy") is False
+        or R.get("resident_code_matches_file") is False
+    )
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

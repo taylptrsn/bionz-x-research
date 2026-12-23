@@ -15,8 +15,8 @@ USB mode changes application state: the menu may disappear from the active tree.
 
 ## Preparation and Access
 
-1. Read the latest entry at the top of [AGENTS.md](../AGENTS.md), then the referenced evidence documents. Older instructions about waiting for experiments may be superseded by a newer completed capture. Do not launch an old observer just because it exists.
-2. Use the installed [native USB debugger](NATIVE_USB_DEBUGGER.md) in normal MSC mode via `tools/camera_debugger.py`. Do not repeat Senser bootstrap for routine reads. Use the existing host Python with the required USB/Crypto packages; do not assume the venv contains them.
+1. Read [`docs/CURRENT_STATE.md`](CURRENT_STATE.md), [`docs/map/README.md`](map/README.md), and the referenced [`docs/evidence/`](evidence/) records (historical agent logs live in `docs/archives/`). Older instructions about waiting for experiments may be superseded by a newer completed capture. Do not launch an old observer just because it exists.
+2. Use the installed [native USB debugger](NATIVE_USB_DEBUGGER.md) in normal MSC mode via `tools/camera_debugger.py`, PC Remote via [`prism_link.py`](PRISM_LINK_QUICKREF.md) (`0x9203`/`0x9205`/`0x9207`/`0x9209`), or policy-gated physical reads via `tools/ro_page.py` (`E0647`). Do not repeat Senser bootstrap for routine reads. Use the existing host Python with the required USB/Crypto packages; do not assume the venv contains them.
 3. Determine PID, module mapping, version, and source identity. For every function, distinguish ELF address, runtime address, module offset, and Thumb bit.
 4. Prepare a narrow question: e.g., which object a lookup returns, which model belongs to a row, which fields change, or where an unsupported call appears.
 
@@ -74,6 +74,6 @@ python -m unittest discover -s tests -q
 
 ## What to Keep and What to Publish
 
-In `docs/evidence/`, record input identity, commands, experiment, results, deviations, remaining boundary, and observer state. Keep short continuation notes at the top of AGENTS.md; update README, roadmap, and current status without rewriting old failed experiments as successes.
+In `docs/evidence/`, record input identity, commands, experiment, results, deviations, remaining boundary, and observer state. Update `docs/CURRENT_STATE.md`, `docs/map/`, `README.md`, and `docs/ROADMAP.md` as appropriate without rewriting old failed experiments as successes.
 
 Git tracks source tools, tests, documentation, and summary metadata. Firmware, proprietary ELFs, raw memory, SD contents, checkpoints, and large generated artifacts stay in the private local archive per `.gitignore`. A path to an artifact in a document does not mean its contents are publicly available or that a fresh clone alone can reproduce the experiment without required private inputs.

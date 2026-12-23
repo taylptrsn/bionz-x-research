@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build EShutterSpeed.mod (SMOD v2 + SMNU submenu) for ILCE-7C FW 2.03 (a7c_203).
+# Build EShutterSpeed.mod (SMOD v2 + 4-row SMNU submenu) for ILCE-7C FW 2.03 (a7c_203).
 # Usage: build_wsl.sh OUTPUT_DIR [--install]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -43,7 +43,7 @@ if arm-linux-gnueabi-readelf -rW "$OUT/eshutter_speed.o" | grep -E "R_ARM_(ABS32
   exit 1
 fi
 
-arm-linux-gnueabi-ld --build-id=none -T tools/native_camera/mlv2/mod_v2.ld   "$OUT/eshutter_speed.o" -o "$OUT/eshutter_speed.elf"
+arm-linux-gnueabi-ld --build-id=none -T tools/native_camera/mlv2/mod_v2.ld "$OUT/eshutter_speed.o" -o "$OUT/eshutter_speed.elf"
 if arm-linux-gnueabi-objdump -d "$OUT/eshutter_speed.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*)>"; then
   echo "unexpected runtime helper in eshutter_speed.elf" >&2
   exit 1
@@ -52,12 +52,18 @@ fi
 arm-linux-gnueabi-objdump -d "$OUT/eshutter_speed.elf" > "$OUT/eshutter_speed.dis"
 arm-linux-gnueabi-nm -n "$OUT/eshutter_speed.elf" > "$OUT/eshutter_speed.sym"
 
-python3 -m tools.research.pack_mod_v2   --elf "$OUT/eshutter_speed.elf"   --name "E-Shutter Speed"   --on es_on   --off es_off   --bss 128 \
+python3 -m tools.research.pack_mod_v2 \
+  --elf "$OUT/eshutter_speed.elf" \
+  --name "E-Shutter Speed" \
+  --on es_on \
+  --off es_off \
+  --bss 256 \
   --submenu-bss-off 4 \
   --submenu-cfg es_cfg \
-  --submenu-radio \
-  --submenu-auto-close \
-  --submenu-item "E-Shutter Speed:0:Off|1/8000 s|1/16000 s|1/25000 s" \
+  --submenu-item "Max E-Shutter:0:1/8000 s|1/16000 s|1/25000 s|Stock (1/4000)" \
+  --submenu-item "Var. Shutter:0:Off|On (Live Tune)|1/48.0 (24p)|1/47.95 (23.98)|1/100.0 (50Hz)|1/120.0 (60Hz)" \
+  --submenu-item "Fine Step:0:0.1 Fine|0.5 Medium|Exact 1H" \
+  --submenu-item "Live HUD/Key:0:Menu+Hold DN|Menu Only|HUD Off" \
   --out "$OUT/EShutterSpeed.mod" | tee "$OUT/pack_eshutter_speed.json"
 
 sha256sum "$OUT/EShutterSpeed.mod"

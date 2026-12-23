@@ -12,6 +12,7 @@ from src.a6400.targets.profile import (
     STATUS_REFERENCE,
     EvidenceRef,
     ModuleComponent,
+    RuntimeFidelitySpec,
     TargetProfile,
     UsbIdentity,
     UsbPid,
@@ -68,6 +69,11 @@ ILCE_7C = TargetProfile(
             role="Sony USB external-command user library (pulled from live ILCE-7C 2.00; byte-identical to ILCE-6400)",
         ),
     },
+    runtime_fidelity=RuntimeFidelitySpec(
+        tmp_bt_kib=1024,
+        senser_upload_mode=0o644,
+        strict_align8=True,
+    ),
     sources={
         "product_code": ref(EXTERNAL_ILCE7C_USB_IDS, "external contributor pmca MSC output on FW 2.00 (Issue #60): model_code 0032852231"),
         "firmware_version": ref(E0477, "Update_ILCE7CV203.exe PackMan package (Sony CE Linux 8.2.7.6); live pull from FW 2.00 body"),
@@ -88,10 +94,25 @@ ILCE_7C = TargetProfile(
         "modules.usbg_audio.ko": ref(E0479, "ILCE-7C 2.03 packaged UVC audio module (byte-identical to ZV-E10)"),
         "modules.usb_extcmd.ko": ref(E0477, "live Senser pull from ILCE-7C FW 2.00 (artifacts/hardware/ilce-7c-2.00-pull/usb_extcmd.ko)"),
         "modules.libusbcmd.so": ref(E0477, "live Senser pull from ILCE-7C FW 2.00 (artifacts/hardware/ilce-7c-2.00-pull/libusbcmd.so)"),
+        "runtime_fidelity": (
+            EvidenceRef(
+                path="docs/evidence/2600005-prism-link-phase2-physical-a7c-203.md",
+                detail="/tmp_bt overflowed at 888,832 B (0xd9000) on 1,024 KiB tmpfs during shot ram",
+            ),
+            EvidenceRef(
+                path="docs/evidence/2600006-prism-link-bidirectional-pcremote-and-align8.md",
+                detail="Cortex-A5 STRD alignment trap caught on physical ILCE-7C FW 2.03 (ALIGN(8) in mod_v2.ld)",
+            ),
+            EvidenceRef(
+                path="docs/evidence/2600007-prism-link-streamlining-live-usb-silent-ui-hud-and-debugd-a7c.md",
+                detail="Senser j_write uploads arrive with mode 0644 (requiring pl_chmod(0755) before execve)",
+            ),
+        ),
     },
     boundaries=(
-        "Offline 2.03 package and live 2.00 Senser pull of usb_extcmd.ko/libusbcmd.so only; "
-        "full /proc/kallsyms, /proc/osal/uipc, and live daemon execution on ILCE-7C are not yet exercised.",
+        "Offline 2.03 package and live 2.00 Senser pull of usb_extcmd.ko/libusbcmd.so; "
+        "volatile /tmp_bt PrismLink/BUS1 v2/PC Remote/debugd execution verified on physical FW 2.03 (E2600005-E2600007), "
+        "while persistent NAND/SD writes remain excluded.",
         "usb_extcmd.ko (FW 2.00) is metadata-only equivalent to ILCE-6400; libusbcmd.so is byte-identical.",
         "FW 2.03 packaged usb_extcmd.ko (14,796 B, sha256 050ff3913e172f1b98365d88f27c37f0dcd40ed7a6ec014ee8ccc82fba01ad2b) "
         "and libusbcmd.so (15,996 B, sha256 23b94deb094d31f160cfe1d46330f2425e94d4801dfccb66720c4cf4b81cfb7e) differ from the "

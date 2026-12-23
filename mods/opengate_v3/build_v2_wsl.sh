@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build OpenGate v3 as a unified SMOD v2 + SMNU + RLC1 mod for Mod Loader v2.
-# Usage: build_v2_wsl.sh OUTPUT_DIR [--target ilce_6400|ilce_6400_8257]
+# Usage: build_v2_wsl.sh OUTPUT_DIR [--target ilce_6400|ilce_6400_8257|ilce_7c_203]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -27,17 +27,47 @@ done
 mkdir -p "$OUT"
 DIR=mods/opengate_v3
 EXTRA_CFLAGS=()
+RELOC_LAYOUT="tools/native_camera/mlv2/reference_layout_ilce6400.txt"
+EXPECT_SMNU=4
+SMNU_ARGS=(
+  --submenu-item "4K Gate:0:5.1K OpenGate|OFF"
+  --submenu-item "HD Gate:0:1080p M10|OFF"
+  --submenu-item "M10 Timing:0:24p (23.98)|25p (PAL)|30p (29.97)|Stock"
+  --submenu-item "3/2 DAR:0:Auto (3/2)|OFF (16/9)"
+)
 if [ "$TARGET" = "ilce_6400_8257" ]; then
   EXTRA_CFLAGS+=(-DTARGET_ILCE6400_8257)
   HOOK_VA="0x0797afa4"
   MOD_NAME="Open Gate (8257)"
   GEN_HDR="$DIR/generated_tables_ilce_6400_8257.h"
+elif [ "$TARGET" = "ilce_7c_203_tierc" ]; then
+  EXTRA_CFLAGS+=(-DTARGET_ILCE7C_203_TIERC)
+  HOOK_VA="0x079a12c4"
+  MOD_NAME="Open Gate (6K)"
+  GEN_HDR="$DIR/generated_tables_ilce_7c_203_tierc.h"
+  RELOC_LAYOUT="tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+  EXPECT_SMNU=2
+  SMNU_ARGS=(
+    --submenu-item "4K Gate:0:5.1K OpenGate|6K Full (Exp)|OFF"
+    --submenu-item "3/2 DAR:0:Auto (3/2)|OFF (16/9)"
+  )
+elif [ "$TARGET" = "ilce_7c_203" ]; then
+  EXTRA_CFLAGS+=(-DTARGET_ILCE7C_203)
+  HOOK_VA="0x079a12c4"
+  MOD_NAME="Open Gate"
+  GEN_HDR="$DIR/generated_tables_ilce_7c_203.h"
+  RELOC_LAYOUT="tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+  EXPECT_SMNU=2
+  SMNU_ARGS=(
+    --submenu-item "4K Gate:0:5.1K OpenGate|OFF"
+    --submenu-item "3/2 DAR:0:Auto (3/2)|OFF (16/9)"
+  )
 elif [ "$TARGET" = "ilce_6400" ]; then
   HOOK_VA="0x0796bb24"
   MOD_NAME="Open Gate"
   GEN_HDR="$DIR/generated_tables_ilce_6400.h"
 else
-  echo "unsupported target: $TARGET (expected ilce_6400 or ilce_6400_8257)" >&2
+  echo "unsupported target: $TARGET (expected ilce_6400, ilce_6400_8257, or ilce_7c_203)" >&2
   exit 2
 fi
 
@@ -85,22 +115,20 @@ python3 -m tools.research.pack_mod_v2 \
   --bss 64 \
   --submenu-bss-off 4 \
   --submenu-cfg ogv3_cfg \
-  --submenu-item "4K Gate:0:5.1K OpenGate|OFF" \
-  --submenu-item "HD Gate:0:1080p M10|OFF" \
-  --submenu-item "M10 Timing:0:24p (23.98)|25p (PAL)|30p (29.97)|Stock" \
-  --submenu-item "3/2 DAR:0:Auto (3/2)|OFF (16/9)" \
+  "${SMNU_ARGS[@]}" \
   --hook "${HOOK_VA}:2de9f04fb7b004af4ff00008:tkhd_ser_tramp" \
   --data-symbol OG_PATCHES \
   --no-reloc 0x0800f04f \
-  --reloc-layout tools/native_camera/mlv2/reference_layout_ilce6400.txt \
+  --reloc-layout "$RELOC_LAYOUT" \
   --out "$OUT/OpenGate.mod" | tee "$OUT/pack.json"
 
-python3 - "$OUT/pack.json" "$OUT/ogv3.sym" <<'PY'
+python3 - "$OUT/pack.json" "$OUT/ogv3.sym" "$EXPECT_SMNU" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 pack = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+expect_smnu = int(sys.argv[3])
 relocs = pack.get("reloc_words", [])
 if len(relocs) != 1:
     raise SystemExit(f"expected exactly 1 relocation, got {len(relocs)}: {relocs}")
@@ -114,7 +142,7 @@ for line in Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
         break
 if sym_off is None or int(relocs[0]["offset"], 16) != sym_off:
     raise SystemExit(f"relocation offset {relocs[0]['offset']} does not match ml_ret_tkhd_ser ({sym_off})")
-if pack.get("submenu_items") != 4:
-    raise SystemExit(f"expected 4 SMNU option items (5 rows with Mod Status), got {pack.get('submenu_items')}")
-print(f"VERIFY_OK: reloc=1 (ml_ret_tkhd_ser @ {relocs[0]['offset']} -> {relocs[0]['value']} in libmpr.so), submenu_items=4, size={pack['size']}")
+if pack.get("submenu_items") != expect_smnu:
+    raise SystemExit(f"expected {expect_smnu} SMNU option items, got {pack.get('submenu_items')}")
+print(f"VERIFY_OK: reloc=1 (ml_ret_tkhd_ser @ {relocs[0]['offset']} -> {relocs[0]['value']} in libmpr.so), submenu_items={expect_smnu}, size={pack['size']}")
 PY

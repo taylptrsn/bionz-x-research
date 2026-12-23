@@ -5,7 +5,7 @@ import struct
 import unittest
 
 from src.a6400.mod_manager.smod import parse_smod
-from tools.research.pack_mod_v2 import FLAG_TARGETS, pack_smod_v2, pack_targets_table
+from tools.research.pack_mod_v2 import FLAG_BUS, FLAG_TARGETS, NO_FIXUP, pack_smod_v2, pack_targets_table
 
 
 class TestPackTargetsTable(unittest.TestCase):
@@ -86,6 +86,87 @@ class TestPackTargetsTable(unittest.TestCase):
         spec = self._aux_spec([0, 5])
         with self.assertRaisesRegex(ValueError, "duplicates ORIL"):
             pack_targets_table(spec, {"handler": 1}, code_len=64, bss_size=32)
+
+    def test_raw_tmpl_hex_and_fixup_sym(self) -> None:
+        spec = {
+            "bss_idx_off": 0,
+            "targets": [
+                {
+                    "oril_b8": "0x64588400",
+                    "oril_bc": "0x000ca5c4",
+                    "hooks": [
+                        {
+                            "lib": "libInfraRemote.so",
+                            "offset": "0x81ae68",
+                            "orig_hex": "00" * 8,
+                            "tmpl_hex": "dff800f000000000",
+                            "fixup_off": 4,
+                            "fixup_sym": "veneer_dst",
+                        },
+                        {
+                            "lib": "libInfraRemote.so",
+                            "offset": "0x691d8c",
+                            "orig_hex": "2de9f043",
+                            "tmpl_hex": "29f16cf8",
+                            "fixup_off": NO_FIXUP,
+                        },
+                    ],
+                    "word_patches": [],
+                }
+            ],
+        }
+        blob = pack_targets_table(spec, {"veneer_dst": 0x125}, code_len=512, bss_size=16)
+        # Header (16) + entry (12) + hook0 (64) + hook1 (64)
+        h0_off = 16 + 12
+        _, off0, sz0, fix0, _, orig0, tmpl0 = struct.unpack_from("<24sIBBH16s16s", blob, h0_off)
+        self.assertEqual(off0, 0x81AE68)
+        self.assertEqual(sz0, 8)
+        self.assertEqual(fix0, 4)
+        self.assertEqual(orig0[:8], b"\x00" * 8)
+        self.assertEqual(tmpl0[:8], bytes.fromhex("dff800f0") + struct.pack("<I", 0x125))
+        _, off1, sz1, fix1, _, orig1, tmpl1 = struct.unpack_from("<24sIBBH16s16s", blob, h0_off + 64)
+        self.assertEqual(off1, 0x691D8C)
+        self.assertEqual(sz1, 4)
+        self.assertEqual(fix1, NO_FIXUP)
+        self.assertEqual(orig1[:4], bytes.fromhex("2de9f043"))
+        self.assertEqual(tmpl1[:4], bytes.fromhex("29f16cf8"))
+        self.assertEqual(FLAG_BUS, 256)
+
+    def test_raw_tmpl_hex_rejects_mismatched_len_and_bad_fixup(self) -> None:
+        bad_len = {
+            "bss_idx_off": 0,
+            "targets": [
+                {
+                    "oril_b8": "0x64588400",
+                    "oril_bc": "0x000ca5c4",
+                    "hooks": [{"lib": "libInfraRemote.so", "offset": "0x81ae68", "orig_hex": "00" * 8, "tmpl_hex": "00" * 4}],
+                    "word_patches": [],
+                }
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "must match orig_hex"):
+            pack_targets_table(bad_len, {}, code_len=64, bss_size=16)
+        bad_fix = {
+            "bss_idx_off": 0,
+            "targets": [
+                {
+                    "oril_b8": "0x64588400",
+                    "oril_bc": "0x000ca5c4",
+                    "hooks": [
+                        {
+                            "lib": "libInfraRemote.so",
+                            "offset": "0x81ae68",
+                            "orig_hex": "00" * 8,
+                            "tmpl_hex": "00" * 8,
+                            "fixup_off": 6,
+                        }
+                    ],
+                    "word_patches": [],
+                }
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "fixup_off"):
+            pack_targets_table(bad_fix, {}, code_len=64, bss_size=16)
 
 
 if __name__ == "__main__":  # pragma: no cover

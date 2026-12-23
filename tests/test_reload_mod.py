@@ -56,6 +56,30 @@ class ReloadModTest(unittest.TestCase):
         self.assertEqual([h["target"] for h in m["hooks"]], [0x06309D48, 0x06309E54])
         self.assertEqual(m["bss_size"], 632)
 
+    def test_main_returns_nonzero_on_stopped_receipt(self):
+        import tempfile
+        from contextlib import nullcontext
+        from unittest import mock
+        from tools.research import reload_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            mp = Path(td) / "Test.mod"
+            mp.write_bytes(make_mod())
+
+            class _FakeDbg:
+                def request(self, _op, _payload=b""):
+                    return {"status": 0, "flags": 0, "payload": b"162/comm\n"}
+
+                def ping(self):
+                    return {"ok": True}
+
+            with (
+                mock.patch("tools.camera_debugger.connect", return_value=nullcontext(_FakeDbg())),
+                mock.patch.object(reload_mod, "resolve_im_pid", return_value=(None, "im.elf not found")),
+            ):
+                rc = reload_mod.main(["--mod", str(mp), "--transport", "auto"])
+            self.assertEqual(rc, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

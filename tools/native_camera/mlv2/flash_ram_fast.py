@@ -5,7 +5,7 @@ ilce_7rm4a, a6100, zv_e10, ilce_7rm3a) while preserving every hardened single-se
 and safety invariant:
 - Separate child process (--enter-only) for MSC -> 054C:0336 so 054C:0336 opens in a clean libusb context.
 - Linux kernel usb-storage driver detach before claiming MSC/Senser interfaces.
-- 48 KiB chunks + gzip compression ON by default (--no-gzip to disable) + same-session clear_halt retry.
+- 16,000 B chunks + gzip compression ON by default (--no-gzip to disable) + same-session clear_halt retry.
 - Readback-verified chunk resume keyed by (launcher pid, tar sha256).
 - SMOD_V2_FLAG_AUTO_ON (0x08) RAM-buffer patch on upload (opt-out --no-auto-on).
 - RAM-only hot-reload (--push-mod <path>) and optional Wi-Fi TCP push (--wifi <ip[:port]>).
@@ -77,7 +77,7 @@ _TARGET_ALIASES = {
     "a6400": "ilce_6400",
     "a6400a": "ilce_6400a",
     "ilce_6100": "a6100",
-    "ilce_7c": "a7c",
+    "ilce_7c": "a7c_203",
     "ilce_7c_203": "a7c_203",
     "a7m3": "ilce_7m3",
     "a7m3_404": "ilce_7m3",
@@ -129,19 +129,17 @@ def _profile_pid(profile_id: str, key: str) -> int | None:
 
 def resolve_flash_config(target: str = "a7c_203") -> TargetFlashConfig:
     """Resolve MSC/PC-Remote PIDs, stage dir, default mod, and switch helper for a body."""
-    tid = _TARGET_ALIASES.get(target.lower(), target.lower())
-    profile_id = {
-        "a7c_203": "ilce_7c",
-        "a7c": "ilce_7c",
-        "a6100": "ilce_6100",
-        "ilce_7rm3a": "ilce_7m3",
-    }.get(tid, tid)
+    from tools.research.camlink.usb_host import normalize_target_id
+
+    raw_t = target.strip().lower().replace("-", "_")
+    tid = _TARGET_ALIASES.get(raw_t, raw_t)
+    profile_id = normalize_target_id(tid)
     msc_pid = _profile_pid(profile_id, "mass_storage") or _profile_pid(profile_id, "stock_0ca8")
     if msc_pid is None and tid == "ilce_7rm4a":
         msc_pid = 0x0D9D
     pc_pid = _profile_pid(profile_id, "pc_remote")
     stage_dir = _STAGE_DIRS.get(tid, ROOT / f"artifacts/tests/{tid}_stage_a_filmsim")
-    default_mod = _MOD_PATHS.get(tid, ROOT / "mods/film_sims/FilmSimulations.mod")
+    default_mod = _MOD_PATHS.get(tid) or Path()
     switch_bin = _USB_SWITCH_BINS.get(tid)
     return TargetFlashConfig(
         target_id=tid,
@@ -153,13 +151,28 @@ def resolve_flash_config(target: str = "a7c_203") -> TargetFlashConfig:
     )
 
 
+from tools.research.camlink.receipts import atomic_write_text  # noqa: E402
+from tools.research.camlink.usb_host import (  # noqa: E402
+    cleanup_senser_tmp_bt,
+    close_senser_bounded,
+    detach_linux_kernel_driver,
+    detect_sony_usb,
+    infer_target_for_usb_pid,
+    is_senser_enospc,
+    known_msc_pids,
+    known_pc_remote_pids,
+    temporary_msc_winusb_swap,
+    unmount_sony_disks_macos,
+    wait_for_usb_mode,
+)
+
 DEFAULT_CFG = resolve_flash_config("a7c_203")
 STAGE_DIR = DEFAULT_CFG.stage_dir
 PROGRESS_FILE = STAGE_DIR / "flash_progress.json"
 DEFAULT_MOD = DEFAULT_CFG.default_mod
 USB_SWITCH_BIN = DEFAULT_CFG.usb_switch_bin or (ROOT / "artifacts/tests/usb_pc_remote_a7c_203/usb_pc_remote_arm")
-KNOWN_MSC_PIDS = (0x0D29, 0x0C02, 0x0CA8, 0x0F0F, 0x0D9D)
-KNOWN_PC_REMOTE_PIDS = (0x0D2B, 0x0CAA, 0x0D9F, 0x0C34)
+KNOWN_MSC_PIDS = known_msc_pids()
+KNOWN_PC_REMOTE_PIDS = known_pc_remote_pids()
 
 
 def usb_platform_hint() -> str:
@@ -177,15 +190,7 @@ def usb_platform_hint() -> str:
 
 
 def _detach_linux_driver(dev) -> None:
-    # Linux needs the kernel usb-storage driver detached before libusb can claim the
-    # interface; on macOS there is no detach step (guarded no-op there in practice).
-    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
-        return
-    try:
-        if dev.is_kernel_driver_active(0):
-            dev.detach_kernel_driver(0)
-    except Exception:
-        pass
+    detach_linux_kernel_driver(dev, interfaces=(0,))
 
 
 def _find_msc_device(msc_pid: int | None):
@@ -198,111 +203,18 @@ def _find_msc_device(msc_pid: int | None):
     return None
 
 
-@contextmanager
-def temporary_msc_winusb_swap(
-    msc_pid: int | None,
-    *,
-    data_dir: Path | None = None,
-    enabled: bool = True,
-    broker_factory=None,
-    usb_driver_mod=None,
-    senser_present_fn=None,
-):
-    """Temporarily bind WinUSB to a USBSTOR Sony MSC device for Senser entry, then restore USBSTOR.
-
-    No-op (zero UAC prompts) when ``enabled=False``, on non-Windows hosts, when ``054C:0336`` is
-    already connected, or when the MSC device is already bound to WinUSB/libusbK.
-    """
-    state: dict[str, object] = {"swapped": [], "restored": []}
-    if not enabled or (os.name != "nt" and usb_driver_mod is None):
-        yield state
-        return
-
-    already_senser = (
-        senser_present_fn()
-        if senser_present_fn is not None
-        else (usb is not None and usb.core.find(idVendor=0x054C, idProduct=0x0336) is not None)
-    )
-    if already_senser:
-        state["reason"] = "senser_already_present"
-        yield state
-        return
-
-    if usb_driver_mod is None:
-        from src.a6400.mod_manager import driver_broker, usb_driver as ud
-    else:
-        from src.a6400.mod_manager import driver_broker
-        ud = usb_driver_mod
-
-    records = ud.scan_sony_usb()
-    target_pids = {int(msc_pid)} if msc_pid is not None else set(KNOWN_MSC_PIDS)
-    swap_pids = sorted(
-        {
-            int(c["pid"])
-            for c in (ud.classify_device(r) for r in records)
-            if int(c["pid"]) in target_pids
-            and c["role"] == "mass_storage"
-            and c["needs_driver"]
-            and c["eligible"]
-        }
-    )
-    if not swap_pids:
-        state["reason"] = "no_usbstor_msc"
-        yield state
-        return
-
-    helper = ud.helper_status()
-    if not helper.get("verified"):
-        pids_str = ", ".join(f"054C:{p:04X}" for p in swap_pids)
-        print(
-            f"[driver-swap] {pids_str} is on Windows USBSTOR, and bundled_tools/libwdi/wdi-simple.exe "
-            f"is unavailable ({helper.get('detail')}); skipping automatic swap."
-        )
-        state["error"] = helper.get("detail")
-        yield state
-        return
-
-    swap_data_dir = Path(data_dir) if data_dir is not None else (ROOT / "artifacts" / "mod-manager" / "flash-driver-swap")
-    swap_data_dir.mkdir(parents=True, exist_ok=True)
-    broker = (broker_factory or driver_broker.BrokerClient)(swap_data_dir)
-    bound: list[int] = []
-    try:
-        try:
-            for pid in swap_pids:
-                broker.call("bind", pid=pid)
-                bound.append(pid)
-                state["swapped"] = list(bound)
-                print(f"[driver-swap] Temporarily bound WinUSB to 054C:{pid:04X} (will restore USBSTOR automatically)...")
-        except driver_broker.BrokerUnavailable as exc:
-            print(f"[driver-swap] Elevated driver broker unavailable ({exc}); continuing without swap.")
-            state["error"] = str(exc)
-            yield state
-            return
-        except Exception:
-            for pid in bound:
-                try:
-                    broker.call("restore", pid=pid)
-                    state["restored"] = [*state["restored"], pid]  # type: ignore[misc]
-                except Exception as rest_exc:
-                    state["restore_error"] = f"{type(rest_exc).__name__}: {rest_exc}"
-            raise
-
-        try:
-            yield state
-        finally:
-            for pid in bound:
-                try:
-                    broker.call("restore", pid=pid)
-                    state["restored"] = [*state["restored"], pid]  # type: ignore[misc]
-                    print(f"[driver-swap] Restored Windows USBSTOR driver on 054C:{pid:04X}.")
-                except Exception as rest_exc:
-                    state["restore_error"] = f"{type(rest_exc).__name__}: {rest_exc}"
-                    print(f"[driver-swap] WARNING: failed to restore USBSTOR on 054C:{pid:04X}: {rest_exc}")
-    finally:
-        broker.close()
+from tools.research.camlink.gates import (  # noqa: E402
+    check_core_gate,
+    core_capability,
+    core_insufficient as _core_insufficient,
+    mod_requirements,
+    prepare_mod_bytes,
+    resolve_mod_dependencies,
+)
 
 
 def enter_senser_child(msc_pid: int | None = None) -> None:
+    unmount_sony_disks_macos()
     for _ in range(30):
         if usb.core.find(idVendor=0x054C, idProduct=0x0336) is None:
             break
@@ -341,7 +253,7 @@ def enter_senser_child(msc_pid: int | None = None) -> None:
             time.sleep(0.5)
 
 
-if "--enter-only" in sys.argv:
+if __name__ == "__main__" and "--enter-only" in sys.argv:
     _msc_pid = None
     if "--msc-pid" in sys.argv:
         _idx = sys.argv.index("--msc-pid")
@@ -367,7 +279,18 @@ class SenserSession:
                     cmd = [sys.executable, __file__, "--enter-only"]
                     if self.msc_pid is not None:
                         cmd.extend(["--msc-pid", f"0x{self.msc_pid:04X}"])
-                    subprocess.run(cmd, check=True)
+                    try:
+                        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90.0)
+                    except subprocess.TimeoutExpired as exc:
+                        raise RuntimeError(f"enter_senser_child timed out after 90s: {exc}") from exc
+                    if proc.returncode != 0:
+                        err_lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip()]
+                        out_lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+                        tail_lines = (err_lines or out_lines)[-5:]
+                        detail = " | ".join(tail_lines) if tail_lines else f"exit {proc.returncode}"
+                        raise RuntimeError(f"enter_senser_child failed: {detail}")
+                    elif (proc.stdout or "").strip():
+                        print(proc.stdout.strip(), file=sys.stderr)
                     time.sleep(0.4)
                 dev = None
                 for _ in range(60):
@@ -403,10 +326,10 @@ class SenserSession:
                         time.sleep(0.4)
                 return
             except Exception as e:
-                if attempt == 2:
+                if "NO_MSC" in str(e) or attempt == 2:
                     raise
                 print(f"   [connect retry {attempt+1}: {e}]")
-                self.close()
+                close_senser_bounded(self)
                 time.sleep(2.5)
 
     def clear_pipes(self) -> None:
@@ -440,8 +363,9 @@ class SenserSession:
         self.auth = None
 
     def reconnect(self) -> None:
-        print("   [reconnecting 054C:0336...]")
-        self.close()
+        print("   [reconnecting 054C:0336...]", file=sys.stderr)
+        if not close_senser_bounded(self):
+            print("   [warning: prior Senser close timed out; opening fresh handle]", file=sys.stderr)
         time.sleep(0.8)
         self.connect()
 
@@ -460,15 +384,30 @@ class SenserSession:
         self.jiritsu(0x0F, b"\x00" + target_path.encode("ascii") + b"\x00")
 
     def j_write(self, target_path: str, payload: bytes) -> None:
+        enospc_cleaned = False
+        last_err: Exception | None = None
         for attempt in range(5):
             try:
                 self.j_set_path(target_path)
                 self.jiritsu(0x10, b"\x00\xff\x00" + payload)
                 return
             except Exception as e:
+                last_err = e
+                name = target_path.split("/")[-1]
+                if is_senser_enospc(e):
+                    if not enospc_cleaned and attempt < 4:
+                        enospc_cleaned = True
+                        freed = cleanup_senser_tmp_bt(self, include_chunks=False)
+                        print(
+                            f"   [/tmp_bt full (0x10000009) writing {name}; cleaned {len(freed)} stale file(s) and retrying]"
+                        )
+                        continue
+                    raise RuntimeError(
+                        f"/tmp_bt full (0x10000009) writing {name} even after cleanup; "
+                        "free space on the 1 MiB /tmp_bt tmpfs or use shot --half / SD."
+                    ) from e
                 if attempt == 4:
                     raise
-                name = target_path.split("/")[-1]
                 if "0x1000001c" in str(e):
                     print(f"   [camera rejected {name} (0x1000001c); clearing partial file and retrying same session]")
                     try:
@@ -488,6 +427,8 @@ class SenserSession:
                     self.j_delete(target_path)
                 except Exception:
                     pass
+        assert last_err is not None
+        raise last_err
 
     def j_read(self, target_path: str) -> tuple[int, bytes]:
         for attempt in range(5):
@@ -526,89 +467,7 @@ def load_progress(progress_file: Path = PROGRESS_FILE) -> dict:
 
 
 def save_progress(data: dict, progress_file: Path = PROGRESS_FILE) -> None:
-    progress_file.parent.mkdir(parents=True, exist_ok=True)
-    progress_file.write_text(json.dumps(data), encoding="utf-8")
-
-
-def core_capability(core_bytes: bytes | None) -> dict[str, bool]:
-    """Capability markers baked into core.bin: TGT1 (`oril_id`), EXC1 (`EXC1` or
-    `oril_id`+`ctx_v4_migrated`), TGT1 aux (`tgt_aux_nomatch`), and BUS1 (`BUS1`)."""
-    if not core_bytes:
-        return {"present": False, "tgt1": False, "aux": False, "excl": False, "bus": False}
-    tgt1 = b"oril_id" in core_bytes
-    return {
-        "present": True,
-        "tgt1": tgt1,
-        "aux": b"tgt_aux_nomatch" in core_bytes,
-        "excl": (b"EXC1" in core_bytes) or (tgt1 and b"ctx_v4_migrated" in core_bytes),
-        "bus": b"BUS1" in core_bytes,
-    }
-
-
-def mod_requirements(mod_path: Path) -> dict[str, bool]:
-    from src.a6400.mod_manager.smod import parse_smod
-
-    info = parse_smod(mod_path.read_bytes(), filename=mod_path.name)
-    return {
-        "tgt1": info.has_targets,
-        "excl": info.has_excl,
-        "aux": any(aux != 0 for _b8, _bc, aux in info.target_orils),
-        "bus": info.has_bus,
-    }
-
-
-def check_core_gate(mod_path: Path, core_bytes: bytes | None, *, target: str = "a7c_203",
-                    allow_old_core: bool = False, upgrade_core: Path | None = None) -> dict[str, bool]:
-    """Fail closed when the live/local core cannot load this mod's trailers.
-
-    Returns the capability dict. With upgrade_core set, a capable replacement core is
-    verified and named in the refusal: the USB/Wi-Fi push paths upload it through the
-    watcher `core.bin` payload case before pushing (older stage watchers refuse it with
-    PUSH_ERR not_mod; those stages need the base-flash reinstall printed in the message).
-    """
-    req = mod_requirements(mod_path)
-    cap = core_capability(core_bytes)
-    missing: list[str] = []
-    if req["tgt1"] and not cap["tgt1"]:
-        missing.append("TGT1 (oril_id)")
-    if req["excl"] and not cap["excl"]:
-        missing.append("EXC1 (EXC1/ctx_v4_migrated)")
-    if req["aux"] and not cap["aux"]:
-        missing.append("TGT1 aux (tgt_aux_nomatch)")
-    if req["bus"] and not cap["bus"]:
-        missing.append("BUS1 (BUS1)")
-    if not missing:
-        return cap
-    need = " + ".join(missing)
-    if allow_old_core:
-        print(f"WARNING: pushing {mod_path.name} onto a core without {need} (--allow-old-core); "
-              "TGT1/aux entries may be ignored or matched to the wrong target.")
-        return cap
-    stage_hint = (f"bash tools/native_camera/mlv2/build_wsl.sh <stage-dir> --target {target} && "
-                  f"python -m tools.native_camera.mlv2.flash_ram_fast --target {target} --stage-dir <stage-dir>")
-    if upgrade_core is not None:
-        up_cap = core_capability(Path(upgrade_core).read_bytes())
-        if (
-            (not req["tgt1"] or up_cap["tgt1"])
-            and (not req["excl"] or up_cap["excl"])
-            and (not req["aux"] or up_cap["aux"])
-            and (not req["bus"] or up_cap["bus"])
-        ):
-            raise RuntimeError(
-                f"{mod_path.name} requires a core with {need}; verified upgrade core {upgrade_core} "
-                f"is capable -- re-run the push so it uploads via the watcher, or install it with "
-                f"the base flash ({stage_hint})."
-            )
-        raise RuntimeError(
-            f"{mod_path.name} requires a core with {need}; upgrade core {upgrade_core} is NOT capable "
-            f"(tgt1={up_cap['tgt1']}, excl={up_cap['excl']}, aux={up_cap['aux']}, bus={up_cap['bus']}). "
-            f"Rebuild mlv2 from current source first: {stage_hint}"
-        )
-    raise RuntimeError(
-        f"{mod_path.name} requires a core with {need} (live core capability: {cap}); "
-        f"refusing to push. Upgrade via base flash: {stage_hint} "
-        "or pass --upgrade-core <core.bin> to verify a replacement core."
-    )
+    atomic_write_text(progress_file, json.dumps(data))
 
 
 def prepare_mod_payload(
@@ -621,20 +480,11 @@ def prepare_mod_payload(
     upgrade_core: Path | None = None,
     target: str = "a7c_203",
 ) -> tuple[str, bytes]:
-    """Load/validate a .mod, optionally set SMOD_V2_FLAG_AUTO_ON, and optionally gzip-compress it."""
-    from src.a6400.mod_manager.smod import parse_smod
-
-    mod_bytes = bytearray(mod_path.read_bytes())
-    info = parse_smod(bytes(mod_bytes), filename=mod_path.name)
+    """Load/validate a .mod via ``camlink.gates``, optionally set AUTO_ON, and optionally gzip-compress."""
+    raw, _info = prepare_mod_bytes(mod_path, auto_on=auto_on)
     if core_bytes is not None:
         check_core_gate(mod_path, core_bytes, target=target, allow_old_core=allow_old_core,
                         upgrade_core=upgrade_core)
-    if auto_on and len(mod_bytes) >= 12 and mod_bytes[:4] == b"SMOD":
-        flags = struct.unpack_from("<I", mod_bytes, 8)[0]
-        if (flags & 0x08) == 0:
-            struct.pack_into("<I", mod_bytes, 8, flags | 0x08)
-            print(f"Set SMOD_V2_FLAG_AUTO_ON (flags 0x{flags:x} -> 0x{flags|0x08:x}) in RAM upload")
-    raw = bytes(mod_bytes)
     mod_name = mod_path.name
     if use_gzip:
         gz = gzip.compress(raw, compresslevel=6)
@@ -645,9 +495,7 @@ def prepare_mod_payload(
 
 def resolve_push_mod_list(mod_path: Path, target_id: str) -> list[Path]:
     """Expand ``mod_path`` with any required dependency mods (dependencies first)."""
-    from src.a6400.mod_manager.catalog import resolve_required_mod_paths
-
-    paths, auto_deps = resolve_required_mod_paths([mod_path], target_id=target_id, deps_first=True)
+    paths, auto_deps = resolve_mod_dependencies([mod_path], target_id=target_id, deps_first=True)
     for req_by, dep_path in auto_deps:
         print(f"[deps] {req_by} requires {dep_path.name} -> flashing {dep_path} as well")
     return paths
@@ -720,18 +568,20 @@ def push_mod_via_watcher(sess: SenserSession, mod_path: Path, t0: float, *, auto
         sess.j_delete("/tmp/jiritsu/../../tmp_bt/mlv2/push_res")
     except Exception:
         pass
-    for idx, off in enumerate(range(0, len(mod_bytes), CHUNK_SZ)):
-        chunk = mod_bytes[off : off + CHUNK_SZ]
-        sess.j_write(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{idx:03d}", chunk)
-        print(f"   mod chunk u{idx:03d} ({len(chunk)} B)")
+    # Delete stale higher chunks BEFORE writing so leftovers from an aborted larger upload
+    # cannot trigger 0x10000009 (ENOSPC) mid-transfer.
     extra_idx = n_chunks
-    while extra_idx < n_chunks + 16:
+    while extra_idx < n_chunks + 32:
         try:
             if sess.j_delete(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{extra_idx:03d}") != 0:
                 break
         except Exception:
             break
         extra_idx += 1
+    for idx, off in enumerate(range(0, len(mod_bytes), CHUNK_SZ)):
+        chunk = mod_bytes[off : off + CHUNK_SZ]
+        sess.j_write(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{idx:03d}", chunk)
+        print(f"   mod chunk u{idx:03d} ({len(chunk)} B)")
     sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/push_go", mod_name.encode("ascii"))
     time.sleep(1.5)
     for _ in range(20):
@@ -766,18 +616,17 @@ def upload_core_via_watcher(sess: SenserSession, core_path: Path, t0: float) -> 
         sess.j_delete("/tmp/jiritsu/../../tmp_bt/mlv2/push_res")
     except Exception:
         pass
-    for idx, off in enumerate(range(0, len(data), CHUNK_SZ)):
-        sess.j_write(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{idx:03d}", data[off:off + CHUNK_SZ])
-    # Clear stale higher chunks from an aborted larger upload, as the mod push does:
-    # the watcher concatenates u[0-9][0-9][0-9], so leftovers would corrupt core.bin.
+    # Clear stale higher chunks BEFORE writing so leftovers cannot trigger 0x10000009 or corrupt core.bin.
     extra_idx = n_chunks
-    while extra_idx < n_chunks + 16:
+    while extra_idx < n_chunks + 32:
         try:
             if sess.j_delete(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{extra_idx:03d}") != 0:
                 break
         except Exception:
             break
         extra_idx += 1
+    for idx, off in enumerate(range(0, len(data), CHUNK_SZ)):
+        sess.j_write(f"/tmp/jiritsu/../../tmp_bt/mlv2/u{idx:03d}", data[off:off + CHUNK_SZ])
     sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/push_go", b"core.bin")
     for _ in range(30):
         st, raw = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/push_res")
@@ -799,17 +648,6 @@ def upload_core_via_watcher(sess: SenserSession, core_path: Path, t0: float) -> 
     print(f"[{time.monotonic()-t0:.1f}s] core.bin upgraded and verified (sha256={sha[:16]}...); "
           "nudge MENU on the camera to reload the core.")
     return sha
-
-
-def _core_insufficient(mod_path: Path, core_bytes: bytes | None) -> bool:
-    req = mod_requirements(mod_path)
-    cap = core_capability(core_bytes)
-    return (
-        bool(req["tgt1"] and not cap["tgt1"])
-        or bool(req["excl"] and not cap["excl"])
-        or bool(req["aux"] and not cap["aux"])
-        or bool(req["bus"] and not cap["bus"])
-    )
 
 
 def wifi_push_core(core_path: Path, host_spec: str, *, timeout_s: float = 30.0) -> int:
@@ -839,9 +677,7 @@ def _wifi_ensure_core(mod_path: Path, host_spec: str, *, core_bytes: bytes | Non
         return core_bytes
     if upgrade_core is not None:
         up_bytes = upgrade_core.read_bytes()
-        up_cap = core_capability(up_bytes)
-        req = mod_requirements(mod_path)
-        if up_cap["tgt1"] and (not req["aux"] or up_cap["aux"]):
+        if not _core_insufficient(mod_path, up_bytes):
             wifi_push_core(upgrade_core, host_spec)
             return up_bytes
     check_core_gate(mod_path, core_bytes, target=target, allow_old_core=allow_old_core,
@@ -850,7 +686,7 @@ def _wifi_ensure_core(mod_path: Path, host_spec: str, *, core_bytes: bytes | Non
 
 
 WATCH_LOG_NAMES = ("film_sim_live.log", "mod_loader.log")
-WATCH_SUFFIXES = {".c", ".h", ".S", ".s", ".mod", ".json"}
+WATCH_SUFFIXES = {".c", ".h", ".S", ".s", ".ld", ".toml", ".mod", ".json"}
 
 
 def snapshot_paths(paths: list[Path]) -> dict[str, tuple[int, int]]:
@@ -919,35 +755,44 @@ def _watch_build(args, mod_path: Path) -> None:
     """Watch-cycle rebuild. On Windows this must go through tools.build_mod.main(),
     which owns the WSL re-exec; calling build_mod.build_mod() directly there raises
     in resolve_toolchain() (no native ARM gcc on Windows)."""
-    if args.no_build or not (mod_path.parent / "targets.json").is_file():
+    tj = mod_path.parent / "targets.json"
+    if args.no_build or not tj.is_file():
         mod_requirements(mod_path)  # parse-verify only
         return
-    if sys.platform == "win32":
-        from tools.build_mod import main as _build_mod_main
-
-        try:
-            rel_mod = mod_path.parent.resolve().relative_to(ROOT.resolve())
-        except ValueError:
+    try:
+        spec = json.loads(tj.read_text(encoding="utf-8"))
+        mod_file = spec.get("mod_file")
+        if mod_file and str(mod_file) != mod_path.name:
             raise RuntimeError(
-                "--watch on Windows rebuilds via WSL and needs --push-mod inside the repository"
-            ) from None
-        # as_posix: the WSL-side python receives these strings literally; Windows
-        # backslashes would not resolve to the mod directory there.
-        argv = [rel_mod.as_posix(), "--out", rel_mod.as_posix()]
-        if args.watch_target:
-            argv += ["--target", args.watch_target]
-        if args.watch_skip_tests:
-            argv.append("--skip-tests")
-        rc = _build_mod_main(argv)
-        if rc != 0:
-            raise RuntimeError(f"tools.build_mod failed in watch cycle (exit {rc})")
-        _clean_watch_intermediates(mod_path.parent)
-        return
-    from tools.build_mod import build_mod as _build_one
+                f"targets.json mod_file={mod_file!r} does not match requested {mod_path.name!r}"
+            )
+    except (OSError, json.JSONDecodeError):
+        pass
+    try:
+        if sys.platform == "win32":
+            from tools.build_mod import main as _build_mod_main
 
-    _build_one(str(mod_path.parent), args.watch_target, out_dir=mod_path.parent,
-               skip_tests=args.watch_skip_tests)
-    _clean_watch_intermediates(mod_path.parent)
+            try:
+                rel_mod = mod_path.parent.resolve().relative_to(ROOT.resolve())
+            except ValueError:
+                raise RuntimeError(
+                    "--watch on Windows rebuilds via WSL and needs --push-mod inside the repository"
+                ) from None
+            argv = [rel_mod.as_posix(), "--out", rel_mod.as_posix()]
+            if args.watch_target:
+                argv += ["--target", args.watch_target]
+            if args.watch_skip_tests:
+                argv.append("--skip-tests")
+            rc = _build_mod_main(argv)
+            if rc != 0:
+                raise RuntimeError(f"tools.build_mod failed in watch cycle (exit {rc})")
+            return
+        from tools.build_mod import build_mod as _build_one
+
+        _build_one(str(mod_path.parent), args.watch_target, out_dir=mod_path.parent,
+                   skip_tests=args.watch_skip_tests)
+    finally:
+        _clean_watch_intermediates(mod_path.parent)
 
 
 def _clean_watch_intermediates(mod_dir: Path) -> None:
@@ -956,8 +801,94 @@ def _clean_watch_intermediates(mod_dir: Path) -> None:
         for stale in mod_dir.glob(pattern):
             try:
                 stale.unlink()
+            except PermissionError as exc:
+                print(
+                    f"Warning: permission denied removing {stale} ({exc}); fix ownership or run with sudo.",
+                    file=sys.stderr,
+                )
             except OSError:
                 pass
+
+
+def _push_via_prism_ptp(
+    mod_paths: list[Path],
+    *,
+    auto_on: bool,
+    target: str,
+    pc_remote_pid: int | None = None,
+    allow_old_core: bool = False,
+    core_bytes: bytes | None = None,
+    pull_log_dir: Path | None = None,
+    stamp: str = "",
+) -> None:
+    from tools.research.prism_link import PL_CH_LOADER_LOG, PtpLinkSession
+
+    sess_p = PtpLinkSession(pid=pc_remote_pid)
+    try:
+        for m_path in mod_paths:
+            res = sess_p.push_mod(
+                m_path,
+                auto_on=auto_on,
+                auto_menu=True,
+                target=target,
+                resolve_deps=False,
+                allow_old_core=allow_old_core,
+                core_bytes=core_bytes,
+            )
+            print(f"[prism-ptp] pushed {m_path.name} ({target}): {res.strip()}")
+        if pull_log_dir is not None:
+            try:
+                raw_log = sess_p.read_channel(PL_CH_LOADER_LOG)
+                if raw_log:
+                    pull_log_dir.mkdir(parents=True, exist_ok=True)
+                    dest = pull_log_dir / f"{stamp or time.strftime('%Y%m%d-%H%M%S')}-mod_loader.log"
+                    dest.write_bytes(raw_log)
+                    print(f"[watch] pulled {dest}")
+            except Exception as exc:
+                print(f"[watch] note: could not pull ch-9 loader log ({exc})", file=sys.stderr)
+    finally:
+        sess_p.close()
+
+
+def _reload_via_debugger(
+    mod_path: Path,
+    *,
+    target: str,
+    auto_on: bool,
+    core_bin: Path | None = None,
+) -> None:
+    from tools.research.reload_mod import main as _reload_main
+
+    argv = ["--mod", str(mod_path), "--target", target]
+    if core_bin is not None:
+        argv.extend(["--core", str(core_bin)])
+    if auto_on:
+        argv.append("--auto-on")
+    rc = _reload_main(argv)
+    if rc:
+        raise RuntimeError(f"reload_mod failed (exit {rc})")
+
+
+def _resolve_push_backend(requested: str) -> tuple[str, int | None]:
+    if requested != "auto":
+        return requested, None
+    kind, det_pid = detect_sony_usb()
+    if kind == "ptp":
+        # Probe whether Prism Link is actually live before choosing prism-ptp blindly.
+        try:
+            from tools.research.prism_link import PtpLinkSession
+
+            with PtpLinkSession(pid=det_pid) as probe:
+                probe.get_status()
+            return "prism-ptp", det_pid
+        except Exception as exc:
+            print(
+                f"Note: PC Remote (054C:{det_pid:04X}) detected, but Prism Link is not responding ({exc}). "
+                "Run `python -m tools.research.prism_link stage` first or pass --backend senser.",
+                file=sys.stderr,
+            )
+            return "prism-ptp", det_pid
+    return "senser", None
 
 
 def _run_watch(args, cfg, msc_pid: int | None) -> None:
@@ -965,12 +896,20 @@ def _run_watch(args, cfg, msc_pid: int | None) -> None:
     -> Unicorn verify (inside build_mod) -> push -> pull logs. Identical on Windows
     (builds re-exec via WSL inside tools.build_mod), macOS, and Linux."""
     mod_path: Path = args.push_mod
-    watch_paths: list[Path] = args.watch_src or [mod_path]
+    if args.watch_src:
+        watch_paths: list[Path] = list(args.watch_src)
+    else:
+        from tools.research.prism_link import _collect_watch_paths
+
+        watch_paths = _collect_watch_paths(mod_path.resolve(), mod_path.parent.resolve(), mod_path.parent.resolve())
     log_dir: Path = args.watch_log_dir or (ROOT / "artifacts/tests/watch-logs")
     local_core = args.core_bin.read_bytes() if args.core_bin else None
+    backend, det_ptp_pid = _resolve_push_backend(getattr(args, "backend", "auto"))
 
     def cycle() -> None:
-        nonlocal local_core
+        nonlocal local_core, backend, det_ptp_pid
+        if getattr(args, "backend", "auto") == "auto":
+            backend, det_ptp_pid = _resolve_push_backend("auto")
         t0 = time.monotonic()
         print(f"[watch] cycle start: {mod_path}", flush=True)
         _watch_build(args, mod_path)
@@ -983,21 +922,53 @@ def _run_watch(args, cfg, msc_pid: int | None) -> None:
                           upgrade_core=args.upgrade_core, target=cfg.target_id)
             print("[watch] pushed via Wi-Fi (logs are pulled over USB only)")
             return
-        sess = SenserSession(msc_pid=msc_pid)
-        try:
-            st0, raw0 = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/receipt")
-            receipt = raw0.decode(errors="replace") if st0 == 0 else ""
-            if "A7M3_RAM_WATCH_READY" not in receipt:
-                raise RuntimeError("Camera is not running the RAM watcher (A7M3_RAM_WATCH_READY missing). Run base flash first.")
-            use_gzip = args.gzip and ("gzip=1" in receipt)
-            push_mod_via_watcher(sess, mod_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gzip,
-                                 allow_old_core=args.allow_old_core, upgrade_core=args.upgrade_core,
-                                 target=cfg.target_id)
+        if backend == "prism-ptp":
+            from tools.camera_debugger import host_lock
+
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            for pulled in pull_watch_logs(sess, log_dir, stamp):
-                print(f"[watch] pulled {pulled}")
-        finally:
-            sess.close()
+            with host_lock():
+                _push_via_prism_ptp(
+                    resolve_push_mod_list(mod_path, cfg.target_id),
+                    auto_on=not args.no_auto_on,
+                    target=cfg.target_id,
+                    pc_remote_pid=det_ptp_pid or cfg.pc_remote_pid,
+                    allow_old_core=args.allow_old_core,
+                    core_bytes=local_core,
+                    pull_log_dir=log_dir,
+                    stamp=stamp,
+                )
+            print(f"[watch] cycle done in {time.monotonic()-t0:.1f}s via prism-ptp")
+            return
+        if backend == "debugger":
+            for m_path in resolve_push_mod_list(mod_path, cfg.target_id):
+                _reload_via_debugger(
+                    m_path,
+                    target=cfg.target_id,
+                    auto_on=not args.no_auto_on,
+                    core_bin=args.core_bin,
+                )
+            print(f"[watch] cycle done in {time.monotonic()-t0:.1f}s via debugger")
+            return
+        from tools.camera_debugger import host_lock
+
+        with host_lock():
+            with temporary_msc_winusb_swap(msc_pid, enabled=not args.no_driver_swap):
+                sess = SenserSession(msc_pid=msc_pid)
+                try:
+                    st0, raw0 = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/receipt")
+                    receipt = raw0.decode(errors="replace") if st0 == 0 else ""
+                    if "A7M3_RAM_WATCH_READY" not in receipt:
+                        raise RuntimeError("Camera is not running the RAM watcher (A7M3_RAM_WATCH_READY missing). Run base flash first.")
+                    use_gzip = args.gzip and ("gzip=1" in receipt)
+                    for m_path in resolve_push_mod_list(mod_path, cfg.target_id):
+                        push_mod_via_watcher(sess, m_path, t0, auto_on=not args.no_auto_on, use_gzip=use_gzip,
+                                             allow_old_core=args.allow_old_core, upgrade_core=args.upgrade_core,
+                                             target=cfg.target_id)
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    for pulled in pull_watch_logs(sess, log_dir, stamp):
+                        print(f"[watch] pulled {pulled}")
+                finally:
+                    close_senser_bounded(sess)
         print(f"[watch] cycle done in {time.monotonic()-t0:.1f}s; nudging MENU on the camera activates the mod")
 
     cycles = watch_loop(snapshot_fn=lambda: snapshot_paths(watch_paths), on_change=cycle,
@@ -1006,8 +977,8 @@ def _run_watch(args, cfg, msc_pid: int | None) -> None:
 
 
 def main(default_target: str = "a7c_203") -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--target", default=default_target, help=f"Camera body/firmware target (default: {default_target})")
+    ap = argparse.ArgumentParser(description="Multi-body RAM-only uploader and hot-reloader for Sony BIONZ X (MSC -> Senser 054C:0336).")
+    ap.add_argument("--target", default=None, help=f"Camera body/firmware target (auto-detected from USB PID, fallback: {default_target})")
     ap.add_argument("--msc-pid", default=None, help="Override Mass Storage USB PID (e.g. 0x0D29)")
     ap.add_argument("--push-mod", type=Path, default=None, help="Hot-push/reload a single .mod via the RAM watcher")
     ap.add_argument("--no-default-mod", action="store_true", help="Skip pushing default FilmSimulations.mod after base install")
@@ -1036,10 +1007,37 @@ def main(default_target: str = "a7c_203") -> None:
     ap.add_argument("--no-build", action="store_true", help="Watch mode: push the .mod as-is without rebuilding")
     ap.add_argument("--watch-skip-tests", action="store_true", help="Watch mode: skip the mod Unicorn harness during rebuild")
     ap.add_argument("--no-driver-swap", action="store_true", help="Do not temporarily swap Windows USBSTOR->WinUSB on the MSC PID")
+    ap.add_argument("-q", "--quiet", action="store_true", help="Suppress non-essential diagnostic chatter on stderr")
+    ap.add_argument(
+        "--backend",
+        choices=("auto", "prism-ptp", "debugger", "senser"),
+        default="auto",
+        help="Transport backend for --push-mod/--watch (default: auto prefers live Prism Link PC Remote over Senser)",
+    )
     args = ap.parse_args()
 
-    cfg = resolve_flash_config(args.target)
-    msc_pid = int(args.msc_pid, 0) if args.msc_pid else cfg.msc_pid
+    # Validate arguments upfront before touching USB.
+    if args.enable_wifi is not None:
+        try:
+            int(args.enable_wifi)
+        except ValueError:
+            ap.error(f"--enable-wifi port must be an integer, got {args.enable_wifi!r}")
+    if args.watch and args.push_mod is None:
+        ap.error("--watch requires --push-mod <path>")
+    if args.wifi is not None and args.push_mod is None:
+        ap.error("--wifi requires --push-mod <path>")
+
+    target_sel = args.target
+    if target_sel is None:
+        _k, _p = detect_sony_usb()
+        if _k == "senser" and not args.msc_pid:
+            ap.error("Camera is already in Senser mode (054C:0336); pass --target explicitly.")
+        target_sel = infer_target_for_usb_pid(_p) or default_target
+    cfg = resolve_flash_config(target_sel)
+    try:
+        msc_pid = int(args.msc_pid, 0) if args.msc_pid else cfg.msc_pid
+    except ValueError:
+        ap.error(f"invalid --msc-pid hex value: {args.msc_pid!r}")
     pc_remote_pid = cfg.pc_remote_pid
     stage_dir = args.stage_dir or cfg.stage_dir
     progress_file = stage_dir / "flash_progress.json"
@@ -1047,20 +1045,11 @@ def main(default_target: str = "a7c_203") -> None:
     default_mod = cfg.default_mod
 
     if args.watch:
-        if args.push_mod is None:
-            raise RuntimeError("--watch requires --push-mod <path>")
-        if args.wifi is not None:
-            _run_watch(args, cfg, msc_pid)
-        else:
-            from tools.camera_debugger import host_lock
-
-            with host_lock():
-                _run_watch(args, cfg, msc_pid)
+        # Locking & WinUSB swap are scoped per cycle inside _run_watch so idle polls never hold them.
+        _run_watch(args, cfg, msc_pid)
         return
 
     if args.wifi is not None:
-        if args.push_mod is None:
-            raise RuntimeError("--wifi requires --push-mod <path>")
         local_core = args.core_bin.read_bytes() if args.core_bin else None
         for m_path in resolve_push_mod_list(args.push_mod, cfg.target_id):
             local_core = _wifi_ensure_core(m_path, args.wifi, core_bytes=local_core,
@@ -1071,6 +1060,31 @@ def main(default_target: str = "a7c_203") -> None:
                           upgrade_core=args.upgrade_core, target=cfg.target_id)
         print("HOT-RELOAD QUEUED via Wi-Fi! Nudge MENU on the camera to activate.")
         return
+
+    if args.push_mod is not None:
+        eff_backend, det_ptp_pid = _resolve_push_backend(args.backend)
+        if eff_backend == "prism-ptp":
+            from tools.camera_debugger import host_lock
+
+            with host_lock():
+                _push_via_prism_ptp(
+                    resolve_push_mod_list(args.push_mod, cfg.target_id),
+                    auto_on=not args.no_auto_on,
+                    target=cfg.target_id,
+                    pc_remote_pid=det_ptp_pid or cfg.pc_remote_pid,
+                    allow_old_core=args.allow_old_core,
+                    core_bytes=args.core_bin.read_bytes() if args.core_bin else None,
+                )
+            return
+        if eff_backend == "debugger":
+            for m_path in resolve_push_mod_list(args.push_mod, cfg.target_id):
+                _reload_via_debugger(
+                    m_path,
+                    target=cfg.target_id,
+                    auto_on=not args.no_auto_on,
+                    core_bin=args.core_bin,
+                )
+            return
 
     from tools.camera_debugger import host_lock
     t0 = time.monotonic()
@@ -1145,7 +1159,14 @@ def _run_flash_session(args, cfg, msc_pid, pc_remote_pid, stage_dir, default_mod
                         lj_ok = True
                         break
                     except Exception as e:
-                        print(f"   [libJit.so try {lj_try+1} err: {e}; reconnecting & checking receipt...]")
+                        if is_senser_enospc(e):
+                            freed = cleanup_senser_tmp_bt(sess, include_chunks=False)
+                            print(f"   [/tmp_bt full (0x10000009) writing libJit.so; cleaned {len(freed)} file(s)]", file=sys.stderr)
+                        try:
+                            sess.j_delete("/tmp/jiritsu/libJit.so")
+                        except Exception:
+                            pass
+                        print(f"   [libJit.so try {lj_try+1} err: {e}; reconnecting & checking receipt...]", file=sys.stderr)
                         sess.reconnect()
                         st_chk, raw_chk = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/receipt")
                         if st_chk == 0 and b"A7M3_RAM_USB_WAIT" in raw_chk:
@@ -1257,31 +1278,36 @@ def _run_flash_session(args, cfg, msc_pid, pc_remote_pid, stage_dir, default_mod
             sw_mode = "a2" if args.auto_pc_remote else "a1"
             sw_delay = max(0, min(15, int(args.usb_switch_delay)))
             sw_bytes = usb_switch_bin.read_bytes()
+            sw_sha = hashlib.sha256(sw_bytes).hexdigest()
             try:
                 sess.j_delete("/tmp/jiritsu/../../tmp_bt/mlv2/usb_pc_remote_bin")
             except Exception:
                 pass
             sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/usb_pc_remote_bin", sw_bytes)
+            st_sw, rb_sw = sess.j_read("/tmp/jiritsu/../../tmp_bt/mlv2/usb_pc_remote_bin")
+            if st_sw != 0 or hashlib.sha256(bytes(rb_sw)).hexdigest() != sw_sha:
+                try:
+                    sess.j_delete("/tmp/jiritsu/../../tmp_bt/mlv2/usb_pc_remote_bin")
+                except Exception:
+                    pass
+                raise RuntimeError(f"usb_pc_remote_bin readback SHA-256 mismatch (status=0x{st_sw:08x})")
             eff_delay = max(2, sw_delay) if sw_mode == "a2" else sw_delay
             sess.j_write("/tmp/jiritsu/../../tmp_bt/mlv2/usb_switch_req", f"{sw_mode} {eff_delay}\n".encode("ascii"))
             print(f"[{time.monotonic()-t0:.1f}s] Queued RAM-only PC Remote ({sw_mode}, delay={eff_delay}s); pre-arming before Senser exit...")
             if sw_mode == "a2":
-                time.sleep(1.8)
+                time.sleep(1.5)
 
         print(f"[{time.monotonic()-t0:.1f}s] DONE!")
     finally:
-        sess.close()
+        close_senser_bounded(sess)
 
     if args.auto_pc_remote and not args.no_wait_pc_remote:
         wait_pids = (cfg.pc_remote_pid,) if cfg.pc_remote_pid is not None else KNOWN_PC_REMOTE_PIDS
         print(f"Waiting for PC Remote ({', '.join(f'054C:{p:04X}' for p in wait_pids)}) enumeration...")
-        deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline:
-            for p in wait_pids:
-                if usb.core.find(idVendor=0x054C, idProduct=p) is not None:
-                    print(f"PC Remote (054C:{p:04X}) enumerated!")
-                    return
-            time.sleep(0.35)
+        found_p = wait_for_usb_mode("ptp", timeout_s=20.0, poll_s=0.35, target_pids=wait_pids)
+        if found_p is not None:
+            print(f"PC Remote (054C:{found_p:04X}) enumerated!")
+            return
         raise RuntimeError("PC Remote did not enumerate within 20s; check /tmp_bt/mlv2/usb_switch.log or replug USB.")
 
 

@@ -861,9 +861,17 @@ def inspect(
 
 
 def capture_failure_context(dbg: Any, report: Report) -> None:
-    """On any non-success verdict: kernel log tail next to the mod and loader logs, all read-only."""
-    with contextlib.suppress(Exception):
-        report.facts["klog_tail"] = tail(_exec(dbg, "busybox tail -n 40 /proc/klog 2>/dev/null"), 40)
+    """On any non-success verdict: collect read-only diagnostic context via shared transport helper."""
+    from tools.camera_transport import capture_failure_context as _capture_ctx
+
+    ctx = _capture_ctx(dbg)
+    report.facts["klog_tail"] = ctx.get("klog_tail", [])
+    if ctx.get("loader_log_tail"):
+        report.facts["loader_log_tail"] = ctx["loader_log_tail"]
+    if ctx.get("reload_result"):
+        report.facts["reload_result"] = ctx["reload_result"]
+    if ctx.get("errors"):
+        report.facts["failure_context_errors"] = ctx["errors"]
 
 
 def _hook_reason(name: str, info: dict[str, Any]) -> str:

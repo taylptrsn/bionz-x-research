@@ -13,11 +13,11 @@ hdr_start_remote_usb:   .word 0   /* +0x04: optional CmnViewNetworkUtil::startRe
 hdr_orig_ev_push_cont:  .word 0   /* +0x08: EventManager::push + 0x10 | 1 */
 hdr_usbctrl_get_inst:   .word 0   /* +0x0c: UsbControl::GetInstance | 1 */
 hdr_usbctrl_send_jack:  .word 0   /* +0x10: UsbControl::sendJackStatusToInput | 1 */
-hdr_bkup_read_off:      .word (bkup_read_wrapper - _start) + 1   /* +0x14 */
-hdr_ev_push_off:        .word (ev_push_wrapper - _start) + 1     /* +0x18 */
+hdr_bkup_read_off:      .word (bkup_read_wrapper - _start) | 1   /* +0x14 */
+hdr_ev_push_off:        .word (ev_push_wrapper - _start) | 1     /* +0x18 */
 hdr_mlv2_auto_boot:     .word 0   /* +0x1c: optional testcmd_base + ml_before_set_root | 1 */
 hdr_orig_bkup_write:    .word 0   /* +0x20: original BackupManager::Bkup_Write | 1 */
-hdr_bkup_write_off:     .word (bkup_write_wrapper - _start) + 1  /* +0x24 */
+hdr_bkup_write_off:     .word (bkup_write_wrapper - _start) | 1  /* +0x24 */
 
 /* int bkup_read_wrapper(int key, void *out) */
 .thumb_func

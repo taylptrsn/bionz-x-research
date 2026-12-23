@@ -8,7 +8,7 @@ SECTIONS
         *(.text*)
         *(.rodata*)
         *(.data*)
-        . = ALIGN(4);
+        . = ALIGN(8);
     }
     /* First byte of the zero-filled --bss area the core maps right after the code. */
     PROVIDE_HIDDEN(__smod_bss = .);

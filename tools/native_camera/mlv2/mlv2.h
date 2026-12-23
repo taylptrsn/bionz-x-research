@@ -168,6 +168,9 @@
 /* Reload request: one mod file name (no directory). The core consumes it on the UI thread. */
 #define MLV2_RELOAD_REQ       "/tmp_bt/mlv2/reload"
 #define MLV2_RELOAD_RESULT    "/tmp_bt/mlv2/reload.result"
+/* Opt-in flag file: when present, enable_loaded_arg() applies mod hooks via a raw clone(SIGCHLD)
+ * ptrace thread-freeze helper (skipping psm_dig_level_m utime <= 256) instead of live patching. */
+#define MLV2_FREEZE_HOOKS_FLAG "/tmp_bt/mlv2/freeze-hooks"
 
 /* ---- Core image file ---- */
 #define MLV2_CORE_MAGIC       0x52434c4du   /* "MLCR" */
@@ -208,8 +211,9 @@ _Static_assert(sizeof(ShimState) <= 4096u, "ShimState fits 4 KiB page");
 #define MLV2_UI_API_MAGIC     0x31304955u   /* "UI01" */
 #define MLV2_UI_API_VER       1u
 #define MLV2_BUS_API_MAGIC    0x31535542u   /* "BUS1" */
-#define MLV2_BUS_API_VER      1u
+#define MLV2_BUS_API_VER      2u
 #define MLV2_BUS_MAX_SUBS     16u
+#define MLV2_BUS_MAX_UI_DRAIN 4u
 
 /* ---- SMOD file formats ---- */
 #define SMOD_MAGIC            0x444f4d53u   /* "SMOD" */
@@ -407,6 +411,10 @@ typedef struct {
 #define MLV2_BUS_CAP_TOUCH     (1u << 3)    /* 8:  in-memory priority touch dispatch bus */
 #define MLV2_BUS_CAP_VIEW      (1u << 4)    /* 16: ViewManager live-view query + widget lookup */
 #define MLV2_BUS_CAP_UXC       (1u << 5)    /* 32: UXC override registration hook slot */
+#define MLV2_BUS_CAP_UI_DISPATCH (1u << 6)  /* 64: ViewManager::dispatchEvent silent ui_drain hook */
+
+/* Private sentinel event ID used to wake ui_tid silently for BUS1 v2 ui_drain callbacks. */
+#define MLV2_UI_DRAIN_EVENT    0x150FFF01u
 
 /* Event bus callback return codes and safety-critical unswallowable event ID (H01). */
 #define MLV2_EVT_PASS          0
@@ -424,6 +432,7 @@ typedef void     (*MlBusRenderCb)(void *cmd, const void *records, int count, uin
 typedef void     (*MlBusPpfCb)(void *job, void *user);
 typedef uint32_t (*MlBusTouchCb)(uint32_t kind, int32_t px, int32_t py, int32_t rx, int32_t ry, void *user);
 typedef int      (*MlBusUxcOverrideCb)(const char *uxc_name, void *buf, uint32_t *size_inout, void *user);
+typedef void     (*MlBusUiDrainCb)(void *user);
 
 typedef struct MlOrilInfo {
     uint8_t  valid;
@@ -435,7 +444,7 @@ typedef struct MlOrilInfo {
 
 typedef struct MlBusApi {
     uint32_t magic;            /* MLV2_BUS_API_MAGIC ("BUS1") */
-    uint32_t version;          /* MLV2_BUS_API_VER (1) */
+    uint32_t version;          /* MLV2_BUS_API_VER (2; append-only over v1) */
     uint32_t caps;             /* MLV2_BUS_CAP_* bitmask */
     uint32_t reserved0;
 
@@ -472,6 +481,10 @@ typedef struct MlBusApi {
 
     /* Owner auto-cleanup (also called automatically by core on mod_off and reload_mod) */
     uint32_t (*cleanup_owner)(uint32_t owner);
+
+    /* BUS1 v2 (append-only): UI-thread drain callbacks run inside core_before_set_root / core_after_refresh */
+    int      (*ui_drain_register)(uint32_t owner, MlBusUiDrainCb cb, void *user);
+    int      (*ui_drain_unregister)(int handle);
 } MlBusApi;
 _Static_assert(sizeof(MlBusApi) <= 4096u, "MlBusApi fits 4 KiB page");
 

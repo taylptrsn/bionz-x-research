@@ -74,9 +74,19 @@ def serve(conn: Any, ops: Any) -> list[int]:
                     result: Any = {"pid": os.getpid()}
                 elif cmd == "bind":
                     pid = int(msg["pid"])
-                    result = ops.bind(pid)
-                    if pid not in usb_driver.SENSER_PIDS and result.get("status") in ("bound", "installed_not_rebound"):
+                    was_tracked = pid in bound_msc
+                    if pid not in usb_driver.SENSER_PIDS:
+                        # Track before bind so crashes/async binds still trigger restore on exit.
                         bound_msc.add(pid)
+                    try:
+                        result = ops.bind(pid)
+                    except Exception:
+                        if not was_tracked:
+                            bound_msc.discard(pid)
+                        raise
+                    if pid not in usb_driver.SENSER_PIDS and result.get("status") in ("error", "ineligible", "missing_helper"):
+                        if not was_tracked:
+                            bound_msc.discard(pid)
                 elif cmd == "restore":
                     pid = int(msg["pid"])
                     result = ops.restore(pid)
@@ -112,14 +122,14 @@ def run_broker(pipe: str, token: str, data_dir: Path) -> int:
 
 
 def _default_launcher(pipe: str, token: str, data_dir: Path) -> None:
-    """Start this app elevated in ``--driver-broker`` mode (one UAC prompt)."""
+    """Start the lightweight driver broker elevated (one UAC prompt, no GUI import)."""
     from .tools_bundle import is_frozen, repo_root
 
     tail = ["--driver-broker", "--pipe", pipe, "--token", token, "--data-dir", str(data_dir)]
     if is_frozen():
         exe, args, cwd = Path(sys.executable), tail, Path(sys.executable).parent
     else:
-        exe, args, cwd = Path(sys.executable), ["-m", "tools.mod_manager_gui", *tail], repo_root(None)
+        exe, args, cwd = Path(sys.executable), ["-m", "src.a6400.mod_manager.driver_broker", *tail], repo_root(None)
     usb_driver.shell_execute_elevated(exe, args, cwd=cwd, wait=False)
 
 
@@ -164,6 +174,12 @@ class BrokerClient:
         except Exception as exc:
             listener.close()
             raise BrokerUnavailable(str(exc)) from exc
+        if self.connect_timeout_s >= 10.0:
+            print(
+                f"[driver-swap] Waiting for UAC prompt / elevated helper (up to {self.connect_timeout_s:.0f}s)...",
+                file=sys.stderr,
+                flush=True,
+            )
         thread.join(self.connect_timeout_s)
         if "conn" not in accepted:
             listener.close()
@@ -203,8 +219,26 @@ class BrokerClient:
             return
         try:
             conn.send({"cmd": "quit"})
-            conn.recv()
+            poll = getattr(conn, "poll", None)
+            if not callable(poll) or poll(2.0):
+                conn.recv()
         except Exception:
             pass
         finally:
             conn.close()
+
+
+def _main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Elevated session-scoped Windows WinUSB driver broker")
+    ap.add_argument("--driver-broker", action="store_true", help="Compatibility flag for elevated broker launch")
+    ap.add_argument("--pipe", required=True)
+    ap.add_argument("--token", required=True)
+    ap.add_argument("--data-dir", type=Path, required=True)
+    args = ap.parse_args(argv)
+    return run_broker(args.pipe, args.token, args.data_dir)
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

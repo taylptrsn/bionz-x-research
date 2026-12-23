@@ -226,6 +226,8 @@ class _FakeDebugger:
                 f"{self.view_base:08x}-{(self.view_base + 0x8ac000):08x} r-xp 00000000 fc:0f 14273 /usr/lib/viewUnified2.so\n"
             )
             return maps_text.encode("utf-8"), False
+        if path == "/proc/uptime":
+            return b"120.00 10.00\n", False
         return self.files.get(path, b""), False
 
     def ping(self) -> str:
@@ -2989,16 +2991,20 @@ class TestAuditP0P1Fixes(unittest.TestCase):
         self.assertGreater(len(payload), 0)
 
     def test_reload_mod_cli_tgt1_gate_before_camera_connect(self) -> None:
+        import contextlib
+        import io
         import sys
         from tools.research import reload_mod
         with tempfile.TemporaryDirectory() as tmp:
             old_core = Path(tmp) / "core.bin"
             old_core.write_bytes(b"MLV2" + reload_mod.CORE_MARKER)
             fs_mod = PROJECT_ROOT / "mods" / "film_sims" / "FilmSimulations.mod"
+            err = io.StringIO()
             with mock.patch.object(sys, "argv", ["reload_mod.py", "--mod", str(fs_mod), "--core", str(old_core)]):
-                with self.assertRaises(SystemExit) as ctx:
-                    reload_mod.main()
-            self.assertIn("TGT1/EXC1-capable", str(ctx.exception))
+                with contextlib.redirect_stderr(err):
+                    rc = reload_mod.main()
+            self.assertEqual(rc, 2)
+            self.assertIn("TGT1/EXC1-capable", err.getvalue())
 
 
 class TestFilmSimRequiresTouchRule(unittest.TestCase):

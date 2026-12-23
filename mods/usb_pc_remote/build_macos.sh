@@ -44,9 +44,9 @@ elif [[ "$TARGET" == "a6400" ]]; then
     TARGET_DEFS=(-DUSB_PC_REMOTE_TARGET_A6400=1)
 fi
 
-"$CC" --target=thumbv7-linux-gnueabi -mthumb -mcpu=cortex-a5 "${FPU_FLAGS[@]}" -nostdlib \
-    -Wl,-Ttext=0 -Wl,--build-id=none -fuse-ld="$LD" "$D/usb_pc_remote_stub.S" -o "$OUT/usb_stub.elf"
-"$OBJCOPY" -O binary "$OUT/usb_stub.elf" "$OUT/usb_stub.bin"
+"$CC" --target=thumbv7-linux-gnueabi -mthumb -mcpu=cortex-a5 "${FPU_FLAGS[@]}" -nostdlib -static \
+    -Wl,--image-base=0 -Wl,-Ttext=0 -Wl,--build-id=none --ld-path="$LD" "$D/usb_pc_remote_stub.S" -o "$OUT/usb_stub.elf"
+"$OBJCOPY" -O binary -j .text "$OUT/usb_stub.elf" "$OUT/usb_stub.bin"
 
 python3 - "$OUT/usb_stub.bin" "$OUT/usb_pc_remote_stub.h" << 'PY'
 import sys, pathlib
@@ -62,6 +62,8 @@ COMPACT_LIBC="${MLV2_COMPACT_LIBC:-}"
 if [[ -z "$COMPACT_LIBC" ]]; then
     for cand in \
         "firmware/extracted_a7c_203/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib/libc-2.11.2.so" \
+        "firmware/extracted_a6400/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib/libc-2.11.2.so" \
+        "firmware/extracted_a7m3_404/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib/libc-2.11.2.so" \
         "artifacts/native/usb-debugger-e0401/libc.so.6"; do
         if [[ -f "$cand" ]]; then
             COMPACT_LIBC="$cand"
@@ -70,12 +72,28 @@ if [[ -z "$COMPACT_LIBC" ]]; then
     done
 fi
 
+INC_FLAGS=()
+if [[ -n "${MLV2_SYSROOT_INC:-}" && -d "$MLV2_SYSROOT_INC" ]]; then
+    INC_FLAGS+=(-isystem "$MLV2_SYSROOT_INC")
+elif command -v zig >/dev/null 2>&1; then
+    ZIG_LIB_DIR=$(zig env | sed -n 's/.*\.lib_dir = "\([^"]*\)".*/\1/p' | head -n 1)
+    if [[ -n "$ZIG_LIB_DIR" && -d "$ZIG_LIB_DIR/libc/include/arm-linux-gnu" ]]; then
+        INC_FLAGS+=(
+            -isystem "$ZIG_LIB_DIR/libc/include/arm-linux-gnu"
+            -isystem "$ZIG_LIB_DIR/libc/include/generic-glibc"
+            -isystem "$ZIG_LIB_DIR/libc/include/arm-linux-any"
+            -isystem "$ZIG_LIB_DIR/libc/include/any-linux-any"
+        )
+    fi
+fi
+
 if [[ -n "$COMPACT_LIBC" && -f "$COMPACT_LIBC" ]]; then
     "$CC" --target=armv7a-linux-gnueabi -std=gnu11 -O2 -Wall -Wextra -Werror -march=armv7-a -mfloat-abi=softfp "${FPU_FLAGS[@]}" \
-        "${TARGET_DEFS[@]}" -nostdlib -fno-stack-protector \
+        ${TARGET_DEFS[@]+"${TARGET_DEFS[@]}"} -nostdlib -fno-stack-protector \
         -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -U_TIME_BITS -D_TIME_BITS=32 \
         -U_FILE_OFFSET_BITS -D_FILE_OFFSET_BITS=32 \
-        -I"$OUT" -fuse-ld="$LD" \
+        ${INC_FLAGS[@]+"${INC_FLAGS[@]}"} \
+        -I"$OUT" --ld-path="$LD" \
         -Wl,-e,_start,-z,defs,-z,max-page-size=4096,--dynamic-linker=/lib/ld-linux.so.3,--build-id=none,--hash-style=both \
         tools/native_camera/probe_start.S "$D/usb_pc_remote_a7c_203.c" \
         "$COMPACT_LIBC" \

@@ -39,6 +39,7 @@ FLAG_ACTION = 16   # command item: press starts it and closes the menu (no ON/OF
 FLAG_SUBMENU = 32  # nested submenu item: SMNU trailer defines configurable options
 FLAG_TARGETS = 64  # multi-target descriptor table: TGT1 trailer selects hooks/words by ORIL
 FLAG_EXCL = 128    # mutual-exclusion group: EXC1 trailer auto-disables conflicting active mods
+FLAG_BUS = 256     # mod requires core.bin providing MlBusApi ("BUS1", CTX_VERSION >= 7)
 RELOC_MAGIC = 0x31434C52
 SUBMENU_MAGIC = 0x554E4D53
 TARGET_MAGIC = 0x31544754
@@ -132,10 +133,33 @@ def pack_targets_table(spec: dict, syms: dict[str, int], code_len: int, bss_size
             orig = bytes.fromhex(hk["orig_hex"])
             if not 1 <= len(orig) <= 16:
                 raise ValueError(f"target[{ti}].hooks[{hi}] orig_hex must be 1..16 bytes, got {len(orig)}")
-            handler_sym = hk["handler_sym"]
-            if handler_sym not in syms or not (syms[handler_sym] & 1):
-                raise ValueError(f"target[{ti}].hooks[{hi}] symbol {handler_sym!r} missing or not Thumb")
-            tmpl, fix = thumb_abs_template(lib_off, syms[handler_sym], len(orig))
+            if "tmpl_hex" in hk:
+                if "handler_sym" in hk:
+                    raise ValueError(f"target[{ti}].hooks[{hi}] cannot specify both tmpl_hex and handler_sym")
+                tmpl_buf = bytearray(bytes.fromhex(hk["tmpl_hex"]))
+                if len(tmpl_buf) != len(orig):
+                    raise ValueError(
+                        f"target[{ti}].hooks[{hi}] tmpl_hex length ({len(tmpl_buf)}) must match orig_hex ({len(orig)})"
+                    )
+                fix_raw = hk.get("fixup_off", NO_FIXUP)
+                fix = int(fix_raw, 0) if isinstance(fix_raw, str) else int(fix_raw)
+                if fix != NO_FIXUP and not (0 <= fix and fix + 4 <= len(tmpl_buf)):
+                    raise ValueError(
+                        f"target[{ti}].hooks[{hi}] fixup_off ({fix}) out of bounds for {len(tmpl_buf)}-byte tmpl_hex"
+                    )
+                if "fixup_sym" in hk:
+                    fsym = hk["fixup_sym"]
+                    if fix == NO_FIXUP:
+                        raise ValueError(f"target[{ti}].hooks[{hi}] fixup_sym requires fixup_off != 0xff")
+                    if fsym not in syms or not (syms[fsym] & 1):
+                        raise ValueError(f"target[{ti}].hooks[{hi}] fixup_sym {fsym!r} missing or not Thumb")
+                    struct.pack_into("<I", tmpl_buf, fix, syms[fsym])
+                tmpl = bytes(tmpl_buf)
+            else:
+                handler_sym = hk["handler_sym"]
+                if handler_sym not in syms or not (syms[handler_sym] & 1):
+                    raise ValueError(f"target[{ti}].hooks[{hi}] symbol {handler_sym!r} missing or not Thumb")
+                tmpl, fix = thumb_abs_template(lib_off, syms[handler_sym], len(orig))
             entries += struct.pack("<24sIBBH16s16s", lib, lib_off, len(orig), fix, 0,
                                 orig.ljust(16, b"\x00"), tmpl.ljust(16, b"\x00"))
         for pi, wp in enumerate(patches):
@@ -354,6 +378,8 @@ def main():
                     help="JSON spec for TGT1 multi-target trailer (mutually exclusive with --hook)")
     ap.add_argument("--excl-group", type=int, default=0,
                     help="mutual-exclusion group ID (1..255); enabling auto-disables active mods in same group")
+    ap.add_argument("--bus", action="store_true",
+                    help="Set SMOD_V2_FLAG_BUS (256): mod requires core.bin providing MlBusApi (BUS1)")
     a = ap.parse_args()
     if not 0 <= a.excl_group <= 255:
         raise SystemExit("--excl-group must be 0..255")
@@ -408,7 +434,8 @@ def main():
     blob = (pack_smod_v2(a.name, code, sym(a.on) if a.on else 0, sym(a.off) if a.off else 0, a.bss, hooks,
                          flags=(FLAG_RELOC if table else 0) | (FLAG_AUTO_ON if a.auto_on else 0) |
                          (FLAG_ACTION if a.action else 0) | (FLAG_SUBMENU if submenu_blob else 0) |
-                         (FLAG_TARGETS if targets_blob else 0) | (FLAG_EXCL if excl_blob else 0))
+                         (FLAG_TARGETS if targets_blob else 0) | (FLAG_EXCL if excl_blob else 0) |
+                         (FLAG_BUS if a.bus else 0))
             + table + submenu_blob + targets_blob + excl_blob)
     a.out.write_bytes(blob)
     info = {"name": a.name, "file": str(a.out), "code_bytes": len(code), "hooks": len(hooks),

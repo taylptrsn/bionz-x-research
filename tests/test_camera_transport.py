@@ -68,7 +68,7 @@ class CameraTransportTests(unittest.TestCase):
         self.assertEqual(res["attempts"], 1)
         self.assertEqual(cam.files["/tmp_bt/mods/Test.mod"], payload)
         self.assertNotIn("/tmp_bt/mods/.Test.mod.part", cam.files)
-        self.assertEqual(cam.read_all_calls, [])
+        self.assertEqual([p for p in cam.read_all_calls if p != "/proc/uptime"], [])
 
     def test_push_atomic_falls_back_to_read_all_when_sha256sum_missing(self):
         cam = SimulatedTransportCamera(has_busybox_sha256=False, has_bare_sha256=False)

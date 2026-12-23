@@ -118,12 +118,18 @@ class SmodInfo:
     # entry carries no ORIL +0x48 disambiguator (see _validate_targets_table).
     target_orils: tuple[tuple[int, int, int], ...] = ()
 
+    @property
+    def code_aligned_8(self) -> bool:
+        """True when ``code_size`` is 8-byte aligned (safe for Cortex-A5 LDRD/STRD, E2600006)."""
+        return (self.code_size % 8) == 0
+
     def to_dict(self) -> dict[str, object]:
         return {
             "version": self.version,
             "name": self.name,
             "flags": self.flags,
             "code_size": self.code_size,
+            "code_aligned_8": self.code_aligned_8,
             "bss_size": self.bss_size,
             "hook_count": self.hook_count,
             "fnv1a_32": f"{self.fnv1a_32:#010x}",
@@ -357,13 +363,18 @@ def _validate_excl_trailer(data: bytes, offset: int) -> tuple[int, int]:
     return offset + _EXCL_TRAILER.size, group
 
 
-def _parse_v2(data: bytes) -> SmodInfo:
+def _parse_v2(data: bytes, *, require_align8: bool = False) -> SmodInfo:
     magic, version, flags, raw_name, code_size, expected_fnv, bss_size, on_off, off_off, hook_count = (
         _V2_HDR.unpack_from(data, 0)
     )
     del magic, version
     if not code_size or (code_size & 3) or hook_count > SMOD_MAX_HOOKS:
         raise SmodError("SMOD v2 header outside loader limits")
+    if require_align8 and (code_size % 8) != 0:
+        raise SmodError(
+            f"SMOD v2 code_size {code_size} is not 8-byte aligned "
+            "(Cortex-A5 STRD alignment hazard, E2600006)"
+        )
     if code_size + bss_size > SMOD_MAX_TOTAL_BYTES:
         raise SmodError("SMOD v2 payload exceeds 1 MiB loader bound")
     for entry_off in (on_off, off_off):
@@ -440,7 +451,7 @@ def _parse_v2(data: bytes) -> SmodInfo:
     )
 
 
-def parse_smod(data: bytes, filename: str | None = None) -> SmodInfo:
+def parse_smod(data: bytes, filename: str | None = None, *, require_align8: bool = False) -> SmodInfo:
     """Validate and parse an SMOD v1 or v2 binary."""
     if filename is not None:
         validate_mod_filename(filename)
@@ -454,5 +465,5 @@ def parse_smod(data: bytes, filename: str | None = None) -> SmodInfo:
     if version == 1:
         return _parse_v1(data)
     if version == 2:
-        return _parse_v2(data)
+        return _parse_v2(data, require_align8=require_align8)
     raise SmodError(f"Unsupported SMOD version {version}")
