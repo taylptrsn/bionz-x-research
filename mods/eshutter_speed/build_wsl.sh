@@ -51,6 +51,10 @@ fi
 
 arm-linux-gnueabi-objdump -d "$OUT/eshutter_speed.elf" > "$OUT/eshutter_speed.dis"
 arm-linux-gnueabi-nm -n "$OUT/eshutter_speed.elf" > "$OUT/eshutter_speed.sym"
+if grep -nE '\b(ldrd|strd)\b' "$OUT/eshutter_speed.dis" >/dev/null 2>&1; then
+  echo "INFO: ldrd/strd instructions in eshutter_speed.dis (review alignment):"
+  grep -nE '\b(ldrd|strd)\b' "$OUT/eshutter_speed.dis" || true
+fi
 
 python3 -m tools.research.pack_mod_v2 \
   --elf "$OUT/eshutter_speed.elf" \

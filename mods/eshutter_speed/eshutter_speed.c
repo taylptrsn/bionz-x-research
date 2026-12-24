@@ -1,4 +1,4 @@
-/* EShutterSpeed v2 (SMOD v2 + SMNU 4-row submenu) -- ILCE-7C FW 2.03 (a7c_203)
+/* EShutterSpeed v3 (SMOD v2 + SMNU 8-row submenu) -- ILCE-7C FW 2.03 (a7c_203)
  *
  * 1) Extended Electronic Shutter Ceiling (Sites 1-5):
  *    Unlocks electronic shutter speeds above 1/4000 s (1/8000 s default, 1/16000 s,
@@ -29,8 +29,9 @@
  *   - Single-word parameter block at cave+0x26C (var_us_q8) / cave+0x270 (var_tv_q8)
  *   - 16 aligned 32-bit Thumb-2 hooks (Sites 1-5 ceiling, Sites 6-11 S2 Var. Shutter,
  *     Sites 12-16 Live View EE SVR/SHR solver, delta_Tv, and tv_to_us_32 callers)
- *   - es_off() stops the worker, unsubscribes MlBusApi, zeroes var_us_q8,
- *     restores all 16 hook sites in reverse order, waits 10 ms, and zeroes the cave.
+ *   - es_off() stops the worker, unsubscribes MlBusApi, clears HUD, disarms var_us_q8=0
+ *     and tv_max=ES_TV_1_4000, restores all 16 hook sites in reverse order, and waits 10 ms.
+ *     Cave code is kept intact because Linux /dev/mem writes do not invalidate RTOS I-cache.
  *
  * Log: /tmp_bt/mods/eshutter_speed.log
  */
@@ -222,7 +223,7 @@ _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusA
 
 struct es_state {
     uint32_t magic;                 /* +0x00 */
-    uint8_t  cfg[8];                /* +0x04: [0]=max_ss, [1]=var_mode, [2]=auto_silent, [3]=step, [4]=hud_key, [5]=dial_sync, [6]=auto_scan */
+    uint8_t  cfg[8];                /* +0x04: [0]=max_ss, [1]=var_mode, [2]=auto_silent, [3]=step, [4]=hud_key, [5]=dial_sync, [6]=auto_scan, [7]=scan_range */
     uint32_t active;                /* +0x0C */
     uint32_t last_err;              /* +0x10 */
     uint32_t tv_max;                /* +0x14 */
@@ -279,7 +280,8 @@ struct es_state {
     volatile uint32_t scan_progress;    /* +0xDC (220): (done << 8) | total while scanning */
     uint32_t scan_result_until_ms;      /* +0xE0 (224): LOCK / OK flash deadline */
     uint32_t scan_result_kind;          /* +0xE4 (228): 0=none, 1=LOCK (green), 2=OK (slate) */
-    uint32_t reserved[6];               /* +0xE8..0xFF */
+    uint32_t swallow_down_rel;          /* +0xE8 (232): swallow release after Hold-DOWN auto-arm */
+    uint32_t reserved[5];               /* +0xEC..0xFF */
 };
 
 _Static_assert(sizeof(struct es_state) == 256u, "state size must match --bss 256");
@@ -290,7 +292,7 @@ _Static_assert(__builtin_offsetof(struct es_state, scan_slow_until_ms) == 0xD8u,
 _Static_assert(__builtin_offsetof(struct es_state, scan_progress) == 0xDCu, "scan_progress offset");
 _Static_assert(__builtin_offsetof(struct es_state, scan_result_until_ms) == 0xE0u, "scan_result_until_ms offset");
 
-extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
+extern uint32_t __smod_bss[] __attribute__((visibility("hidden")));
 #define ST ((volatile struct es_state *)__smod_bss)
 
 static long sc3(long n, long a, long b, long c) {
@@ -366,7 +368,7 @@ static uint64_t es_udiv64_32(uint64_t num, uint32_t den) {
     return q;
 }
 
-/* Exact round(256 * log2(1 + k/32)) for k = 0..32 (max error <= 0.5 Q8 = 0.002 EV) */
+/* Exact round(256 * log2(1 + k/32)) for k = 0..32 (LUT error <= 1.23 Q8 ~= 0.0048 EV) */
 static const uint16_t ES_LOG2_Q8_LUT[33] = {
       0u,  11u,  22u,  33u,  44u,  54u,  63u,  73u,
      82u,  92u, 100u, 109u, 118u, 126u, 134u, 142u,
@@ -400,38 +402,38 @@ static uint32_t es_us_q8_to_tv_q8(uint32_t us_q8) {
     return (uint32_t)tv;
 }
 
-static uint64_t es_var_us_q8_for_denom(uint32_t denom_x1000) {
+static uint32_t es_var_us_q8_for_denom(uint32_t denom_x1000) {
     if (denom_x1000 == 0u) denom_x1000 = 1u;
-    return es_udiv64_32(256000000000ULL + (uint64_t)(denom_x1000 >> 1), denom_x1000);
+    uint64_t u = es_udiv64_32(256000000000ULL + (uint64_t)(denom_x1000 >> 1), denom_x1000);
+    return (u > 0xFFFFFFFFULL) ? 0xFFFFFFFFu : (uint32_t)u;
 }
 
 static uint32_t es_us_q8_to_denom(uint32_t us_q8) {
     if (us_q8 == 0u) return ES_VAR_DENOM_MIN_X1000;
-    return (uint32_t)es_udiv64_32(256000000000ULL + (uint64_t)(us_q8 >> 1), us_q8);
-}
-
-static uint32_t max_denom_for_cfg0(uint8_t cfg0) {
-    if (cfg0 == 2u) return 25000000u; /* 1/25000 s */
-    if (cfg0 == 1u) return 16000000u; /* 1/16000 s */
-    if (cfg0 == 3u) return 4000000u;  /* Stock 1/4000 s */
-    return 8000000u;                  /* 1/8000 s default */
-}
-
-static uint32_t min_us_q8_for_cfg0(uint8_t cfg0) {
-    if (cfg0 == 2u) return 10240u;  /* 1/25000 s */
-    if (cfg0 == 1u) return 16000u;  /* 1/16000 s */
-    if (cfg0 == 3u) return 64000u;  /* Stock 1/4000 s */
-    return 32000u;                  /* 1/8000 s default */
+    uint64_t d = es_udiv64_32(256000000000ULL + (uint64_t)(us_q8 >> 1), us_q8);
+    return (d > 0xFFFFFFFFULL) ? 0xFFFFFFFFu : (uint32_t)d;
 }
 
 #define ES_VAR_US_Q8_MAX 128000000u /* 1/2.0 s */
 
-static uint32_t tv_for_cfg(uint8_t cfg0) {
-    if (cfg0 == 2u) return ES_TV_1_25000;
-    if (cfg0 == 1u) return ES_TV_1_16000;
-    if (cfg0 == 3u) return ES_TV_1_4000;
-    return ES_TV_1_8000;
+static const struct {
+    uint32_t tv;
+    uint32_t max_d;
+    uint32_t min_us;
+} ES_CFG0_LUT[4] = {
+    { ES_TV_1_8000,   8000000u, 32000u }, /* 0: 1/8000 s default */
+    { ES_TV_1_16000, 16000000u, 16000u }, /* 1: 1/16000 s */
+    { ES_TV_1_25000, 25000000u, 10240u }, /* 2: 1/25000 s */
+    { ES_TV_1_4000,   4000000u, 64000u }, /* 3: Stock 1/4000 s */
+};
+
+static uint32_t es_cfg0_idx(uint8_t cfg0) {
+    return (cfg0 < 4u) ? (uint32_t)cfg0 : 0u;
 }
+
+static uint32_t max_denom_for_cfg0(uint8_t cfg0) { return ES_CFG0_LUT[es_cfg0_idx(cfg0)].max_d; }
+static uint32_t min_us_q8_for_cfg0(uint8_t cfg0) { return ES_CFG0_LUT[es_cfg0_idx(cfg0)].min_us; }
+static uint32_t tv_for_cfg(uint8_t cfg0) { return ES_CFG0_LUT[es_cfg0_idx(cfg0)].tv; }
 
 static int is_valid_tv(uint32_t v) {
     return v == ES_TV_1_4000 || v == ES_TV_1_8000 ||
@@ -460,6 +462,21 @@ static uint32_t es_clamp_us_q8(uint32_t us_q8, uint8_t cfg0) {
     return us_q8;
 }
 
+static uint32_t es_cur_var_us_q8(const volatile struct es_state *st) {
+    uint8_t cfg0 = st->cfg[0];
+    uint32_t u = st->var_us_q8_lo ? st->var_us_q8_lo : es_var_us_q8_for_denom(st->var_denom_x1000);
+    return es_clamp_us_q8(u, cfg0);
+}
+
+static int es_valid_va(uint32_t va) {
+    return (va >= 0x00100000u && (va & 3u) == 0u);
+}
+
+static long es_open_devmem(int rw) {
+    long flags = (rw ? 2 : 0) | 04010000 /* O_SYNC */;
+    return sc3(5 /* open */, (long)"/dev/mem", flags, 0);
+}
+
 static void es_set_var_us_q8(volatile struct es_state *st, uint32_t us_q8, int anchor_base) {
     uint32_t cu = es_clamp_us_q8(us_q8, st->cfg[0]);
     uint32_t cd = es_clamp_denom(es_us_q8_to_denom(cu), st->cfg[0]);
@@ -473,7 +490,7 @@ static void es_set_var_us_q8(volatile struct es_state *st, uint32_t us_q8, int a
 
 static void es_set_var_denom(volatile struct es_state *st, uint32_t d, int anchor_base) {
     uint32_t cd = es_clamp_denom(d, st->cfg[0]);
-    uint32_t cu = es_clamp_us_q8((uint32_t)es_var_us_q8_for_denom(cd), st->cfg[0]);
+    uint32_t cu = es_clamp_us_q8(es_var_us_q8_for_denom(cd), st->cfg[0]);
     st->var_us_q8_lo = cu;
     st->var_denom_x1000 = cd;
     if (anchor_base) {
@@ -485,9 +502,7 @@ static void es_set_var_denom(volatile struct es_state *st, uint32_t d, int ancho
 static void es_step_var(volatile struct es_state *st, int dir) {
     uint8_t step_mode = st->cfg[3];
     uint8_t cfg0 = st->cfg[0];
-    uint32_t cur_us = st->var_us_q8_lo
-                          ? es_clamp_us_q8(st->var_us_q8_lo, cfg0)
-                          : es_clamp_us_q8((uint32_t)es_var_us_q8_for_denom(st->var_denom_x1000), cfg0);
+    uint32_t cur_us = es_cur_var_us_q8(st);
 
     if (step_mode == 2u) {
         /* Exact 1H line step using canonical us_q8 (zero round-trip drift, never stalls). */
@@ -499,21 +514,11 @@ static void es_step_var(volatile struct es_state *st, int dir) {
     }
 
     uint32_t d = es_clamp_denom(st->var_denom_x1000, cfg0);
-    /* Symmetric piecewise thresholds: stepping down from T uses the lower bucket. */
-    uint32_t step;
-    if (d < 200000u || (d == 200000u && dir < 0))      step = 100u;   /* +/- 0.1 */
-    else if (d < 500000u || (d == 500000u && dir < 0)) step = 200u;   /* +/- 0.2 */
-    else if (d < 1000000u || (d == 1000000u && dir < 0)) step = 500u; /* +/- 0.5 */
-    else if (d < 2500000u || (d == 2500000u && dir < 0)) step = 1000u;/* +/- 1.0 */
-    else step = es_udiv32(d, 1000u);                                  /* ~0.1% */
-
-    if (step_mode == 1u) {
-        step *= 5u;
-    }
+    uint32_t step = (step_mode == 1u) ? 500u : 100u;
 
     uint32_t cand_d = (dir > 0) ? es_clamp_denom(d + step, cfg0)
                                 : es_clamp_denom((d > step) ? (d - step) : ES_VAR_DENOM_MIN_X1000, cfg0);
-    uint32_t cand_us = es_clamp_us_q8((uint32_t)es_var_us_q8_for_denom(cand_d), cfg0);
+    uint32_t cand_us = es_clamp_us_q8(es_var_us_q8_for_denom(cand_d), cfg0);
     uint32_t diff_us = (cand_us > cur_us) ? (cand_us - cur_us) : (cur_us - cand_us);
     if (cand_d != d && diff_us < (ES_VAR_1H_Q8_IMX410 >> 1)) {
         /* 0.5H floor prevents dead clicks at fast shutters while preserving 0.1 steps near 1/100 s.
@@ -697,14 +702,6 @@ static uint32_t es_preflight(long mem_fd) {
     return ES_ERR_NONE;
 }
 
-static void zero_cave(volatile uint32_t *p0) {
-    volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
-    for (uint32_t i = 0u; i < ES_CAVE_WORDS_COUNT; i++) {
-        cave[i] = 0u;
-    }
-    __asm__ volatile("dsb" ::: "memory");
-}
-
 static uint32_t es_restore_mem(long mem_fd) {
     uint32_t err = ES_ERR_NONE;
     volatile uint32_t *p0 = map_pa_page(mem_fd, AVCAM_PHYS_BASE, &err);
@@ -713,9 +710,9 @@ static uint32_t es_restore_mem(long mem_fd) {
     if (oril_ok) {
         volatile uint32_t *cave = p0 + ((ES_CAVE_PA - AVCAM_PHYS_BASE) >> 2);
         if (cave[ES_CAVE_IDX_MAGIC] == ES_CAVE_MAGIC) {
-            /* Disarm cave to 100% stock pass-through before restoring hook sites. */
+            /* Disarm cave to 100% stock pass-through before restoring hook sites.
+             * Cave Sites 6 & 9 read .L_var_tv_q8 PC-rel only when var_us_q8 != 0. */
             cave[ES_CAVE_IDX_VAR_US_Q8] = 0u;
-            cave[ES_CAVE_IDX_VAR_TV_Q8] = 0u;
             cave[ES_CAVE_IDX_TV_MAX] = ES_TV_1_4000;
             __asm__ volatile("dsb" ::: "memory");
         }
@@ -771,7 +768,9 @@ static uint32_t es_apply_mem(long mem_fd, uint32_t tv_max) {
         if (cave[i] != ES_CAVE_WORDS[i]) cave_ok = 0;
     }
     if (!cave_ok) {
-        zero_cave(p0);
+        cave[ES_CAVE_IDX_VAR_US_Q8] = 0u;
+        cave[ES_CAVE_IDX_TV_MAX] = ES_TV_1_4000;
+        __asm__ volatile("dsb" ::: "memory");
         unmap_pa_page(p0);
         return ES_ERR_WRITE_CAVE;
     }
@@ -799,7 +798,7 @@ static uint32_t es_apply_mem(long mem_fd, uint32_t tv_max) {
 
 static uint32_t es_commit_cave_params(volatile struct es_state *st) {
     if (!st->active) return ES_ERR_NONE;
-    long fd = sc3(5 /* open */, (long)"/dev/mem", 2 | 04010000 /* O_RDWR | O_SYNC */, 0);
+    long fd = es_open_devmem(1);
     if (fd < 0) return ES_ERR_DEVMEM;
 
     uint32_t err = ES_ERR_NONE;
@@ -820,9 +819,7 @@ static uint32_t es_commit_cave_params(volatile struct es_state *st) {
                     cave[ES_CAVE_IDX_VAR_US_Q8] = 0u;
                     __asm__ volatile("dsb" ::: "memory");
                 } else {
-                    uint32_t us_lo = st->var_us_q8_lo
-                                         ? es_clamp_us_q8(st->var_us_q8_lo, st->cfg[0])
-                                         : es_clamp_us_q8((uint32_t)es_var_us_q8_for_denom(st->var_denom_x1000), st->cfg[0]);
+                    uint32_t us_lo = es_cur_var_us_q8(st);
                     uint32_t tv_q8 = es_us_q8_to_tv_q8(us_lo);
 
                     cave[ES_CAVE_IDX_VAR_TV_Q8] = tv_q8;
@@ -880,7 +877,7 @@ static int path_ends_with(const char *line, int len, const char *suffix) {
 
 static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
     es_bus_api_t *cached = (es_bus_api_t *)0;
-    if (st->bus_api_va >= 0x00100000u && (st->bus_api_va & 3u) == 0u) {
+    if (es_valid_va(st->bus_api_va)) {
         es_bus_api_t *b = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
         if (b->magic == MLV2_BUS_API_MAGIC && b->version >= 1u) {
             cached = b;
@@ -918,16 +915,19 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
             if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
             int p = n1 + 1 + n2;
             while (line[p] == ' ') p++;
+            int perm_pos = p;
+            int perm_w = (line[perm_pos] && line[perm_pos + 1] == 'w') ? 1 : 0;
             while (line[p] && line[p] != ' ') p++;
             while (line[p] == ' ') p++;
             uint32_t pgoff = parse_hex(line + p, &n3);
-            if (n3 <= 0 || lo < 0x00100000u || (lo & 3u) != 0u) continue;
-            if (pgoff == OSD_A_PA && hi > lo && (hi - lo) >= min_osd) {
+            if (n3 <= 0 || !es_valid_va(lo) || hi <= lo) continue;
+            if (pgoff == OSD_A_PA && perm_w && (hi - lo) >= min_osd) {
                 st->osd_a = lo;
-            } else if (pgoff == OSD_B_PA && hi > lo && (hi - lo) >= min_osd) {
+            } else if (pgoff == OSD_B_PA && perm_w && (hi - lo) >= min_osd) {
                 st->osd_b = lo;
             } else if (pgoff == 0u) {
-                if (libtestcmd_base == 0u && path_ends_with(line, cur_len, "/libtestcmd.so")) {
+                if (libtestcmd_base == 0u && path_ends_with(line, cur_len, "/libtestcmd.so") &&
+                    (hi - lo) >= (MLV2_SHIM_SLOT_OFF + 4u)) {
                     libtestcmd_base = lo;
                 } else if (st->view_base == 0u && path_ends_with(line, cur_len, "/viewUnified2.so")) {
                     st->view_base = lo;
@@ -940,52 +940,54 @@ static es_bus_api_t *es_discover_runtime(volatile struct es_state *st) {
     sc3(6 /* close */, fd, 0, 0);
 
     if (cached) return cached;
-    if (libtestcmd_base < 0x00100000u || (libtestcmd_base & 3u) != 0u) return (es_bus_api_t *)0;
+    if (!es_valid_va(libtestcmd_base)) return (es_bus_api_t *)0;
     uint32_t shim_va = *(const volatile uint32_t *)(uintptr_t)(libtestcmd_base + MLV2_SHIM_SLOT_OFF);
-    if (shim_va < 0x00100000u || (shim_va & 3u) != 0u) return (es_bus_api_t *)0;
+    if (!es_valid_va(shim_va)) return (es_bus_api_t *)0;
     const volatile es_shim_state_t *sh = (const volatile es_shim_state_t *)(uintptr_t)shim_va;
     if (sh->magic != MLV2_SHIM_MAGIC || sh->bus_api_magic != MLV2_BUS_API_MAGIC) return (es_bus_api_t *)0;
     uint32_t bus_va = (uint32_t)(uintptr_t)sh->bus_api;
-    if (bus_va < 0x00100000u || (bus_va & 3u) != 0u) return (es_bus_api_t *)0;
+    if (!es_valid_va(bus_va)) return (es_bus_api_t *)0;
     es_bus_api_t *bus = (es_bus_api_t *)(uintptr_t)bus_va;
     if (bus->magic != MLV2_BUS_API_MAGIC || bus->version < 1u || !bus->ev_subscribe) return (es_bus_api_t *)0;
     st->bus_api_va = bus_va;
     return bus;
 }
 
-/* Compact 5x7 font subset for Variable Shutter HUD pill */
+/* Compact 5x7 font table (26x8 B) for Variable Shutter HUD pill */
 static uint8_t es_glyph_row(char c, uint32_t row) {
-    switch (c) {
-        case '0': { static const uint8_t g[7] = {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}; return g[row]; }
-        case '1': { static const uint8_t g[7] = {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}; return g[row]; }
-        case '2': { static const uint8_t g[7] = {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}; return g[row]; }
-        case '3': { static const uint8_t g[7] = {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}; return g[row]; }
-        case '4': { static const uint8_t g[7] = {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}; return g[row]; }
-        case '5': { static const uint8_t g[7] = {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}; return g[row]; }
-        case '6': { static const uint8_t g[7] = {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}; return g[row]; }
-        case '7': { static const uint8_t g[7] = {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}; return g[row]; }
-        case '8': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}; return g[row]; }
-        case '9': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}; return g[row]; }
-        case '.': { static const uint8_t g[7] = {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}; return g[row]; }
-        case '/': { static const uint8_t g[7] = {0x01,0x01,0x02,0x04,0x08,0x10,0x10}; return g[row]; }
-        case '!': { static const uint8_t g[7] = {0x04,0x04,0x04,0x04,0x04,0x00,0x04}; return g[row]; }
-        case 'A': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}; return g[row]; }
-        case 'C': { static const uint8_t g[7] = {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}; return g[row]; }
-        case 'E': { static const uint8_t g[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}; return g[row]; }
-        case 'H': { static const uint8_t g[7] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}; return g[row]; }
-        case 'K': { static const uint8_t g[7] = {0x11,0x12,0x14,0x18,0x14,0x12,0x11}; return g[row]; }
-        case 'L': { static const uint8_t g[7] = {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}; return g[row]; }
-        case 'M': { static const uint8_t g[7] = {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}; return g[row]; }
-        case 'N': { static const uint8_t g[7] = {0x11,0x19,0x15,0x13,0x11,0x11,0x11}; return g[row]; }
-        case 'O': { static const uint8_t g[7] = {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}; return g[row]; }
-        case 'S': { static const uint8_t g[7] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}; return g[row]; }
-        case 'T': { static const uint8_t g[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}; return g[row]; }
-        case 'U': { static const uint8_t g[7] = {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}; return g[row]; }
-        case 'V': { static const uint8_t g[7] = {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}; return g[row]; }
-        case 'W': { static const uint8_t g[7] = {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}; return g[row]; }
-        case 'X': { static const uint8_t g[7] = {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}; return g[row]; }
-        default:  return 0u;
+    static const uint8_t glyphs[26][8] = {
+        { '0', 0x0E,0x11,0x13,0x15,0x19,0x11,0x0E },
+        { '1', 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E },
+        { '2', 0x0E,0x11,0x01,0x06,0x08,0x10,0x1F },
+        { '3', 0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E },
+        { '4', 0x02,0x06,0x0A,0x12,0x1F,0x02,0x02 },
+        { '5', 0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E },
+        { '6', 0x06,0x08,0x10,0x1E,0x11,0x11,0x0E },
+        { '7', 0x1F,0x01,0x02,0x04,0x08,0x08,0x08 },
+        { '8', 0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E },
+        { '9', 0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C },
+        { '.', 0x00,0x00,0x00,0x00,0x00,0x0C,0x0C },
+        { '/', 0x01,0x01,0x02,0x04,0x08,0x10,0x10 },
+        { '!', 0x04,0x04,0x04,0x04,0x04,0x00,0x04 },
+        { 'A', 0x0E,0x11,0x11,0x1F,0x11,0x11,0x11 },
+        { 'C', 0x0E,0x11,0x10,0x10,0x10,0x11,0x0E },
+        { 'E', 0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F },
+        { 'H', 0x11,0x11,0x11,0x1F,0x11,0x11,0x11 },
+        { 'K', 0x11,0x12,0x14,0x18,0x14,0x12,0x11 },
+        { 'L', 0x10,0x10,0x10,0x10,0x10,0x10,0x1F },
+        { 'M', 0x11,0x1B,0x15,0x15,0x11,0x11,0x11 },
+        { 'N', 0x11,0x19,0x15,0x13,0x11,0x11,0x11 },
+        { 'O', 0x0E,0x11,0x11,0x11,0x11,0x11,0x0E },
+        { 'S', 0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E },
+        { 'T', 0x1F,0x04,0x04,0x04,0x04,0x04,0x04 },
+        { 'U', 0x11,0x11,0x11,0x11,0x11,0x11,0x0E },
+        { 'W', 0x11,0x11,0x11,0x15,0x15,0x1B,0x11 },
+    };
+    if (row >= 7u) return 0u;
+    for (uint32_t i = 0u; i < 26u; i++) {
+        if (glyphs[i][0] == (uint8_t)c) return glyphs[i][1u + row];
     }
+    return 0u;
 }
 
 static void hud_draw_rect(volatile uint16_t *fb, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, uint16_t col) {
@@ -1007,45 +1009,51 @@ static uint32_t es_result_flash_active(const volatile struct es_state *st) {
     return ((int32_t)(st->scan_result_until_ms - es_now_ms()) > 0) ? st->scan_result_kind : 0u;
 }
 
-static void es_format_hud(const volatile struct es_state *st, char *main_out, char *sub_out) {
+static void es_format_hud_snap(
+    uint32_t scanning,
+    int slow_warn,
+    uint32_t in_movie,
+    uint32_t in_elec,
+    uint32_t var_denom_x1000,
+    uint32_t var_armed,
+    uint32_t result_kind,
+    char *main_out,
+    char *sub_out
+) {
     char *p = main_out;
     sub_out[0] = '\0';
-    if (st->scan_running) {
+    if (scanning) {
         p = put_str(p, "SCAN...");
         *p = '\0';
         return;
     }
-    if (es_slow_warn_active(st)) {
+    if (slow_warn) {
         p = put_str(p, "SLOW!");
         *p = '\0';
         return;
     }
-    if (!st->in_movie_cached && !st->in_elec_cached) {
+    if (!in_movie && !in_elec) {
         p = put_str(p, "MECH!");
         *p = '\0';
         return;
     }
-    uint32_t d = st->var_denom_x1000;
-    uint32_t whole = es_udiv32(d, 1000u);
-    uint32_t frac = es_udiv32(d - whole * 1000u, 100u); /* 1 decimal digit */
+    uint32_t whole = es_udiv32(var_denom_x1000, 1000u);
+    uint32_t frac = es_udiv32(var_denom_x1000 - whole * 1000u, 100u); /* 1 decimal digit */
     *p++ = '1';
     *p++ = '/';
     p = put_uint(p, whole);
     *p++ = '.';
     *p++ = (char)('0' + frac);
     *p = '\0';
-    if (st->var_armed) {
+    if (var_armed) {
         char *sp = put_str(sub_out, "TUNE OK");
         *sp = '\0';
-    } else {
-        uint32_t rk = es_result_flash_active(st);
-        if (rk == 1u) {
-            char *sp = put_str(sub_out, "LOCK");
-            *sp = '\0';
-        } else if (rk == 2u) {
-            char *sp = put_str(sub_out, "OK");
-            *sp = '\0';
-        }
+    } else if (result_kind == 1u) {
+        char *sp = put_str(sub_out, "LOCK");
+        *sp = '\0';
+    } else if (result_kind == 2u) {
+        char *sp = put_str(sub_out, "OK");
+        *sp = '\0';
     }
 }
 
@@ -1063,22 +1071,31 @@ static void es_render_hud_to(volatile uint16_t *fb, const volatile struct es_sta
         }
         return;
     }
+    /* Snapshot HUD fields once per render call so concurrent updates cannot tear text/color. */
+    uint32_t scanning = st->scan_running;
+    int slow_warn = es_slow_warn_active(st);
+    uint32_t in_movie = st->in_movie_cached;
+    uint32_t in_elec = st->in_elec_cached;
+    uint32_t var_armed = st->var_armed;
+    uint32_t var_denom = st->var_denom_x1000;
+    uint32_t prog = st->scan_progress;
+    uint32_t rk = es_result_flash_active(st);
+
     /* Sony ILCE-7C OSD is RGBA4444: R[15:12] G[11:8] B[7:4] A[3:0].
      * Opaque fills cleanly replace the stock bottom-left shutter slot (x=76..215, y=434..471),
      * matching the adjacent Film Sims 0 FS badge (0x222F) with zero overlap. */
     uint16_t bg = 0x222Fu; /* opaque dark charcoal (matches native 0 FS pill) */
     uint16_t fg = 0xFFFFu; /* opaque white */
     uint16_t br = 0x888Fu; /* opaque grey border */
-    uint32_t rk = es_result_flash_active(st);
-    if (st->scan_running) {
+    if (scanning) {
         bg = 0x048Fu; /* active cyan/teal scan pill */
         fg = 0xFFFFu;
         br = 0x0FFFu;
-    } else if (es_slow_warn_active(st) || (!st->in_movie_cached && !st->in_elec_cached)) {
+    } else if (slow_warn || (!in_movie && !in_elec)) {
         bg = 0x820Fu; /* amber-red warning */
         fg = 0xFE0Fu;
         br = 0xFA0Fu;
-    } else if (st->var_armed) {
+    } else if (var_armed) {
         bg = 0xA60Fu; /* active amber pill */
         fg = 0x000Fu; /* opaque dark ink */
         br = 0xFE0Fu;
@@ -1093,20 +1110,19 @@ static void es_render_hud_to(volatile uint16_t *fb, const volatile struct es_sta
     }
     char main_txt[20];
     char sub_txt[16];
-    es_format_hud(st, main_txt, sub_txt);
+    es_format_hud_snap(scanning, slow_warn, in_movie, in_elec, var_denom, var_armed, rk, main_txt, sub_txt);
     uint32_t main_len = es_strlen(main_txt);
     uint32_t sub_len = es_strlen(sub_txt);
     uint32_t main_px_w = (main_len > 0u) ? (main_len * 12u - 2u) : 0u;
     uint32_t main_x0 = (main_px_w + 4u < HUD_W) ? ((HUD_W - main_px_w) >> 1) : 2u;
-    uint32_t main_y0 = (sub_len > 0u || st->scan_running) ? 6u : 12u;
+    uint32_t main_y0 = (sub_len > 0u || scanning) ? 6u : 12u;
     uint32_t sub_px_w = (sub_len > 0u) ? (sub_len * 6u - 1u) : 0u;
     uint32_t sub_x0 = (sub_px_w + 4u < HUD_W) ? ((HUD_W - sub_px_w) >> 1) : 2u;
     uint32_t sub_y0 = 25u;
 
     uint32_t bar_w = HUD_W - 8u;
     uint32_t fill_w = 0u;
-    if (st->scan_running) {
-        uint32_t prog = st->scan_progress;
+    if (scanning) {
         uint32_t done = prog >> 8;
         uint32_t total = prog & 0xFFu;
         if (total > 0u && done > 0u) {
@@ -1155,7 +1171,7 @@ static void es_render_hud_to(volatile uint16_t *fb, const volatile struct es_sta
                 tx += 6u;
             }
         }
-        if (st->scan_running && ry >= HUD_H - 6u && ry < HUD_H - 3u) {
+        if (scanning && ry >= HUD_H - 6u && ry < HUD_H - 3u) {
             for (uint32_t i = 0u; i < bar_w; i++) {
                 rowbuf[4u + i] = (i < fill_w) ? 0x0FFFu : 0x024Fu;
             }
@@ -1206,7 +1222,7 @@ static void es_bus_ppf_cb(void *job, uint8_t phase, void *user) {
 }
 
 static int es_set_silent_ui(volatile struct es_state *st, int on) {
-    if (st->view_base < 0x00100000u || (st->view_base & 3u) != 0u) return -1;
+    if (!es_valid_va(st->view_base)) return -1;
     typedef int (*set_silent_fn_t)(void *, int);
     set_silent_fn_t fn = (set_silent_fn_t)(uintptr_t)(st->view_base + VIEW_SET_SILENT_UI_OFF);
     (void)fn((void *)0, on ? 2 : 1);
@@ -1263,7 +1279,7 @@ static int es_hybrid_step(
             st->over_ticks = 0u;
             return 0;
         }
-        if (st->var_enabled && st->cfg[2] == 0u && !flash_active && !cwb) {
+        if (st->var_enabled && st->cfg[2] == 0u && !flash_active && !cwb && ss_num != 0xFFFFu) {
             if (cooldown_ok) {
                 st->over_ticks = 0u;
                 st->dial_pulse_ms = 0u;
@@ -1296,15 +1312,14 @@ static int es_hybrid_step(
     }
 
     st->over_ticks = 0u;
+    if (flash_active && st->hybrid_owns_silent) {
+        st->low_ticks = 0u;
+        return -1;
+    }
     /* Do not auto-revert Silent=On while Variable Shutter is active in Stills mode */
     if (!st->hybrid_owns_silent || st->var_enabled) {
         st->low_ticks = 0u;
         return 0;
-    }
-
-    if (flash_active) {
-        st->low_ticks = 0u;
-        return -1;
     }
 
     int is_slow = (ss_valid && (ss_num == 0xFFFFu || ss_num > 1u || (ss_num == 1u && ss_den <= 2000u)));
@@ -1337,6 +1352,7 @@ static int es_dial_sync_step(
     }
     if (ss_key == st->last_dial_ss_den) return 0;
     st->last_dial_ss_den = ss_key;
+    st->hyb_fail_count = 0u;
 
     if (!st->var_enabled || st->var_armed || st->scan_running || st->cfg[5] != 0u) return 0;
     if (!live_view_ok || st->s1_held || movrec != 0u) return 0;
@@ -1389,8 +1405,8 @@ static int es_ae_ring_open(long mem_fd, es_ae_ring_t *ring) {
     uint32_t va1 = pg_ptrs[p_idx + 1u];
     unmap_pa_page(pg_ptrs);
 
-    if (va0 < AE_RING_VA_MIN || va0 + AE_RING_SLOT_BYTES > AE_RING_VA_MAX || (va0 & 3u) != 0u ||
-        va1 < AE_RING_VA_MIN || va1 + AE_RING_SLOT_BYTES > AE_RING_VA_MAX || (va1 & 3u) != 0u ||
+    if (va0 < AE_RING_VA_MIN || va0 > AE_RING_VA_MAX - AE_RING_SLOT_BYTES || (va0 & 3u) != 0u ||
+        va1 < AE_RING_VA_MIN || va1 > AE_RING_VA_MAX - AE_RING_SLOT_BYTES || (va1 & 3u) != 0u ||
         va0 == va1) {
         write_log("es_ae_va", va0, va1, 1u);
         return -1;
@@ -1522,26 +1538,6 @@ static uint32_t es_l1_q12(
     return es_udiv32(err * 16u + (cnt >> 1), cnt);
 }
 
-/* Compact normalized multi-lag fallback (L in {1, 2} on 9 log rows) used only if T_lv clips. */
-static uint32_t es_spat_fallback_q12(const int16_t p[ES_SCAN_ROWS], uint16_t mask) {
-    uint32_t acc = 0u;
-    uint32_t cnt = 0u;
-    for (uint32_t lag = 1u; lag <= 2u; lag++) {
-        for (uint32_t r = lag; r + lag < ES_SCAN_ROWS; r++) {
-            uint16_t req = (uint16_t)((1u << (r - lag)) | (1u << r) | (1u << (r + lag)));
-            if ((mask & req) == req) {
-                int32_t d2 = (int32_t)p[r - lag] - 2 * (int32_t)p[r] + (int32_t)p[r + lag];
-                if (d2 < 0) d2 = -d2;
-                acc += (uint32_t)d2;
-                cnt++;
-            }
-        }
-    }
-    if (cnt == 0u) return 0u;
-    /* Divide by 4 (sinusoid peak gain of d2) and scale Q8 -> Q12 (*16 / 4 = *4). */
-    return es_udiv32(acc * 4u + (cnt >> 1), cnt);
-}
-
 static int es_wait_ae_flips(
     volatile struct es_state *st,
     const volatile uint32_t *liro,
@@ -1561,7 +1557,15 @@ static int es_wait_ae_flips(
     if (max_polls < min_polls + 4u) max_polls = min_polls + 4u;
     for (uint32_t p = 0u; p < max_polls; p++) {
         (void)usleep_fn(poll_us);
-        if (st->s1_held || !st->worker_run || !st->active || !st->scan_req || liro[LIRO_OFF_MOVREC >> 2] == 1u) {
+        uint32_t movrec = liro[LIRO_OFF_MOVREC >> 2];
+        uint32_t stlmov = liro[LIRO_OFF_STLMOV >> 2];
+        uint32_t silent = liro[LIRO_OFF_SILENT >> 2];
+        uint32_t stype = liro[LIRO_OFF_STYPE >> 2];
+        uint32_t cwb = liro[LIRO_OFF_CWB >> 2];
+        uint32_t in_movie = (((stlmov - 1u) <= 2u) || (movrec == 1u)) ? 1u : 0u;
+        uint32_t in_elec = (silent != 0u || stype == 2u) ? 1u : 0u;
+        if (st->s1_held || !st->worker_run || !st->active || !st->scan_req ||
+            movrec == 1u || cwb != 0u || (!in_movie && !in_elec)) {
             *aborted_out = 1;
             return -1;
         }
@@ -1667,7 +1671,7 @@ static void es_dump_scan_esd2(
         uint32_t best_us;
         uint32_t ref_us;
         uint32_t ref_et;
-        uint32_t score_mode; /* 0=temp_only, 1=temp+ref, 2=temp+spat_fallback */
+        uint32_t score_mode; /* 0=temp_only, 1=temp+ref */
         uint32_t rows;       /* 9 */
         int16_t  ref_prof[ES_SCAN_ROWS];
         uint16_t pad;
@@ -1732,14 +1736,16 @@ static uint32_t es_pick_best_valley(
         int right_ok = (i == n - 1u || !valid[i + 1u] || sc_cur <= vscores[i + 1u]);
         if (!left_ok || !right_ok) continue;
         if ((uint64_t)sc_cur * 100ULL > (uint64_t)min_sc * 112ULL + 1200ULL) continue;
-        /* Reject strictly monotonic boundary walls so fast shutters keep extending or report SLOW!. */
-        if (i == n - 1u && i >= 2u && valid[i - 1u] && valid[i - 2u] &&
-            sc_cur < vscores[i - 1u] && vscores[i - 1u] < vscores[i - 2u]) {
-            continue;
-        }
-        if (i == 0u && n >= 3u && valid[1u] && valid[2u] &&
-            sc_cur < vscores[1u] && vscores[1u] < vscores[2u]) {
-            continue;
+        /* Reject strictly monotonic boundary walls when residual is not yet clean (< 96 Q12). */
+        if (sc_cur >= ES_SCAN_REF_CLEAN_Q12) {
+            if (i == n - 1u && i >= 2u && valid[i - 1u] && valid[i - 2u] &&
+                sc_cur < vscores[i - 1u] && vscores[i - 1u] < vscores[i - 2u]) {
+                continue;
+            }
+            if (i == 0u && n >= 3u && valid[1u] && valid[2u] &&
+                sc_cur < vscores[1u] && vscores[1u] < vscores[2u]) {
+                continue;
+            }
         }
         int32_t dt = (int32_t)t_pms[i] - 1000;
         uint32_t dist = (uint32_t)(dt >= 0 ? dt : -dt);
@@ -1765,12 +1771,64 @@ static uint32_t es_score_candidate(
     uint32_t es = 0u;
     if (score_mode == 1u) {
         es = es_l1_q12(prof, mask, ref_prof, ref_mask);
-        if (es == 0xFFFFFFFFu) es = es_spat_fallback_q12(prof, mask);
-    } else if (score_mode == 2u) {
-        es = es_spat_fallback_q12(prof, mask);
+        if (estat_out) *estat_out = es;
+        return (es == 0xFFFFFFFFu) ? 0xFFFFFFFFu : (etemp + es);
     }
-    if (estat_out) *estat_out = es;
-    return etemp + es;
+    if (estat_out) *estat_out = 0u;
+    return etemp;
+}
+
+static uint32_t es_score_and_pick_stage1(
+    uint32_t s1_n,
+    uint32_t s1_start,
+    int ref_ok,
+    uint32_t ref_et,
+    const int16_t ref_prof[ES_SCAN_ROWS],
+    uint16_t ref_mask,
+    const int16_t profs[ES_SCAN_STAGE1_MAX][ES_SCAN_ROWS],
+    const uint16_t masks[ES_SCAN_STAGE1_MAX],
+    const uint32_t etemps[ES_SCAN_STAGE1_MAX],
+    const uint8_t valid[ES_SCAN_STAGE1_MAX],
+    const uint16_t t_pms[ES_SCAN_STAGE1_MAX],
+    uint32_t estats[ES_SCAN_STAGE1_MAX],
+    uint32_t scores[ES_SCAN_STAGE1_MAX],
+    uint32_t *score_mode_out,
+    int *found_valley_out
+) {
+    /* 2-mode physics estimator (Pass 8A/9):
+     *  (a) >= 2 valid candidates with etemp >= 160 Q12 -> Mode 0 (pure E_temp)
+     *  (b) Else clean T_lv ref (<= 96 Q12) AND >= 3 comparable E_stat values
+     *      with min_es < 160 or (max_es - min_es) >= 160 -> Mode 1 (E_temp + E_stat)
+     *  (c) Else -> Mode 0 (pure E_temp) */
+    uint32_t high_et_cnt = 0u;
+    for (uint32_t i = 0u; i < s1_n; i++) {
+        if (valid[i] && etemps[i] >= ES_SCAN_DRIFT_MIN_Q12) high_et_cnt++;
+    }
+    uint32_t score_mode = 0u;
+    if (high_et_cnt < 2u && ref_ok && ref_et <= ES_SCAN_REF_CLEAN_Q12) {
+        uint32_t es_valid_cnt = 0u;
+        uint32_t min_es = 0xFFFFFFFFu;
+        uint32_t max_es = 0u;
+        for (uint32_t i = 0u; i < s1_n; i++) {
+            if (!valid[i]) continue;
+            uint32_t es = es_l1_q12(profs[i], masks[i], ref_prof, ref_mask);
+            if (es != 0xFFFFFFFFu) {
+                es_valid_cnt++;
+                if (es < min_es) min_es = es;
+                if (es > max_es) max_es = es;
+            }
+        }
+        if (es_valid_cnt >= 3u && (min_es < ES_SCAN_DRIFT_MIN_Q12 || (max_es - min_es) >= ES_SCAN_DRIFT_MIN_Q12)) {
+            score_mode = 1u;
+        }
+    }
+    *score_mode_out = score_mode;
+    for (uint32_t i = 0u; i < s1_n; i++) {
+        if (!valid[i]) continue;
+        scores[i] = es_score_candidate(etemps[i], profs[i], masks[i], score_mode,
+                                       ref_prof, ref_mask, &estats[i]);
+    }
+    return es_pick_best_valley(scores, valid, t_pms, s1_n, s1_start, found_valley_out);
 }
 
 static void es_eval_fine_cands(
@@ -1858,20 +1916,17 @@ static void es_run_auto_scan(
     es_render_hud_all(st);
 
     es_ae_ring_t ring;
-    uint32_t start_us = st->var_us_q8_lo
-                            ? es_clamp_us_q8(st->var_us_q8_lo, st->cfg[0])
-                            : es_clamp_us_q8((uint32_t)es_var_us_q8_for_denom(st->var_denom_x1000), st->cfg[0]);
+    uint32_t start_us = es_cur_var_us_q8(st);
     uint32_t best_us = start_us;
     uint32_t best_score = 0xFFFFFFFFu;
     uint32_t start_score = 0xFFFFFFFFu;
     uint32_t min_et = 0xFFFFFFFFu;
-    uint32_t max_et = 0u;
     uint32_t ref_us = 0u;
     uint32_t ref_et = 0xFFFFFFFFu;
     uint16_t ref_mask = 0u;
     int16_t ref_prof[ES_SCAN_ROWS];
     int ref_ok = 0;
-    uint32_t score_mode = 2u; /* 0=temp_only, 1=temp+T_lv_ref, 2=temp+spat_fallback */
+    uint32_t score_mode = 0u; /* 0=temp_only, 1=temp+T_lv_ref */
     int found_valley = 0;
     int aborted = 0;
     uint32_t valid_cnt = 0u;
@@ -1942,7 +1997,6 @@ static void es_run_auto_scan(
                         valid[i] = 1u;
                         valid_cnt++;
                         if (etemps[i] < min_et) min_et = etemps[i];
-                        if (etemps[i] > max_et) max_et = etemps[i];
                     }
                 }
                 done_steps++;
@@ -1953,29 +2007,10 @@ static void es_run_auto_scan(
         }
 
         if (!aborted && valid_cnt >= 3u && valid[s1_start]) {
-            /* Select unified scoring mode cleanly from physics:
-             *  - Mode 0 (drifting): >= 2 candidates with strong temporal signal (etemp >= 160 Q12)
-             *    -> pure E_temp (immune to both a single jolted candidate and T_lv highlight clipping)
-             *  - Mode 1 (stationary / low-drift): clean unclipped T_lv ref -> E_temp + E_stat(ref)
-             *  - Mode 2 (clipped/noisy T_lv fallback): E_temp + compact normalized multi-lag d2 */
-            uint32_t high_et_cnt = 0u;
-            for (uint32_t i = 0u; i < s1_n; i++) {
-                if (valid[i] && etemps[i] >= ES_SCAN_DRIFT_MIN_Q12) high_et_cnt++;
-            }
-            if (high_et_cnt >= 2u) {
-                score_mode = 0u;
-            } else if (ref_ok && ref_et <= ES_SCAN_REF_CLEAN_Q12) {
-                score_mode = 1u;
-            } else {
-                score_mode = 2u;
-            }
-
-            for (uint32_t i = 0u; i < s1_n; i++) {
-                if (!valid[i]) continue;
-                scores[i] = es_score_candidate(etemps[i], profs[i], masks[i], score_mode,
-                                               ref_prof, ref_mask, &estats[i]);
-            }
-            uint32_t best_i = es_pick_best_valley(scores, valid, t_pms, s1_n, s1_start, &found_valley);
+            uint32_t best_i = es_score_and_pick_stage1(
+                s1_n, s1_start, ref_ok, ref_et, ref_prof, ref_mask,
+                profs, masks, etemps, valid, t_pms, estats, scores,
+                &score_mode, &found_valley);
 
             /* If slow edge is still monotonically dropping in full mode, extend slower up to 2.25x T. */
             const volatile uint32_t *vscores = scores;
@@ -1998,7 +2033,6 @@ static void es_run_auto_scan(
                             valid[idx] = 1u;
                             valid_cnt++;
                             if (etemps[idx] < min_et) min_et = etemps[idx];
-                            if (etemps[idx] > max_et) max_et = etemps[idx];
                         }
                     }
                     s1_n++;
@@ -2008,23 +2042,10 @@ static void es_run_auto_scan(
                     if (aborted) break;
                 }
                 if (!aborted) {
-                    uint32_t high_et_cnt_ext = 0u;
-                    for (uint32_t i = 0u; i < s1_n; i++) {
-                        if (valid[i] && etemps[i] >= ES_SCAN_DRIFT_MIN_Q12) high_et_cnt_ext++;
-                    }
-                    if (high_et_cnt_ext >= 2u) {
-                        score_mode = 0u;
-                    } else if (ref_ok && ref_et <= ES_SCAN_REF_CLEAN_Q12) {
-                        score_mode = 1u;
-                    } else {
-                        score_mode = 2u;
-                    }
-                    for (uint32_t i = 0u; i < s1_n; i++) {
-                        if (!valid[i]) continue;
-                        scores[i] = es_score_candidate(etemps[i], profs[i], masks[i], score_mode,
-                                                       ref_prof, ref_mask, &estats[i]);
-                    }
-                    best_i = es_pick_best_valley(scores, valid, t_pms, s1_n, s1_start, &found_valley);
+                    best_i = es_score_and_pick_stage1(
+                        s1_n, s1_start, ref_ok, ref_et, ref_prof, ref_mask,
+                        profs, masks, etemps, valid, t_pms, estats, scores,
+                        &score_mode, &found_valley);
                 }
             }
 
@@ -2088,12 +2109,14 @@ static void es_run_auto_scan(
         es_ae_ring_close(&ring);
     }
 
-    /* Noise-calibrated lock gate: require >= 30% drop AND drop >= max(48 Q12, noise floor). */
+    /* Noise-calibrated lock gate: require >= 30% drop, drop >= max(48 Q12, noise floor),
+     * and residual < 4 * ES_SCAN_SLOW_MIN_Q12 (640 Q12) to prevent false LOCK on severe banding. */
     uint32_t noise_q12 = (ref_ok && ref_et < min_et) ? ref_et : min_et;
     if (noise_q12 == 0xFFFFFFFFu) noise_q12 = 0u;
     uint32_t drop_floor = (noise_q12 > ES_SCAN_DROP_MIN_Q12) ? noise_q12 : ES_SCAN_DROP_MIN_Q12;
     int lock_ok = (found_valley && best_score != 0xFFFFFFFFu && start_score != 0xFFFFFFFFu &&
                    start_score > best_score &&
+                   best_score < (4u * ES_SCAN_SLOW_MIN_Q12) &&
                    (start_score - best_score) >= drop_floor &&
                    (uint64_t)best_score * 100ULL < (uint64_t)start_score * 70ULL);
 
@@ -2101,41 +2124,32 @@ static void es_run_auto_scan(
         es_set_var_us_q8(st, start_us, 0);
         (void)es_commit_cave_params(st);
         write_log("es_scan_abort", st->var_denom_x1000, 0u, st->active);
-    } else if (lock_ok) {
-        es_set_var_us_q8(st, best_us, 1);
-        st->scan_best_denom = st->var_denom_x1000;
-        st->scan_best_score = best_score;
-        st->scan_start_score = start_score;
-        st->scan_result_kind = 1u; /* green LOCK flash */
-        st->scan_result_until_ms = es_now_ms() + ES_SCAN_LOCK_MS;
-        st->scan_count++;
-        (void)es_commit_cave_params(st);
-        write_log("es_scan_ok", st->var_denom_x1000, 0u, st->active);
-    } else if ((min_et >= ES_SCAN_SLOW_MIN_Q12 && min_et != 0xFFFFFFFFu) ||
-               (!found_valley && start_score >= ES_SCAN_SLOW_MIN_Q12) ||
-               (start_score >= ES_SCAN_SLOW_MIN_Q12 && best_score >= ES_SCAN_SLOW_MIN_Q12)) {
-        es_set_var_us_q8(st, start_us, 1);
-        st->scan_best_denom = st->var_denom_x1000;
-        st->scan_best_score = best_score;
-        st->scan_start_score = start_score;
-        st->scan_slow_until_ms = es_now_ms() + ES_SCAN_SLOW_MS;
-        st->scan_count++;
-        (void)es_commit_cave_params(st);
-        write_log("es_scan_slow", st->var_denom_x1000, 0u, st->active);
     } else {
-        es_set_var_us_q8(st, start_us, 1);
-        st->scan_best_denom = st->var_denom_x1000;
-        st->scan_best_score = best_score;
-        st->scan_start_score = start_score;
-        if (start_score < ES_SCAN_SLOW_MIN_Q12) {
+        uint32_t final_us = start_us;
+        const char *tag = "es_scan_keep";
+        if (lock_ok) {
+            final_us = best_us;
+            st->scan_result_kind = 1u; /* green LOCK flash */
+            st->scan_result_until_ms = es_now_ms() + ES_SCAN_LOCK_MS;
+            tag = "es_scan_ok";
+        } else if ((min_et >= ES_SCAN_SLOW_MIN_Q12 && min_et != 0xFFFFFFFFu) ||
+                   (!found_valley && start_score >= ES_SCAN_SLOW_MIN_Q12) ||
+                   (start_score >= ES_SCAN_SLOW_MIN_Q12 && best_score >= ES_SCAN_SLOW_MIN_Q12)) {
+            st->scan_slow_until_ms = es_now_ms() + ES_SCAN_SLOW_MS;
+            tag = "es_scan_slow";
+        } else if (start_score < ES_SCAN_SLOW_MIN_Q12) {
             st->scan_result_kind = 2u; /* slate OK flash only when genuinely clean */
             st->scan_result_until_ms = es_now_ms() + ES_SCAN_OK_MS;
         } else {
             st->scan_result_kind = 0u;
         }
+        es_set_var_us_q8(st, final_us, 1);
+        st->scan_best_denom = st->var_denom_x1000;
+        st->scan_best_score = best_score;
+        st->scan_start_score = start_score;
         st->scan_count++;
         (void)es_commit_cave_params(st);
-        write_log("es_scan_keep", st->var_denom_x1000, 0u, st->active);
+        write_log(tag, st->var_denom_x1000, 0u, st->active);
     }
 
     /* Keep last_cfg6 synced to cfg[6] so core.c's subs[6]==1 shadow never re-triggers
@@ -2154,17 +2168,40 @@ static void es_run_auto_scan(
     }
 }
 
+static void es_arm_live_tune(volatile struct es_state *st, int from_hold_down) {
+    st->var_armed = 1u;
+    st->down_press_ms = 0u;
+    st->up_press_ms = 0u;
+    if (from_hold_down) {
+        st->swallow_down_rel = 1u;
+    }
+    st->hud_dirty = 1u;
+    es_render_hud_all(st);
+}
+
+static void es_trigger_auto_scan(volatile struct es_state *st) {
+    st->scan_req = 1u;
+    st->var_armed = 0u;
+    st->scan_slow_until_ms = 0u;
+    st->scan_result_until_ms = 0u;
+    st->scan_result_kind = 0u;
+    st->down_press_ms = 0u;
+    st->up_press_ms = 0u;
+    st->hud_dirty = 1u;
+    es_render_hud_all(st);
+}
+
 static void *es_hybrid_worker(void *arg) {
     (void)arg;
     volatile struct es_state *st = ST;
     st->worker_alive = 1u;
 
-    if (st->libobj_base < 0x00100000u || st->view_base < 0x00100000u) {
+    if (!es_valid_va(st->libobj_base) || !es_valid_va(st->view_base)) {
         st->worker_alive = 0u;
         return (void *)0;
     }
 
-    long mem_fd = sc3(5 /* open */, (long)"/dev/mem", 0 | 04010000 /* O_RDONLY | O_SYNC */, 0);
+    long mem_fd = es_open_devmem(0);
     if (mem_fd < 0) {
         st->worker_alive = 0u;
         return (void *)0;
@@ -2222,13 +2259,10 @@ static void *es_hybrid_worker(void *arg) {
         ds_read(DM_DATAID_SHUTTER, ss);
         ds_read(DM_DATAID_MM, mm);
 
-        uint32_t live_view_ok = 1u;
-        if (st->bus_api_va >= 0x00100000u && (st->bus_api_va & 3u) == 0u) {
-            es_bus_api_t *bus = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
-            if (bus->magic == MLV2_BUS_API_MAGIC && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
-                int lv = bus->query_live_view();
-                live_view_ok = (lv != 0) ? 1u : 0u;
-            }
+        uint32_t live_view_ok = es_query_lv(st) ? 1u : 0u;
+        if (!live_view_ok) {
+            st->down_press_ms = 0u;
+            st->up_press_ms = 0u;
         }
 
         uint32_t now_ms = es_now_ms();
@@ -2254,19 +2288,9 @@ static void *es_hybrid_worker(void *arg) {
             uint32_t dp = st->down_press_ms;
             uint32_t up = st->up_press_ms;
             if (!st->var_armed && st->cfg[4] == 0u && dp != 0u && (now_ms - dp) >= ES_DOWN_HOLD_MS) {
-                st->var_armed = 1u;
-                st->down_press_ms = 0u;
-                st->hud_dirty = 1u;
-                es_render_hud_all(st);
+                es_arm_live_tune(st, 1);
             } else if (up != 0u && (st->var_armed || st->cfg[4] == 0u) && (now_ms - up) >= ES_UP_HOLD_MS) {
-                st->scan_req = 1u;
-                st->var_armed = 0u;
-                st->scan_slow_until_ms = 0u;
-                st->scan_result_until_ms = 0u;
-                st->scan_result_kind = 0u;
-                st->up_press_ms = 0u;
-                st->hud_dirty = 1u;
-                es_render_hud_all(st);
+                es_trigger_auto_scan(st);
             }
         }
         (void)es_dial_sync_step(
@@ -2326,7 +2350,7 @@ static void *es_hybrid_worker(void *arg) {
 static void es_stop_worker(volatile struct es_state *st) {
     if (st->worker_run || st->worker_alive) {
         st->worker_run = 0u;
-        for (uint32_t i = 0u; i < 40u && st->worker_alive; i++) {
+        for (uint32_t i = 0u; i < 100u && st->worker_alive; i++) {
             sleep_10ms();
         }
     }
@@ -2384,7 +2408,7 @@ static void es_seed_var_from_camera(volatile struct es_state *st) {
     es_set_var_denom(st, seed, 1);
 }
 
-static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1) {
+static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1, int from_cfg) {
     if (cfg1 == 0u) {
         st->var_enabled = 0u;
         st->var_armed = 0u;
@@ -2396,8 +2420,13 @@ static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1) {
             es_seed_var_from_camera(st);
         }
         st->var_enabled = 1u;
-        st->var_armed = 1u;
-        st->skip_first_menu = 1u;
+        if (from_cfg && st->cfg[4] != 2u) {
+            st->var_armed = 1u;
+            st->skip_first_menu = 1u;
+        } else {
+            st->var_armed = 0u;
+            st->skip_first_menu = 0u;
+        }
     } else {
         uint32_t pu = var_preset_us_q8(cfg1);
         if (pu != 0u) {
@@ -2406,6 +2435,7 @@ static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1) {
         st->var_enabled = 1u;
         st->var_armed = 0u;
         st->skip_first_menu = 0u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
     }
     st->var_last_cfg1 = cfg1;
@@ -2419,14 +2449,14 @@ static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1) {
         }
         st->scan_req = 1u;
         st->var_armed = 0u;
-        st->skip_first_menu = 1u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
     }
     st->last_cfg6 = st->cfg[6];
 }
 
 static int es_query_lv(const volatile struct es_state *st) {
-    if (st->bus_api_va >= 0x00100000u && (st->bus_api_va & 3u) == 0u) {
+    if (es_valid_va(st->bus_api_va)) {
         es_bus_api_t *bus = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
         if (bus->magic == MLV2_BUS_API_MAGIC && (bus->caps & MLV2_BUS_CAP_VIEW) && bus->query_live_view) {
             return bus->query_live_view() != 0;
@@ -2449,7 +2479,9 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
     }
     if (event_id == ES_KEY_S1_PRESS) {
         st->s1_held |= 1u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
+        if (st->scan_running) st->scan_req = 0u;
         if (st->var_armed) {
             st->var_armed = 0u;
             st->hud_dirty = 1u;
@@ -2462,7 +2494,9 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
     }
     if (event_id == ES_KEY_S2_PRESS) {
         st->s1_held |= 2u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
+        if (st->scan_running) st->scan_req = 0u;
         if (st->var_armed) {
             st->var_armed = 0u;
             st->hud_dirty = 1u;
@@ -2486,60 +2520,68 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         st->swallow_enter_rel = 0u;
         return MLV2_EVT_SWALLOW;
     }
+    if (st->swallow_down_rel && event_id == ES_KEY_DOWN_REL) {
+        st->swallow_down_rel = 0u;
+        return MLV2_EVT_SWALLOW;
+    }
 
     if (!st->var_armed) {
-        /* While Auto Scan is running, CENTER cancels immediately */
-        if (st->scan_running && event_id == ES_KEY_ENTER_PRESS) {
-            st->scan_req = 0u;
-            st->swallow_enter_rel = 1u;
-            return MLV2_EVT_SWALLOW;
+        /* While Auto Scan is running, CENTER/MENU/PLAYBACK cancel immediately */
+        if (st->scan_running) {
+            if (event_id == ES_KEY_ENTER_PRESS) {
+                st->scan_req = 0u;
+                st->swallow_enter_rel = 1u;
+                return MLV2_EVT_SWALLOW;
+            }
+            if (event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK) {
+                st->scan_req = 0u;
+                st->down_press_ms = 0u;
+                st->up_press_ms = 0u;
+                return MLV2_EVT_PASS;
+            }
+        }
+        /* Unconditionally clear hold timers on REL or MENU/PLAYBACK. */
+        if (event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK) {
+            st->down_press_ms = 0u;
+            st->up_press_ms = 0u;
+            return MLV2_EVT_PASS;
         }
         /* When cfg[4] == 0 (Menu+Dpad): Hold DOWN (0.6s) arms Live Tune, Hold UP (0.6s) runs Auto Scan */
+        if (event_id == ES_KEY_DOWN_REL) {
+            uint32_t dp = st->down_press_ms;
+            st->down_press_ms = 0u;
+            if (st->cfg[4] == 0u && es_query_lv(st) && !st->s1_held && !st->scan_running &&
+                dp != 0u && (es_now_ms() - dp) >= ES_DOWN_HOLD_MS) {
+                es_arm_live_tune(st, 0);
+                return MLV2_EVT_SWALLOW;
+            }
+            return MLV2_EVT_PASS;
+        }
+        if (event_id == ES_KEY_UP_REL) {
+            uint32_t up = st->up_press_ms;
+            st->up_press_ms = 0u;
+            if (st->cfg[4] == 0u && es_query_lv(st) && !st->s1_held && !st->scan_running &&
+                up != 0u && (es_now_ms() - up) >= ES_UP_HOLD_MS) {
+                es_trigger_auto_scan(st);
+                return MLV2_EVT_SWALLOW;
+            }
+            return MLV2_EVT_PASS;
+        }
         if (st->cfg[4] == 0u && es_query_lv(st) && !st->s1_held && !st->scan_running) {
             if (event_id == ES_KEY_DOWN_PRESS) {
                 if (st->down_press_ms == 0u) {
                     st->down_press_ms = es_now_ms();
                 } else if ((es_now_ms() - st->down_press_ms) >= ES_DOWN_HOLD_MS) {
-                    st->var_armed = 1u;
-                    st->down_press_ms = 0u;
-                    st->hud_dirty = 1u;
-                    es_render_hud_all(st);
+                    es_arm_live_tune(st, 1);
                     return MLV2_EVT_SWALLOW;
                 }
-            } else if (event_id == ES_KEY_DOWN_REL) {
-                if (st->down_press_ms != 0u && (es_now_ms() - st->down_press_ms) >= ES_DOWN_HOLD_MS) {
-                    st->var_armed = 1u;
-                    st->down_press_ms = 0u;
-                    st->hud_dirty = 1u;
-                    es_render_hud_all(st);
-                    return MLV2_EVT_SWALLOW;
-                }
-                st->down_press_ms = 0u;
             } else if (event_id == ES_KEY_UP_PRESS) {
                 if (st->up_press_ms == 0u) {
                     st->up_press_ms = es_now_ms();
                 } else if ((es_now_ms() - st->up_press_ms) >= ES_UP_HOLD_MS) {
-                    st->scan_req = 1u;
-                    st->scan_slow_until_ms = 0u;
-                    st->scan_result_until_ms = 0u;
-                    st->scan_result_kind = 0u;
-                    st->up_press_ms = 0u;
-                    st->hud_dirty = 1u;
-                    es_render_hud_all(st);
+                    es_trigger_auto_scan(st);
                     return MLV2_EVT_SWALLOW;
                 }
-            } else if (event_id == ES_KEY_UP_REL) {
-                if (st->up_press_ms != 0u && (es_now_ms() - st->up_press_ms) >= ES_UP_HOLD_MS) {
-                    st->scan_req = 1u;
-                    st->scan_slow_until_ms = 0u;
-                    st->scan_result_until_ms = 0u;
-                    st->scan_result_kind = 0u;
-                    st->up_press_ms = 0u;
-                    st->hud_dirty = 1u;
-                    es_render_hud_all(st);
-                    return MLV2_EVT_SWALLOW;
-                }
-                st->up_press_ms = 0u;
             }
         }
         if (event_id == ES_KEY_DIAL_CW || event_id == ES_KEY_DIAL_CCW ||
@@ -2556,6 +2598,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
             return MLV2_EVT_PASS;
         }
         st->var_armed = 0u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
         st->hud_dirty = 1u;
         return MLV2_EVT_PASS;
@@ -2563,6 +2606,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
     if (event_id == ES_KEY_PLAYBACK) {
         st->var_armed = 0u;
         st->skip_first_menu = 0u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
         st->hud_dirty = 1u;
         return MLV2_EVT_PASS;
@@ -2573,6 +2617,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
             return MLV2_EVT_PASS;
         }
         st->var_armed = 0u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
         st->hud_dirty = 1u;
         return MLV2_EVT_PASS;
@@ -2581,6 +2626,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
 
     if (event_id == ES_KEY_ENTER_PRESS) {
         st->var_armed = 0u;
+        st->down_press_ms = 0u;
         st->up_press_ms = 0u;
         st->swallow_enter_rel = 1u;
         es_render_hud_all(st);
@@ -2606,11 +2652,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         if (st->up_press_ms == 0u) {
             st->up_press_ms = now_ms;
         } else if ((now_ms - st->up_press_ms) >= ES_UP_HOLD_MS) {
-            st->scan_req = 1u;
-            st->var_armed = 0u;
-            st->up_press_ms = 0u;
-            st->hud_dirty = 1u;
-            es_render_hud_all(st);
+            es_trigger_auto_scan(st);
         }
         return MLV2_EVT_SWALLOW;
     }
@@ -2618,19 +2660,21 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         if (st->up_press_ms != 0u) {
             uint32_t now_ms = es_now_ms();
             if ((now_ms - st->up_press_ms) >= ES_UP_HOLD_MS) {
-                st->scan_req = 1u;
-                st->var_armed = 0u;
-                st->hud_dirty = 1u;
+                es_trigger_auto_scan(st);
             } else {
                 es_set_var_us_q8(st, es_harmonic_us_q8(st->var_us_q8_lo, 1, st->cfg[0]), 1);
                 (void)es_commit_cave_params(st);
+                st->up_press_ms = 0u;
+                es_render_hud_all(st);
             }
-            st->up_press_ms = 0u;
-            es_render_hud_all(st);
         }
         return MLV2_EVT_SWALLOW;
     }
     if (event_id == ES_KEY_DOWN_PRESS) {
+        /* Swallow key-repeat DOWN presses immediately after Hold-DOWN auto-arm. */
+        if (st->swallow_down_rel) {
+            return MLV2_EVT_SWALLOW;
+        }
         es_set_var_us_q8(st, es_harmonic_us_q8(st->var_us_q8_lo, 0, st->cfg[0]), 1);
         (void)es_commit_cave_params(st);
         es_render_hud_all(st);
@@ -2645,7 +2689,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
 }
 
 static uint32_t do_restore_with_devmem(volatile struct es_state *st) {
-    long fd = sc3(5 /* open */, (long)"/dev/mem", 2 | 04010000 /* O_RDWR | O_SYNC */, 0);
+    long fd = es_open_devmem(1);
     if (fd < 0) return ES_ERR_DEVMEM;
     uint32_t err = es_restore_mem(fd);
     sc3(6 /* close */, fd, 0, 0);
@@ -2664,7 +2708,7 @@ int es_on(void) {
     uint32_t tv = tv_for_cfg(st->cfg[0]);
     st->tv_max = tv;
 
-    long fd = sc3(5 /* open */, (long)"/dev/mem", 2 | 04010000 /* O_RDWR | O_SYNC */, 0);
+    long fd = es_open_devmem(1);
     if (fd < 0) {
         st->last_err = ES_ERR_DEVMEM;
         write_log("es_on", tv, st->last_err, st->active);
@@ -2701,7 +2745,7 @@ int es_on(void) {
 
     /* Do not fire Auto Scan merely from stale persisted cfg[6]==1 on mod enable. */
     st->last_cfg6 = st->cfg[6];
-    es_apply_var_cfg(st, st->cfg[1]);
+    es_apply_var_cfg(st, st->cfg[1], 0);
     if (st->var_enabled) {
         (void)es_commit_cave_params(st);
         es_render_hud_all(st);
@@ -2724,12 +2768,12 @@ int es_cfg(int reason) {
 
     if (st->scan_running) {
         st->scan_req = 0u;
-        for (uint32_t i = 0u; i < 20u && st->scan_running; i++) {
+        for (uint32_t i = 0u; i < 50u && st->scan_running; i++) {
             sleep_10ms();
         }
     }
 
-    es_apply_var_cfg(st, st->cfg[1]);
+    es_apply_var_cfg(st, st->cfg[1], 1);
     if (st->var_enabled) {
         uint32_t cu = es_clamp_us_q8(st->var_us_q8_lo, st->cfg[0]);
         if (cu != st->var_us_q8_lo) {
@@ -2752,18 +2796,26 @@ int es_off(void) {
     st->scan_result_until_ms = 0u;
     st->scan_result_kind = 0u;
     st->scan_progress = 0u;
+    st->down_press_ms = 0u;
     st->up_press_ms = 0u;
-    es_render_hud_all(st);
+    st->swallow_enter_rel = 0u;
+    st->swallow_down_rel = 0u;
+    st->skip_first_menu = 0u;
     es_stop_worker(st);
     if (st->bus_ev_handle > 0 || st->bus_render_handle > 0 || st->bus_ppf_handle > 0) {
         es_bus_api_t *bus = es_discover_runtime(st);
         if (bus && bus->cleanup_owner) {
             bus->cleanup_owner(ES_BUS_OWNER);
+        } else if (bus) {
+            if (st->bus_ev_handle > 0 && bus->ev_unsubscribe) bus->ev_unsubscribe(st->bus_ev_handle);
+            if (st->bus_render_handle > 0 && bus->render_unsubscribe) bus->render_unsubscribe(st->bus_render_handle);
+            if (st->bus_ppf_handle > 0 && bus->ppf_unsubscribe) bus->ppf_unsubscribe(st->bus_ppf_handle);
         }
         st->bus_ev_handle = 0;
         st->bus_render_handle = 0;
         st->bus_ppf_handle = 0;
     }
+    es_render_hud_all(st);
     uint32_t err = do_restore_with_devmem(st);
     st->off_count++;
     write_log("es_off", st->tv_max, err, st->active);

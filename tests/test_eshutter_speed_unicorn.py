@@ -8,7 +8,7 @@ import random
 import struct
 import unittest
 
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_INTR, UC_MODE_THUMB, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_READ, UC_MODE_THUMB, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
     UC_ARM_REG_LR,
@@ -141,6 +141,7 @@ KEY_WHEEL_CCW = 0x1507004B
 
 # struct es_state offsets
 OFF_ACTIVE = 12
+OFF_SKIP_FIRST_MENU = 52
 OFF_HYBRID_OWNS = 56
 OFF_WORKER_RUN = 60
 OFF_S1_HELD = 68
@@ -153,6 +154,8 @@ OFF_VAR_US_LO = 108
 OFF_VAR_BASE_US_Q8 = 112
 OFF_VAR_TV_Q8 = 116
 OFF_HYB_FAIL_COUNT = 120
+OFF_DOWN_PRESS_MS = 124
+OFF_SWALLOW_ENTER_REL = 128
 OFF_IN_MOVIE_CACHED = 132
 OFF_IN_ELEC_CACHED = 136
 OFF_VAR_UPDATE_COUNT = 160
@@ -255,6 +258,10 @@ class _ModHostSim:
         self.ae_pipe_lag: int = 0
         self.ae_freeze_idx: bool = False
         self.ae_repeat_raw: bool = False
+        self.ae_tear_remaining: int = 0
+        self.ae_tear_events: int = 0
+        self._ae_tear_flip: bool = False
+        self._ae_tear_hook = None
         self.ae_denom_hist: list[float] = []
         self.scan_dump: bytearray = bytearray()
         self.logs: list[str] = []
@@ -282,7 +289,7 @@ class _ModHostSim:
         self.on_worker_sleep = None
 
         self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-        if os.environ.get("ES_ALIGN8_GUARD") == "1":
+        if os.environ.get("ES_ALIGN8_GUARD", "1") != "0":
             install_arm_align8_trap(self.uc, align=8)
         self.uc.mem_map(self.MOD_BASE, 0x10000)
         self.uc.mem_write(self.MOD_BASE, self.code_bytes)
@@ -459,6 +466,38 @@ class _ModHostSim:
                 self.uc.mem_write(va, bytes(self.ae_buf[0x1000:0x2000]))
             elif pa_page == AE_RING_PTRS_PAGE:
                 self.uc.mem_write(va, bytes(self.ae_ptrs_page))
+
+    def _on_ae_idx_read(
+        self, uc: Uc, access: int, address: int, size: int, value: int, user_data: object
+    ) -> None:
+        if self.mmap_pages.get(address & ~0xFFF) != AE_RING_IDX_PAGE:
+            return
+        if (address & 0xFFF) != AE_RING_IDX_OFF:
+            return
+        if self.ae_tear_remaining <= 0:
+            self._ae_tear_flip = False
+            return
+        # Flip on every second read (post-loop verification read inside es_sample_ae_rows)
+        if self._ae_tear_flip:
+            cur = struct.unpack_from("<I", uc.mem_read(address, 4), 0)[0]
+            nxt = cur ^ 1
+            uc.mem_write(address, struct.pack("<I", nxt))
+            struct.pack_into("<I", self.ae_idx_page, AE_RING_IDX_OFF, nxt)
+            self.ae_tear_remaining -= 1
+            self.ae_tear_events += 1
+        self._ae_tear_flip = not self._ae_tear_flip
+
+    def enable_ae_tear(self, max_tears: int) -> None:
+        self.ae_tear_remaining = max_tears
+        self.ae_tear_events = 0
+        self._ae_tear_flip = False
+        if self._ae_tear_hook is None:
+            self._ae_tear_hook = self.uc.hook_add(
+                UC_HOOK_MEM_READ,
+                self._on_ae_idx_read,
+                begin=self.MMAP_ARENA,
+                end=self.MMAP_ARENA + 0x40000,
+            )
 
     def _render_ae_synth_frame(self) -> None:
         if not self.ae_synth_mode:
@@ -854,7 +893,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim_cave.call_on(), -1)
         self.assertEqual(bytes(sim_cave.avcam_mem), bytes(bad_cave))
 
-        # Fail-closed guard 3: mutated opcode at EVERY ONE of the 11 hook sites
+        # Fail-closed guard 3: mutated opcode at EVERY ONE of the 16 hook sites
         for idx, off in enumerate(HOOK_SITES_PA_OFF):
             bad_site = bytearray(self.avcam_orig)
             bad_site[off] ^= 0xFF
@@ -1390,13 +1429,14 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim.silent_ui_calls, [])
         self.assertEqual(sim.read_state_u32(OFF_IN_MOVIE_CACHED), 1)
 
-        # Clean OFF restores all hook sites & disarms cave
+        # Clean OFF restores all hook sites & disarms cave (var_tv_q8 is left unchanged;
+        # is_var_shutter_active gates on var_us_q8 == 0).
         self.assertEqual(sim.call_off(), 0)
         self.assertEqual(bytes(sim.avcam_mem[CAVE_PA_OFF + CAVE_SIZE :]), self.avcam_orig[CAVE_PA_OFF + CAVE_SIZE :])
-        self.assertEqual(
-            struct.unpack_from("<5I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_US_Q8),
-            (0, 0, CAVE_VERSION, ESS2_MAGIC, 0x1C00),
+        us_q8, _tv_q8, ver, magic, tv_max = struct.unpack_from(
+            "<5I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_US_Q8
         )
+        self.assertEqual((us_q8, ver, magic, tv_max), (0, CAVE_VERSION, ESS2_MAGIC, 0x1C00))
 
     def _run_pulse_scan(
         self,
@@ -1514,7 +1554,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim_55 = self._run_pulse_scan(55, f_pwm=240.0, duty=0.5, cycles=4.0, drift=0.004)
         got_55 = sim_55.read_state_u32(OFF_VAR_DENOM_X1000)
         # Accept either exact 240 Hz harmonic null (1/60.0 or 1/48.0 within +/-1.5%).
-        # With 64-col low-noise sampling, the Stage 1 grid point 55000/1143=48119 hits 1/48.0
+        # With 9x11 AE OPD low-noise sampling, the Stage 1 grid point 55000/1143=48119 hits 1/48.0
         # 5x more closely than 55000/905=60773 hits 1/60.0.
         self.assertTrue(
             (59100 <= got_55 <= 60900) or (47280 <= got_55 <= 48720),
@@ -1522,7 +1562,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         )
         self.assertEqual(sim_55.call_off(), 0)
 
-        # E6: Handheld jolt (+6 rows on one frame of true null candidate) still locks 120.3 Hz
+        # E6: Handheld jolt (jolt_rows=1 on one frame of true null candidate) still locks 120.3 Hz
         sim_jolt = self._run_pulse_scan(
             100, f_pwm=120.3, duty=0.5, cycles=2.0, drift=0.17, jolt_at_denom=120300.0
         )
@@ -1551,7 +1591,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(px_slow, 0xFA0F)  # amber-red warning border (RGBA4444)
         self.assertEqual(sim_slow.call_off(), 0)
 
-        # E9: Guards — S1 held, movrec=1, invalid VPH base=0, and UP long-press trigger
+        # E9: Guards — S1 held, movrec=1, AE ring pointers=0, and UP long-press trigger
         sim4 = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim4.set_shutter(1, 100, valid=1)
         sim4.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
@@ -1968,6 +2008,163 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertNotEqual(sim_no_ok.read_state_u32(OFF_SCAN_RESULT_KIND), 2)
         self.assertGreater(sim_no_ok.read_state_u32(OFF_SCAN_SLOW_UNTIL_MS), 0)
         self.assertEqual(sim_no_ok.call_off(), 0)
+
+    def test_part_h_golden_patch_regressions(self) -> None:
+        # H1: AUTO_ON / re-enable with persisted cfg[1]=1 must NOT boot armed.
+        sim_h1 = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h1.set_shutter(1, 100, valid=1)
+        sim_h1.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        sim_h1.uc.mem_write(sim_h1.bss_base + sim_h1.smnu_bss_off + 1, bytes([1]))
+        self.assertEqual(sim_h1.call_on(), 0)
+        self.assertEqual(sim_h1.read_state_u32(OFF_VAR_ENABLED), 1)
+        self.assertEqual(sim_h1.read_state_u32(OFF_VAR_ARMED), 0)
+        self.assertEqual(sim_h1.read_state_u32(OFF_SKIP_FIRST_MENU), 0)
+        self.assertEqual(sim_h1.call_off(), 0)
+
+        # H2: cfg[4]=2 (HUD Off) must NOT auto-arm Live Tune via es_cfg.
+        sim_h2 = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h2.set_shutter(1, 100, valid=1)
+        sim_h2.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        sim_h2.live_view = 1
+        self.assertEqual(sim_h2.call_on(), 0)
+        self.assertEqual(sim_h2.call_cfg(0, 1, 0, 0, 2, 0, 0, 0), 0)
+        self.assertEqual(sim_h2.read_state_u32(OFF_VAR_ENABLED), 1)
+        self.assertEqual(sim_h2.read_state_u32(OFF_VAR_ARMED), 0)
+        self.assertEqual(sim_h2.read_state_u32(OFF_SKIP_FIRST_MENU), 0)
+        self.assertEqual(sim_h2.call_off(), 0)
+
+        # H3: Hold DOWN auto-arm followed by repeat KEY_DOWN_PRESS must NOT drop shutter
+        #     1 octave; matching KEY_DOWN_REL is swallowed.
+        sim_h3 = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h3.set_shutter(1, 100, valid=1)
+        sim_h3.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        sim_h3.live_view = 1
+        self.assertEqual(sim_h3.call_on(), 0)
+        self.assertEqual(sim_h3.call_cfg(0, 4, 0, 0, 0, 0, 0, 0), 0)  # locked 1/100.0
+        self.assertEqual(sim_h3.read_state_u32(OFF_VAR_ARMED), 0)
+        sim_h3.mono_ms = 20000
+        self.assertEqual(sim_h3.send_bus_event(KEY_DOWN_PRESS), 0)
+        hold_ticks = [0]
+
+        def drive_hold_dn_h3(h: _ModHostSim) -> None:
+            hold_ticks[0] += 1
+            if hold_ticks[0] >= 5:  # >= 600 ms
+                h.stop_worker()
+
+        sim_h3.run_worker(drive_hold_dn_h3)
+        self.assertEqual(sim_h3.read_state_u32(OFF_VAR_ARMED), 1)
+        # Repeat KEY_DOWN_PRESS while finger still held -> swallowed, NO /2 octave drop!
+        self.assertEqual(sim_h3.send_bus_event(KEY_DOWN_PRESS), 1)
+        self.assertEqual(sim_h3.read_state_u32(OFF_VAR_DENOM_X1000), 100000)
+        # Matching KEY_DOWN_REL is swallowed once
+        self.assertEqual(sim_h3.send_bus_event(KEY_DOWN_REL), 1)
+        # Subsequent fresh KEY_DOWN_PRESS drops 1 octave normally
+        self.assertEqual(sim_h3.send_bus_event(KEY_DOWN_PRESS), 1)
+        self.assertEqual(sim_h3.read_state_u32(OFF_VAR_DENOM_X1000), 50000)
+        self.assertEqual(sim_h3.call_off(), 0)
+
+        # H4: S1/S2/MENU/PLAYBACK latch scan_req = 0 when scan_running == 1;
+        #     es_off() clears HUD cleanly after stopping worker.
+        sim_h4 = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h4.set_shutter(1, 100, valid=1)
+        sim_h4.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        sim_h4.live_view = 1
+        self.assertEqual(sim_h4.call_on(), 0)
+        self.assertEqual(sim_h4.call_cfg(0, 1, 0, 0, 0, 0, 0, 0), 0)
+        px_before_off = struct.unpack("<H", sim_h4.uc.mem_read(sim_h4.OSD_A_VA + (434 * 640 + 76) * 2, 2))[0]
+        self.assertNotEqual(px_before_off, 0)
+        for ev in (KEY_S1_PRESS, KEY_S2_PRESS, KEY_MENU_EVENT, KEY_PLAYBACK):
+            sim_h4.uc.mem_write(sim_h4.bss_base + OFF_SCAN_RUNNING, struct.pack("<I", 1))
+            sim_h4.uc.mem_write(sim_h4.bss_base + OFF_SCAN_REQ, struct.pack("<I", 1))
+            self.assertEqual(sim_h4.send_bus_event(ev), 0, f"ev 0x{ev:08x} must pass")
+            self.assertEqual(sim_h4.read_state_u32(OFF_SCAN_REQ), 0, f"ev 0x{ev:08x} must cancel scan_req")
+        sim_h4.uc.mem_write(sim_h4.bss_base + OFF_SCAN_RUNNING, struct.pack("<I", 0))
+        self.assertEqual(sim_h4.call_off(), 0)
+        self.assertEqual(sim_h4.read_state_u32(OFF_WORKER_RUN), 0)
+        px_after_off = struct.unpack("<H", sim_h4.uc.mem_read(sim_h4.OSD_A_VA + (434 * 640 + 76) * 2, 2))[0]
+        self.assertEqual(px_after_off, 0)
+
+        # H5: Bulb (ss_num == 0xFFFF) must NOT trigger Auto-Silent lockout.
+        sim_h5 = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h5.set_liro(stlmov=0, movrec=0, silent=0, hotshoe=0, extstrobe=0, cwb=0)
+        sim_h5.set_shutter(0xFFFF, 1, valid=1)
+        self.assertEqual(sim_h5.call_on(), 0)
+        self.assertEqual(sim_h5.call_cfg(0, 4, 0, 0, 0, 0, 0, 0), 0)  # Auto Silent = On
+        bulb_ticks = [0]
+
+        def drive_bulb(h: _ModHostSim) -> None:
+            bulb_ticks[0] += 1
+            if bulb_ticks[0] >= 4:
+                h.stop_worker()
+
+        sim_h5.run_worker(drive_bulb)
+        self.assertEqual(sim_h5.silent_ui_calls, [])
+        self.assertEqual(sim_h5.read_state_u32(OFF_HYBRID_OWNS), 0)
+        self.assertEqual(sim_h5.call_off(), 0)
+
+        # H6a: es_sample_ae_rows tear retry recovery (2 tears -> retries and finishes scan).
+        sim_h6a = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h6a.set_shutter(1, 100, valid=1)
+        sim_h6a.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        sim_h6a.ae_synth_mode = "pulse"
+        sim_h6a.ae_pwm_hz = 105.0
+        sim_h6a.ae_duty = 0.5
+        sim_h6a.ae_cycles = 2.0
+        sim_h6a.ae_drift = 0.25
+        sim_h6a.ae_scene = "horizon"
+        sim_h6a.ae_noise_sd = 0.008
+        sim_h6a.ae_rng = random.Random(42)
+        self.assertEqual(sim_h6a.call_on(), 0)
+        sim_h6a.enable_ae_tear(2)
+        self.assertEqual(sim_h6a.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        sim_h6a.run_worker(
+            lambda h: h.stop_worker()
+            if h.read_state_u32(OFF_SCAN_COUNT) >= 1 and h.read_state_u32(OFF_SCAN_RUNNING) == 0
+            else None
+        )
+        self.assertEqual(sim_h6a.ae_tear_events, 2)
+        got_h6a = sim_h6a.read_state_u32(OFF_VAR_DENOM_X1000)
+        self.assertGreaterEqual(got_h6a, 103500)
+        self.assertLessEqual(got_h6a, 106500)
+        self.assertEqual(sim_h6a.call_off(), 0)
+
+        # H6b: es_sample_ae_rows 3-try exhaustion returns -1 and aborts scan cleanly.
+        sim_h6b = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim_h6b.set_shutter(1, 100, valid=1)
+        sim_h6b.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        sim_h6b.ae_synth_mode = "pulse"
+        sim_h6b.ae_pwm_hz = 105.0
+        sim_h6b.ae_duty = 0.5
+        sim_h6b.ae_cycles = 2.0
+        sim_h6b.ae_drift = 0.25
+        self.assertEqual(sim_h6b.call_on(), 0)
+        sim_h6b.enable_ae_tear(100)
+        self.assertEqual(sim_h6b.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        sim_h6b.run_worker(
+            lambda h: h.stop_worker()
+            if h.read_state_u32(OFF_SCAN_REQ) == 0 and h.read_state_u32(OFF_SCAN_RUNNING) == 0
+            else None
+        )
+        self.assertGreaterEqual(sim_h6b.ae_tear_events, 3)
+        self.assertEqual(sim_h6b.read_state_u32(OFF_VAR_DENOM_X1000), 100000)
+        self.assertEqual(sim_h6b.read_state_u32(OFF_SCAN_RUNNING), 0)
+        self.assertEqual(sim_h6b.call_off(), 0)
+
+        # H7: Clean 2.25T boundary null (score < 96) locks instead of being rejected as a wall.
+        sim_h7 = self._run_pulse_scan(225, f_pwm=100.0, duty=0.5, cycles=2.0, drift=0.25)
+        got_h7 = sim_h7.read_state_u32(OFF_VAR_DENOM_X1000)
+        self.assertGreaterEqual(got_h7, 98000, f"H7 2.25T boundary null got={got_h7}")
+        self.assertLessEqual(got_h7, 102000, f"H7 2.25T boundary null got={got_h7}")
+        self.assertEqual(sim_h7.read_state_u32(OFF_SCAN_RESULT_KIND), 1, "H7 must flash LOCK")
+        self.assertTrue(any(ln.startswith("es_scan_ok ") for ln in sim_h7.logs), f"H7 {sim_h7.logs}")
+        self.assertEqual(sim_h7.call_off(), 0)
+
+        # H8: 1000 Hz @ 1/4000 s severely banded scan reports SLOW!, never false LOCK.
+        sim_h8 = self._run_pulse_scan(4000, f_pwm=1000.0, duty=0.5, cycles=16.0, drift=0.17)
+        self.assertGreater(sim_h8.read_state_u32(OFF_SCAN_SLOW_UNTIL_MS), 0, f"H8 {sim_h8.logs}")
+        self.assertNotEqual(sim_h8.read_state_u32(OFF_SCAN_RESULT_KIND), 1, "H8 must not report LOCK")
+        self.assertTrue(any(ln.startswith("es_scan_slow ") for ln in sim_h8.logs), f"H8 {sim_h8.logs}")
+        self.assertEqual(sim_h8.call_off(), 0)
 
 
 if __name__ == "__main__":

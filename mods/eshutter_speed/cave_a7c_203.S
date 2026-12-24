@@ -10,7 +10,8 @@
  *      +0x26C var_us_q8  (0 = disabled; non-zero = active exposure time in 1/256 us, <= 16.77 s)
  *      +0x270 var_tv_q8  (0x1000..0x1F00)
  *    Writer stores var_tv_q8, issues dsb, then stores var_us_q8.
- *    Each reader loads one aligned 32-bit word (single-copy atomic on ARMv7).
+ *    is_var_shutter_active performs a single aligned 32-bit load of var_us_q8 and
+ *    returns it in r2 (single-copy atomic on ARMv7, avoiding TOCTOU reloads).
  *    Sites 6-11 cover S2 / main EC_ElecShutter_Main & Sec paths.
  *    Sites 12-16 cover Live View (EE) SVR/SHR solver, delta_Tv, and tv_to_us_32 callers.
  *    Active strictly when var_us_q8 != 0, CWB==0, and one of:
@@ -52,17 +53,15 @@ is_eshutter_active:
     pop     {r3}
     bx      lr
 
-/* Returns r2 = &.L_var_us_q8 if Variable Shutter is active, else r2 = 0.
- * [r2, #0] = var_us_q8, [r2, #4] = var_tv_q8.
+/* Returns r2 = var_us_q8 (single atomic load) if Variable Shutter is active, else r2 = 0.
  * Preserves r0, r1, r3, r4-r12, sp, lr. */
     .balign 2
     .global is_var_shutter_active
     .thumb_func
 is_var_shutter_active:
-    push    {r3}
-    adr.w   r2, .L_var_us_q8
-    ldr     r3, [r2]
-    cbz     r3, .L_vsa_off
+    push    {r3, r4}
+    ldr     r4, .L_var_us_q8
+    cbz     r4, .L_vsa_off
     ldr     r2, .L_liro_base
     ldr.w   r3, [r2, #0x7a4]
     cbnz    r3, .L_vsa_off
@@ -80,12 +79,12 @@ is_var_shutter_active:
     cmp     r3, #2
     bne     .L_vsa_off
 .L_vsa_on:
-    adr.w   r2, .L_var_us_q8
-    pop     {r3}
+    mov     r2, r4
+    pop     {r3, r4}
     bx      lr
 .L_vsa_off:
     movs    r2, #0
-    pop     {r3}
+    pop     {r3, r4}
     bx      lr
 
 /* Site 1: GetTvMax (VA 0x63ba9cb8), patched with b.w stub_get_tv_max. */
@@ -204,7 +203,7 @@ stub_var_tv_primary:
     bl      is_var_shutter_active
     cbz     r2, .L_s6_done
     ldr     r0, [sp]
-    ldr     r1, [r2, #4]
+    ldr     r1, .L_var_tv_q8
     strh    r1, [r0]
 .L_s6_done:
     pop     {r3, r4, r5, pc}
@@ -218,10 +217,9 @@ stub_var_tv_to_us64:
     push    {r2, r3, r4, lr}
     bl      is_var_shutter_active
     cbz     r2, .L_s7_orig
-    ldr     r0, [r2, #0]
     movs    r1, #0
     lsrs    r3, r4, #1
-    adds    r0, r0, r3
+    adds    r0, r2, r3
     adc     r1, r1, #0
     pop     {r2, r3, r4, pc}
 .L_s7_orig:
@@ -238,9 +236,8 @@ stub_var_tv_to_us32:
     push    {r2, r3, r4, lr}
     bl      is_var_shutter_active
     cbz     r2, .L_s8_orig
-    ldr     r0, [r2, #0]
     lsrs    r3, r5, #1
-    adds    r0, r0, r3
+    adds    r0, r2, r3
     pop     {r2, r3, r4, pc}
 .L_s8_orig:
     pop     {r2, r3, r4, lr}
@@ -255,7 +252,7 @@ stub_var_tv_secondary:
     push    {r2, lr}
     bl      is_var_shutter_active
     cbz     r2, .L_s9_done
-    ldr     r0, [r2, #4]
+    ldr     r0, .L_var_tv_q8
 .L_s9_done:
     pop     {r2, lr}
     strh.w  r0, [sp, #0x44]
@@ -304,7 +301,7 @@ stub_var_ee_svr_shr:
     push    {r2, lr}
     bl      is_var_shutter_active
     cbz     r2, .L_s12_orig
-    ldr     r0, [r2, #0]
+    mov     r0, r2
 .L_s12_orig:
     pop     {r2, lr}
     push.w  {r4, r5, r6, r7, r8, sb, sl, lr}
@@ -337,7 +334,7 @@ stub_var_ee_tv32:
     push    {r2, lr}
     bl      is_var_shutter_active
     cbz     r2, .L_eetv_orig
-    ldr     r0, [r2, #0]
+    mov     r0, r2
     pop     {r2, pc}
 .L_eetv_orig:
     pop     {r2, lr}
