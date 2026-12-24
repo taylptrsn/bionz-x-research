@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build EShutterSpeed.mod (SMOD v2 + 4-row SMNU submenu) for ILCE-7C FW 2.03 (a7c_203).
+# Build EShutterSpeed.mod (SMOD v2 + 8-row SMNU submenu) for ILCE-7C FW 2.03 (a7c_203).
 # Usage: build_wsl.sh OUTPUT_DIR [--install]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -62,8 +62,12 @@ python3 -m tools.research.pack_mod_v2 \
   --submenu-cfg es_cfg \
   --submenu-item "Max E-Shutter:0:1/8000 s|1/16000 s|1/25000 s|Stock (1/4000)" \
   --submenu-item "Var. Shutter:0:Off|On (Live Tune)|1/48.0 (24p)|1/47.95 (23.98)|1/100.0 (50Hz)|1/120.0 (60Hz)" \
+  --submenu-item "Auto Silent:0:On|Off (Warn)" \
   --submenu-item "Fine Step:0:0.1 Fine|0.5 Medium|Exact 1H" \
-  --submenu-item "Live HUD/Key:0:Menu+Hold DN|Menu Only|HUD Off" \
+  --submenu-item "Live HUD/Key:0:Menu+Dpad|Menu Only|HUD Off" \
+  --submenu-item "Dial Sync:0:On (Harmonic)|Off" \
+  --submenu-item "Auto Scan:0:Ready|Run Now" \
+  --submenu-item "Scan Range:0:1 Oct (All)|+-10% (Fast)" \
   --out "$OUT/EShutterSpeed.mod" | tee "$OUT/pack_eshutter_speed.json"
 
 sha256sum "$OUT/EShutterSpeed.mod"
