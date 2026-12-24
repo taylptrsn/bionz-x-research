@@ -1,4 +1,5 @@
 /* Live Picker SMOD v2 template: Live-View Film Simulation cycler for ILCE-6400 and ILCE-6100.
+ * Author: Taylor Peterson (taylptrsn)
  *
  * Same behaviour as film_sim_live.c, but the body's physical addresses, the look names and every
  * table live in one `struct live_payload` in `.rodata.live_payload`. The host packer
