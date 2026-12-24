@@ -226,8 +226,16 @@ __attribute__((constructor)) static void prism_autoboot_launch(void) {
         sc1(SYS_exit, 1);
     }
 
-    if (status_pid_alive()) sc1(SYS_exit, 0);
-    if (!acquire_lock()) sc1(SYS_exit, 0);
+    if (status_pid_alive()) {
+        static const char msg[] = "PRISM_AUTOBOOT_ERR already_running\n";
+        write_log(msg, sizeof(msg) - 1);
+        sc1(SYS_exit, 0);
+    }
+    if (!acquire_lock()) {
+        static const char msg[] = "PRISM_AUTOBOOT_ERR lock_busy\n";
+        write_log(msg, sizeof(msg) - 1);
+        sc1(SYS_exit, 0);
+    }
     write_lock_pid();
 
     if (!file_exists(PATH_SW_BIN)) {

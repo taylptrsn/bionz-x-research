@@ -4402,6 +4402,8 @@ def main(argv: list[str] | None = None) -> int:
                             for stale_log in (
                                 "/tmp_bt/mlv2/prism_autoboot.log",
                                 "/tmp_bt/mlv2/prism_guard.log",
+                                "/tmp_bt/mlv2/prism_autoboot.lock/pid",
+                                "/tmp_bt/mlv2/prism_autoboot.lock",
                             ):
                                 try:
                                     sess.j_delete(senser_path(stale_log))
@@ -4477,7 +4479,52 @@ def main(argv: list[str] | None = None) -> int:
                         sess = None
                         ptp_found = _wait_for_usb_mode("ptp", timeout_s=max(args.wait_s, 25.0))
                         if ptp_found is None:
-                            print("Timed out waiting for PC Remote USB enumeration.", file=sys.stderr)
+                            rem_kind, rem_pid = _detect_sony_usb()
+                            diag_ab = ""
+                            diag_g = ""
+                            diag_st = False
+                            if rem_kind == "msc" and mode_tag == "touchless_jit_a2":
+                                sess_diag = None
+                                try:
+                                    sess_diag = _open_senser(rem_pid or msc_pid)
+                                    st_ab, raw_ab = _senser_read_bytes(sess_diag, "/tmp_bt/mlv2/prism_autoboot.log")
+                                    if st_ab == 0 and raw_ab:
+                                        diag_ab = raw_ab.decode("utf-8", errors="replace").strip()
+                                    st_g, raw_g = _senser_read_bytes(sess_diag, "/tmp_bt/mlv2/prism_guard.log")
+                                    if st_g == 0 and raw_g:
+                                        diag_g = raw_g.decode("utf-8", errors="replace").strip()
+                                    st_sj, _ = _senser_read_bytes(sess_diag, PL_STATUS)
+                                    diag_st = st_sj == 0
+                                except Exception:
+                                    pass
+                                finally:
+                                    if sess_diag is not None:
+                                        _close_senser_bounded(sess_diag)
+                            if args.json:
+                                print(json.dumps({
+                                    "ok": False,
+                                    "error": "ptp_enum_timeout",
+                                    "mode": mode_tag,
+                                    "usb_kind": rem_kind,
+                                    "usb_pid": f"{rem_pid:#06x}" if rem_pid is not None else None,
+                                    "status_json_present": diag_st,
+                                    "autoboot_log": diag_ab or None,
+                                    "guard_log": diag_g or None,
+                                }, indent=2))
+                            else:
+                                pid_str = f"{rem_pid:#06x}" if rem_pid is not None else "none"
+                                print(
+                                    f"Timed out waiting for PC Remote USB enumeration (usb_kind={rem_kind or 'none'}, pid={pid_str}).",
+                                    file=sys.stderr,
+                                )
+                                if diag_ab:
+                                    print(f"prism_autoboot.log:\n{diag_ab}", file=sys.stderr)
+                                if diag_g:
+                                    print(f"prism_guard.log:\n{diag_g}", file=sys.stderr)
+                                if rem_kind == "msc" and diag_st:
+                                    print("Hint: PrismLink status.json IS present; try `prism_link usb pcremote --apply`.", file=sys.stderr)
+                                elif rem_kind == "msc":
+                                    print("Hint: Camera stayed in MSC without loading PrismLink; press MENU once or retry `stage --no-hop`.", file=sys.stderr)
                             return 1
                         st_hop: dict[str, Any] | None = None
                         deadline = time.monotonic() + 6.0
