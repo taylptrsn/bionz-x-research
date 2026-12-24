@@ -789,13 +789,14 @@ static int safe_read_u16(PrismLinkState *st, uint32_t va, uint32_t *out) {
 }
 
 typedef struct {
-    PrismLinkState *st;
     uint32_t a96, fb96, a78, a6a, a81, mcnt;
+    uint32_t pa[PL_MAX_OSD_MAPS];
+    uint32_t va[PL_MAX_OSD_MAPS];
+    uint32_t sz[PL_MAX_OSD_MAPS];
 } PlOsdMapsCtx;
 
 static int cb_probe_osd(const char *line, void *vctx) {
     PlOsdMapsCtx *c = (PlOsdMapsCtx *)vctx;
-    PrismLinkState *st = c->st;
     uint32_t lo = 0, hi = 0, off = 0;
     char perms[5];
     const char *mp = "";
@@ -806,9 +807,9 @@ static int cb_probe_osd(const char *line, void *vctx) {
         if (!is_stream && !is_mem) return 0;
         uint32_t sz = (hi > lo) ? (hi - lo) : 0u;
         if (c->mcnt < PL_MAX_OSD_MAPS && sz >= 0x00040000u && sz <= 0x04000000u) {
-            st->osd_map_pa[c->mcnt] = off;
-            st->osd_map_va[c->mcnt] = lo;
-            st->osd_map_sz[c->mcnt] = sz;
+            c->pa[c->mcnt] = off;
+            c->va[c->mcnt] = lo;
+            c->sz[c->mcnt] = sz;
             c->mcnt++;
         }
         if (!is_stream) return 0;
@@ -821,15 +822,39 @@ static int cb_probe_osd(const char *line, void *vctx) {
     return 0;
 }
 
+static int osd_va_in_maps(const PrismLinkState *st, uint32_t va, uint32_t bytes) {
+    uint32_t mcnt = __atomic_load_n(&st->osd_map_count, __ATOMIC_ACQUIRE);
+    for (uint32_t k = 0; k < mcnt && k < PL_MAX_OSD_MAPS; k++) {
+        uint32_t lo = st->osd_map_va[k];
+        if (va >= lo && (va - lo) <= st->osd_map_sz[k] &&
+            bytes <= st->osd_map_sz[k] - (va - lo)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Safe /proc/self/maps discovery of im.elf's own already-mapped rw-s /dev/stream
  * OSD surface (E0298; never calls open("/dev/stream") or open("/dev/mem")). */
 static int probe_maps_osd(PrismLinkState *st) {
     PlOsdMapsCtx c;
     ml_memset(&c, 0, sizeof(c));
-    c.st = st;
     for_each_line(st, "/proc/self/maps", cb_probe_osd, &c);
-    st->osd_map_count = c.mcnt;
-    if (st->osd_src == 3u && st->osd_va) return 1;
+    __atomic_store_n(&st->osd_map_count, 0u, __ATOMIC_RELEASE);
+    __asm__ volatile("dmb ish" ::: "memory");
+    for (uint32_t k = 0; k < c.mcnt && k < PL_MAX_OSD_MAPS; k++) {
+        st->osd_map_pa[k] = c.pa[k];
+        st->osd_map_va[k] = c.va[k];
+        st->osd_map_sz[k] = c.sz[k];
+    }
+    __asm__ volatile("dmb ish" ::: "memory");
+    __atomic_store_n(&st->osd_map_count, c.mcnt, __ATOMIC_RELEASE);
+    if (st->osd_src == 3u && st->osd_va) {
+        uint32_t chk = st->osd_h * st->osd_stride;
+        if (chk && osd_va_in_maps(st, st->osd_va, chk)) return 1;
+        st->osd_va = 0u;
+        st->osd_src = 0u;
+    }
     if (c.a96 || c.fb96) {
         st->osd_va = c.a96 ? c.a96 : c.fb96; st->osd_w = 640u; st->osd_h = 480u; st->osd_stride = 1280u;
     } else if (c.a78) {
@@ -839,6 +864,8 @@ static int probe_maps_osd(PrismLinkState *st) {
     } else if (c.a81) {
         st->osd_va = c.a81; st->osd_w = 640u; st->osd_h = 384u; st->osd_stride = 1280u;
     } else {
+        st->osd_va = 0u;
+        st->osd_src = 0u;
         return 0;
     }
     st->osd_src = 2u;
@@ -1119,7 +1146,8 @@ static void pl_render_cb(void *cmd, const void *records, int count, uint32_t pha
         if (rec_fmt != 2 || src_w < 320u || src_w > 1280u || src_h < 240u || src_h > 1024u || !pa) continue;
         uint32_t need = (uint32_t)src_w * (uint32_t)src_h * 2u;
         uint32_t target_va = 0u;
-        for (uint32_t k = 0; k < st->osd_map_count && k < PL_MAX_OSD_MAPS; k++) {
+        uint32_t mcnt = __atomic_load_n(&st->osd_map_count, __ATOMIC_ACQUIRE);
+        for (uint32_t k = 0; k < mcnt && k < PL_MAX_OSD_MAPS; k++) {
             uint32_t mpa = st->osd_map_pa[k];
             uint32_t msz = st->osd_map_sz[k];
             if (pa >= mpa && (pa - mpa) <= msz && need <= msz - (pa - mpa)) {
@@ -1673,21 +1701,9 @@ static void cmd_shot(PrismLinkState *st, uint32_t mode) {
         pl_res(st, PL_RC_ERR_BUSY, "shot_busy");
         return;
     }
-    if (!st->osd_map_count) probe_maps_osd(st);
-    if (st->osd_va && st->osd_src >= 2u) {
-        uint32_t chk_bytes = st->osd_h * st->osd_stride;
-        int ok_cached = 0;
-        for (uint32_t k = 0; k < st->osd_map_count && k < PL_MAX_OSD_MAPS; k++) {
-            uint32_t lo = st->osd_map_va[k];
-            if (st->osd_va >= lo && (st->osd_va - lo) <= st->osd_map_sz[k] &&
-                chk_bytes <= st->osd_map_sz[k] - (st->osd_va - lo)) { ok_cached = 1; break; }
-        }
-        if (!ok_cached) {
-            st->osd_va = 0u;
-            st->osd_src = 0u;
-            probe_maps_osd(st);
-        }
-    }
+    /* Always refresh /proc/self/maps before arming shot so unmapped /dev/stream VMAs
+     * (e.g. after 4K/6K Movie recording) cannot leave a stale osd_va and SIGSEGV im.elf. */
+    probe_maps_osd(st);
     if (!st->osd_va) probe_gfx_osd(st);
 
     MlBusApi *bus = (MlBusApi *)st->bus_api_va;
@@ -1700,16 +1716,21 @@ static void cmd_shot(PrismLinkState *st, uint32_t mode) {
             pl_res(st, PL_RC_ERR_RANGE, "shot_geom");
             return;
         }
-        /* Validate OSD backing mapping before arming capture. */
+        /* Validate OSD backing mapping and pipe-probe readability before arming capture. */
+        uint32_t probe_w = 0u;
         if (st->osd_src >= 2u) {
-            int ok_osd = 0;
-            for (uint32_t k = 0; k < st->osd_map_count && k < PL_MAX_OSD_MAPS; k++) {
-                uint32_t lo = st->osd_map_va[k];
-                if (st->osd_va >= lo && (st->osd_va - lo) <= st->osd_map_sz[k] &&
-                    bytes <= st->osd_map_sz[k] - (st->osd_va - lo)) { ok_osd = 1; break; }
+            if (!osd_va_in_maps(st, st->osd_va, bytes)) {
+                pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
+                return;
             }
-            if (!ok_osd) { pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale"); return; }
         } else if (!maps_allow_peek(st, st->osd_va, bytes <= PL_MAX_PEEK ? bytes : PL_MAX_PEEK)) {
+            pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
+            return;
+        }
+        if (!safe_read_u32(st, st->osd_va, &probe_w) ||
+            !safe_read_u32(st, st->osd_va + bytes - 4u, &probe_w)) {
+            st->osd_va = 0u;
+            st->osd_src = 0u;
             pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
             return;
         }
