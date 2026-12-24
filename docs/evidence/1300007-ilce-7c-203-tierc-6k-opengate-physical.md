@@ -1,6 +1,7 @@
 # E1300007 — ILCE-7C FW 2.03 Tier C 6K Open Gate Physical Verification
 
 - **Date:** 2026-12-24
+- **Authors:** [ivica00](https://github.com/ivica00) (`OpenGate` v3 base), [taylptrsn](https://github.com/taylptrsn) (`ILCE-7C` FW 2.03 Tier A & 6K Tier C port / refactor)
 - **Status:** **Verified on camera** (physical `ILCE-7C` FW 2.03, `IMX410`, `8.2.7.6`) — volatile `/tmp_bt/mods/OpenGate.mod` staging via `prism_link --ptp` (`bus_caps=127`, `pid=162`, zero NAND/SD writes, zero warm reboots).
 - **Production Binary:** [`mods/ilce_7c_203/OpenGate.mod`](../../mods/ilce_7c_203/OpenGate.mod) (`Open Gate (6K)`, `8,572 B`, `code_bytes=8,128`, `align8`, `reloc=1` `ml_ret_tkhd_ser @ 0xeb0 -> 0x79a12d1` in `libmpr.so`, `submenu_items=2`, SHA-256 `9bb29377701e5448c7b74253a0a7ba869d5cbcaa1aecf443a8ea15c00c6ff5d6`).
 - **Receipt:** `artifacts/tests/og-v3-a7c203-tierc-prod/live_verify_receipt.txt` (`2026-12-24T02:14Z`).

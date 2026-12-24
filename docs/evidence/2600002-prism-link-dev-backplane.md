@@ -1,6 +1,7 @@
 # E2600002 — Prism Link (Dev) backplane (`PrismLink.mod`), reverse-order `hooks_revert`, and `ILCE-6400` `psm_dig_level_m` finding
 
 - **Date:** 2026-12-21
+- **Author:** [taylptrsn](https://github.com/taylptrsn)
 - **Status:** `verified` (Unicorn, host unit tests, `sony-a7c` QEMU file/service + strict DWC3 PC Remote PTP, `sony-a6400` QEMU file/service; **not yet run on physical hardware**)
 - **Targets:** 6 `TGT1` entries in one `SMOD v2` file (`flags=0x140`, `TGT1 | BUS1`, `AUTO_ON=0`, no `SMNU`):
   - `0`: `ILCE-7C` FW 2.03 `(0x64588400, 0x000CA5C4)` — `MrpwDeviceManager` hooks (`E2600009`)

@@ -1,6 +1,7 @@
 # E2600001 — Sony ILCE-7C FW 2.03 `EShutterSpeed.mod` (`1/8000`–`1/25600 s` + `Hybrid M+E`) Hardware Verification & Release Qualification
 
 - **Date:** 2026-12-20 *(physical sweeps captured 2026-12-14 & 2026-12-15; formalized from [ilce-7c-eshutter-speed-and-hybrid-auto.md](../plans/ilce-7c-eshutter-speed-and-hybrid-auto.md) §10–§11)*
+- **Author:** [taylptrsn](https://github.com/taylptrsn)
 - **Area:** `mods`
 - **Status:** `verified-physical`
 - **Target:** Sony `ILCE-7C` FW `2.03` (`ilce_7c_203`, `ORIL` `0x64588400`, size `0x000CA5C4`, serial `D010204E9039`)

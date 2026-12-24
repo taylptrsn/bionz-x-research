@@ -1,4 +1,5 @@
 /* RAM-only USB PC Remote auto-switch installer/verifier for ILCE-7C FW 2.03 (a7c_203).
+ * Author: Taylor Peterson (taylptrsn)
  *
  * Installs the PIC Thumb-2 stub (usb_pc_remote_stub.S) into im.elf's unused
  * libtestcmd.so+0x2d00 RX cave via ptrace:

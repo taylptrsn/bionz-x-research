@@ -1,6 +1,7 @@
 # E2600008 — Prism Link Audit Hardening, Camlink Reuse, and Physical ILCE-7C FW 2.03 Verification
 
 - **Date:** 2026-12-22
+- **Author:** [taylptrsn](https://github.com/taylptrsn)
 - **Target:** Physical `ILCE-7C` FW 2.03 (`a7c_203`, `im.elf` `pid=162`); `ILCE-6400` remains QEMU-only.
 - **Scope:** Volatile RAM / PC Remote verification of rebuilt `PrismLink.mod` (`31,432 B`, `code_bytes=27,800` mod 8 == 0, `sha256: 0a7615a14ef735f32b974afbaf0caf918086b8127d42983af4ec11210962de4f`), `tools/research/camlink/`, `tools/research/prism_check.py`, `tools/research/prism_link.py`, and `prism_usb_debugd.elf` (`7,452 B`, `sha256: d7d3545c...`).
 - **Artifacts (local, git-ignored):**

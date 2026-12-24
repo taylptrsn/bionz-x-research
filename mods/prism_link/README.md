@@ -2,6 +2,7 @@
 
 | | |
 | :--- | :--- |
+| **Author** | [taylptrsn](https://github.com/taylptrsn) |
 | **Status** | **Verified on camera** (`ILCE-7C` FW 2.03 `a7c_203` via [E2600003](../../docs/evidence/2600003-prism-link-physical-a7c-203.md)–[E2600008](../../docs/evidence/2600008-prism-link-audit-hardening-and-physical-a7c-verification.md); promoted `31,432 B` `7395029d...` verified on live `ILCE-7C` FW 2.03 `054C:0D2B`)<br>**Emulator only** (`ILCE-6400` FW 2.00 `8.2.5.7` via Unicorn dual-base + `sony-a6400` QEMU in [E2600002](../../docs/evidence/2600002-prism-link-dev-backplane.md) and [E2600004](../../docs/evidence/2600004-prism-link-phase2-busv2-and-targets.md); never run on physical `ILCE-6400`)<br>**Not run on a camera yet** (tools-only / offline-checked `TGT1` targets: `ILCE-6400` `8.2.6.0`, `ILCE-7M3` `4.04`, `ILCE-6400A`, `ILCE-7RM4A` `1.13`, `ZV-E10` `2.03`; `ZV-E10` `2.02` omitted pending local unpack) |
 | **Tested on** | `ILCE-7C` FW 2.03 (2026-12-21..2026-12-23); `ILCE-6400` `8.2.5.7` in QEMU & Unicorn only |
 | **Known issues** | `usb` (`Bkup_Read`/`Bkup_Write` GOT override) and `debugger` (`prism_usb_debugd.elf`) are live-verified on `ILCE-7C` FW 2.03 only (fail-closed `ERR_UNSUPPORTED` on unverified bodies); `liveview`/`composite`/`shoot`/`pull-latest`/`snapshot-bundle` require PC Remote PTP (`--ptp` or `--qemu-socket`); bare `debugger on` over Senser (`054C:0336`) is refused by default (`E2600008`). |
