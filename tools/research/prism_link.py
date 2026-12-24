@@ -1179,8 +1179,131 @@ def validate_safe_rel_filename(name: str, *, suffixes: tuple[str, ...], max_len:
 _PLU0_MAX_BYTES = 65536
 _PTP_ONLY_COMMANDS = frozenset({
     "liveview", "composite", "shoot", "pull-latest", "snapshot-bundle",
-    "key", "wheel", "shell", "props", "prop-set",
+    "key", "key-seq", "wheel", "shell", "props", "prop-set",
 })
+
+
+def parse_key_seq(spec: str) -> list[tuple[str, int, float]]:
+    """Parse a comma/whitespace-separated virtual key macro into ``(action, count, wait_s)`` steps.
+
+    Supports ``<key>``, ``<key>:<count>``, and ``wait:<seconds>`` (or ``sleep:<seconds>``).
+    """
+    raw_tokens = [tok.strip().lower() for tok in spec.replace(",", " ").split() if tok.strip()]
+    if not raw_tokens:
+        raise ValueError("key-seq specification must contain at least one token")
+    steps: list[tuple[str, int, float]] = []
+    for tok in raw_tokens:
+        if ":" in tok:
+            name, arg = tok.split(":", 1)
+            if name in ("wait", "sleep"):
+                secs = float(arg)
+                if secs < 0.0:
+                    raise ValueError(f"negative wait duration in {tok!r}")
+                steps.append(("wait", 1, secs))
+                continue
+            if name not in PTP_KEYS:
+                raise ValueError(f"unknown key {name!r}; expected one of {sorted(PTP_KEYS)}")
+            cnt = int(arg)
+            if cnt < 1:
+                raise ValueError(f"key count must be >= 1 in {tok!r}")
+            steps.append((name, cnt, 0.0))
+        else:
+            if tok not in PTP_KEYS:
+                raise ValueError(f"unknown key {tok!r}; expected one of {sorted(PTP_KEYS)}")
+            steps.append((tok, 1, 0.0))
+    return steps
+
+
+def wait_for_usb_reconnect(
+    *,
+    mode: str = "any",
+    expect_disconnect: bool = False,
+    timeout_s: float = 45.0,
+    poll_s: float = 0.5,
+    probe_status: bool = True,
+    detect_fn: Any = None,
+    probe_status_fn: Any = None,
+    sleep_fn: Any = None,
+    clock_fn: Any = None,
+) -> dict[str, Any]:
+    """Wait for a Sony camera to disconnect (optional), re-enumerate on USB, and answer Prism Link."""
+    detect = detect_fn or _detect_sony_usb
+    sleep = sleep_fn or time.sleep
+    clock = clock_fn or time.monotonic
+    t0 = clock()
+    deadline = t0 + max(0.5, float(timeout_s))
+    interval = max(0.05, float(poll_s))
+    disconnected = not expect_disconnect
+
+    if expect_disconnect:
+        while clock() < deadline:
+            kind, pid = detect()
+            if kind is None and pid is None:
+                disconnected = True
+                break
+            sleep(interval)
+        if not disconnected:
+            return {
+                "ok": False,
+                "error": "disconnect_timeout",
+                "disconnected": False,
+                "elapsed_s": round(clock() - t0, 3),
+            }
+
+    found_kind: str | None = None
+    found_pid: int | None = None
+    while clock() < deadline:
+        kind, pid = detect()
+        if pid is not None and (
+            (mode == "any" and kind in ("ptp", "msc")) or (mode == kind)
+        ):
+            found_kind = kind
+            found_pid = pid
+            break
+        sleep(interval)
+
+    if found_kind is None or found_pid is None:
+        return {
+            "ok": False,
+            "error": "reconnect_timeout",
+            "mode": mode,
+            "disconnected": disconnected,
+            "elapsed_s": round(clock() - t0, 3),
+        }
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "kind": found_kind,
+        "pid": f"{found_pid:#06x}",
+        "disconnected": disconnected,
+        "elapsed_s": round(clock() - t0, 3),
+    }
+
+    if found_kind == "ptp" and probe_status:
+        def _default_probe(p_id: int) -> dict[str, Any]:
+            with _host_lock():
+                sess_w = PtpLinkSession(pid=p_id)
+                try:
+                    return sess_w.get_status()
+                finally:
+                    sess_w.close()
+
+        probe = probe_status_fn or _default_probe
+        last_err = ""
+        while clock() < deadline:
+            try:
+                st = probe(found_pid)
+                if isinstance(st, dict) and st.get("pid") is not None:
+                    result["status"] = st
+                    result["elapsed_s"] = round(clock() - t0, 3)
+                    return result
+            except Exception as exc:
+                last_err = str(exc)
+            sleep(interval)
+        result["ok"] = False
+        result["error"] = f"status_probe_timeout: {last_err}" if last_err else "status_probe_timeout"
+        result["elapsed_s"] = round(clock() - t0, 3)
+    return result
 _UI_VERBS = frozenset({
     "mods", "mod-on", "mod-off", "mod-set", "reload",
     "unload-all", "prepare-off", "widget", "emit", "tap",
@@ -2308,6 +2431,16 @@ def main(argv: list[str] | None = None) -> int:
     p_key.add_argument("name", choices=sorted(PTP_KEYS))
     p_key.add_argument("--count", type=int, default=1)
     p_key.add_argument("--delay", type=float, default=0.15)
+    p_kseq = _add_sub("key-seq", help="Press a sequence of virtual camera keys in one PTP session (e.g. 'menu,right:2,down,enter')")
+    p_kseq.add_argument("spec", help="Comma/space-separated tokens: <key>, <key>:<count>, or wait:<seconds>")
+    p_kseq.add_argument("--delay", type=float, default=0.25, help="Delay between keypresses in seconds (default: 0.25)")
+    p_kseq.add_argument("--shot-after", type=Path, default=None, help="Capture OSD shot (--buf) to this path after the sequence")
+    p_wr = _add_sub("wait-reboot", help="Wait for camera USB disconnect (optional), re-enumeration, and Prism Link readiness")
+    p_wr.add_argument("--mode", choices=("any", "ptp", "msc"), default="any", help="Expected USB mode after reconnect (default: any)")
+    p_wr.add_argument("--expect-disconnect", action="store_true", help="Wait for USB disconnect first before polling for reconnect")
+    p_wr.add_argument("--timeout-s", type=float, default=45.0, help="Total wait timeout in seconds (default: 45)")
+    p_wr.add_argument("--poll-s", type=float, default=0.5, help="USB poll interval in seconds (default: 0.5)")
+    p_wr.add_argument("--no-probe-status", action="store_true", help="Return as soon as USB enumerates without probing Prism Link status")
     p_whl = _add_sub("wheel", help="Turn virtual wheel/dial over PTP 0x9207 (0xD2FC..0xD2FD)")
     p_whl.add_argument("which", choices=sorted(PTP_WHEELS))
     p_whl.add_argument("steps", type=int, help="Signed byte detents (-128..127)")
@@ -2782,6 +2915,23 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"RECOVER_0x9282 result={res_rec!r}")
         return 0 if ok_rec else 1
+    if args.command == "wait-reboot":
+        res_wr = wait_for_usb_reconnect(
+            mode=args.mode,
+            expect_disconnect=args.expect_disconnect,
+            timeout_s=args.timeout_s,
+            poll_s=args.poll_s,
+            probe_status=not args.no_probe_status,
+        )
+        if args.json:
+            print(json.dumps(res_wr, indent=2))
+        elif res_wr.get("ok"):
+            st_wr = res_wr.get("status") or {}
+            extra = f" uptime_ms={st_wr.get('uptime_ms')} mods={st_wr.get('mod_count')}" if st_wr else ""
+            print(f"RECONNECTED kind={res_wr.get('kind')} pid={res_wr.get('pid')} elapsed_s={res_wr.get('elapsed_s')}{extra}")
+        else:
+            print(f"WAIT_REBOOT_FAILED error={res_wr.get('error')} elapsed_s={res_wr.get('elapsed_s')}", file=sys.stderr)
+        return 0 if res_wr.get("ok") else 1
 
     use_ptp = args.ptp or (args.qemu_socket is not None)
     ptp_pid = args.ptp_pid
@@ -2872,6 +3022,43 @@ def main(argv: list[str] | None = None) -> int:
                     elif not args.quiet or not ok:
                         print(f"KEY {args.name} ({PTP_KEYS[args.name]:#x}) x{args.count} -> rc={rc:#x}", file=(sys.stdout if ok else sys.stderr))
                     return 0 if ok else 1
+                if args.command == "key-seq":
+                    try:
+                        steps = parse_key_seq(args.spec)
+                    except ValueError as exc:
+                        print(f"key-seq error: {exc}", file=sys.stderr)
+                        return 2
+                    ran: list[dict[str, Any]] = []
+                    for act, cnt, w_s in steps:
+                        if act == "wait":
+                            time.sleep(w_s)
+                            ran.append({"action": "wait", "seconds": w_s, "ok": True})
+                            continue
+                        rc = sess_p.press_key(act, count=cnt, delay_s=args.delay)
+                        ok_s = rc == PTP_RC_OK
+                        ran.append({"action": act, "count": cnt, "rc": f"{rc:#x}", "ok": ok_s})
+                        if not ok_s:
+                            if args.json:
+                                print(json.dumps({"ok": False, "steps": ran}, indent=2))
+                            else:
+                                print(f"KEY_SEQ_FAILED at {act} x{cnt} rc={rc:#x}", file=sys.stderr)
+                            return 1
+                        time.sleep(args.delay)
+                    shot_info: dict[str, Any] | None = None
+                    if args.shot_after is not None:
+                        time.sleep(0.25)
+                        data = sess_p.capture_shot_buf(wait_s=2.0)
+                        payload, fmt = save_shot_output(data, args.shot_after, raw_ppm=False)
+                        shot_info = {"saved": str(args.shot_after), "bytes": len(payload), "format": fmt}
+                    if args.json:
+                        out_ks: dict[str, Any] = {"ok": True, "steps": ran}
+                        if shot_info is not None:
+                            out_ks["shot"] = shot_info
+                        print(json.dumps(out_ks, indent=2))
+                    elif not args.quiet:
+                        extra = f" shot={shot_info['saved']} ({shot_info['bytes']} B)" if shot_info else ""
+                        print(f"KEY_SEQ_OK steps={len(ran)}{extra}")
+                    return 0
                 if args.command == "wheel":
                     rc = sess_p.turn_wheel(args.which, args.steps)
                     ok = rc == PTP_RC_OK

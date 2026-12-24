@@ -1329,6 +1329,91 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             with mock.patch.object(usb_host.subprocess, "run", side_effect=fake_run):
                 self.assertEqual(usb_host.unmount_sony_disks_macos(retries=0), ["/dev/disk9"])
 
+    def test_key_seq_and_wait_reboot_helpers(self) -> None:
+        from unittest import mock
+        from tools.research import prism_link
+
+        # 1. parse_key_seq valid + invalid specs
+        self.assertEqual(
+            prism_link.parse_key_seq("menu, right:2, wait:0.5, enter"),
+            [("menu", 1, 0.0), ("right", 2, 0.0), ("wait", 1, 0.5), ("enter", 1, 0.0)],
+        )
+        with self.assertRaises(ValueError):
+            prism_link.parse_key_seq("")
+        with self.assertRaises(ValueError):
+            prism_link.parse_key_seq("bogus_key")
+        with self.assertRaises(ValueError):
+            prism_link.parse_key_seq("right:0")
+
+        # 2. key-seq CLI executes all steps in one PTP session
+        pressed: list[tuple[str, int]] = []
+
+        class FakeKeyPtp:
+            def __init__(self, pid=None, wire=None):
+                pass
+            def close(self):
+                pass
+            def press_key(self, name, count=1, delay_s=0.15):
+                pressed.append((name, count))
+                return prism_link.PTP_RC_OK
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", FakeKeyPtp),
+            mock.patch.object(prism_link.time, "sleep", lambda _s: None),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = prism_link.main(["--ptp", "--json", "key-seq", "menu,right:2,wait:0.1,enter"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(pressed, [("menu", 1), ("right", 2), ("enter", 1)])
+        self.assertTrue(json.loads(buf.getvalue())["ok"])
+
+        # 3. wait_for_usb_reconnect handles disconnect -> reconnect -> status probe
+        seq = iter([
+            ("ptp", 0x0D2B),
+            (None, None),
+            (None, None),
+            ("ptp", 0x0D2B),
+        ])
+        now = [0.0]
+
+        def fake_clock() -> float:
+            return now[0]
+
+        def fake_sleep(s: float) -> None:
+            now[0] += s
+
+        res = prism_link.wait_for_usb_reconnect(
+            mode="ptp",
+            expect_disconnect=True,
+            timeout_s=10.0,
+            poll_s=0.5,
+            probe_status=True,
+            detect_fn=lambda: next(seq),
+            probe_status_fn=lambda pid: {"pid": 162, "uptime_ms": 12000, "mod_count": 14},
+            sleep_fn=fake_sleep,
+            clock_fn=fake_clock,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["kind"], "ptp")
+        self.assertEqual(res["pid"], "0x0d2b")
+        self.assertTrue(res["disconnected"])
+        self.assertEqual(res["status"]["uptime_ms"], 12000)
+
+        # 4. wait_for_usb_reconnect timeout when disconnect never occurs
+        now_t = [0.0]
+        res_to = prism_link.wait_for_usb_reconnect(
+            mode="ptp",
+            expect_disconnect=True,
+            timeout_s=1.0,
+            poll_s=0.5,
+            detect_fn=lambda: ("ptp", 0x0D2B),
+            sleep_fn=lambda s: now_t.__setitem__(0, now_t[0] + s),
+            clock_fn=lambda: now_t[0],
+        )
+        self.assertFalse(res_to["ok"])
+        self.assertEqual(res_to["error"], "disconnect_timeout")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
