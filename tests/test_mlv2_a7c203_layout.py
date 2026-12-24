@@ -191,7 +191,8 @@ class TestA7C203TargetWiring(unittest.TestCase):
 
     def test_core_event_offsets_match_the_layout(self):
         core = (MLV2_DIR / 'core.c').read_text(encoding='utf-8')
-        block = _block_after(core, '#elif defined(MLV2_TARGET_A7C_203)')
+        a7c = core.index('#elif defined(MLV2_TARGET_A7C)')
+        block = _block_after(core[a7c:], '#elif defined(MLV2_TARGET_A7C_203)')
         values = _hex_defines(block, r'#define\s+REF_(EVMGR_DIRECT|OP_NEW|EV_CTOR|EVMGR_PUSH)\s+\(REF_LIBOBJ_BASE \+ (0x[0-9a-fA-F]+)u\)')
         events = layout.FW203_LIBOBJ_EVENTS
         self.assertEqual(values, {'EVMGR_DIRECT': events['event_mgr']['a7c_203'],
@@ -201,13 +202,19 @@ class TestA7C203TargetWiring(unittest.TestCase):
 
     def test_core_guards_name_a7c_203_where_a7c_is_named(self):
         core = (MLV2_DIR / 'core.c').read_text(encoding='utf-8')
-        # Every '#if' that enumerates targets by name and mentions A7C must also mention A7C_203.
+        # Every '#if' that enumerates targets by name and mentions A7C must also mention A7C_203,
+        # except mtl_present() where A7C_203 has its own ModsTabLook hook branch.
         joined = re.sub(r'\\\n\s*', ' ', core)
         chains = re.findall(r'^#[ \t]*if\b(.*)$', joined, re.M)
         named = [c for c in chains if 'defined(MLV2_TARGET_A7C)' in c]
-        self.assertGreaterEqual(len(named), 4)     # two CTX v2 checks, mtl_present, post_menu_key
-        for cond in named:
+        mtl = [c for c in named if 'defined(MLV2_TARGET_ILCE7RM4A)' not in c]
+        other = [c for c in named if c not in mtl]
+        self.assertEqual(len(mtl), 1)
+        self.assertGreaterEqual(len(other), 3)     # two CTX v2 checks, post_menu_key
+        for cond in other:
             self.assertIn('defined(MLV2_TARGET_A7C_203)', cond, cond.strip())
+        # mtl_present() must still have an explicit A7C_203 branch checking 0x0085321e.
+        self.assertIn('#elif defined(MLV2_TARGET_A7C_203)   /* ModsTabLook */', core)
 
     def test_a7c_203_blocks_follow_the_a7c_blocks(self):
         # Mirrors the existing pattern: the FW 2.03 branch sits directly after the FW 2.00 branch.
@@ -218,7 +225,7 @@ class TestA7C203TargetWiring(unittest.TestCase):
             text = (MLV2_DIR / name).read_text(encoding='utf-8')
             try:
                 a7c = text.index('#elif defined(MLV2_TARGET_A7C)')
-                new = text.index('#elif defined(MLV2_TARGET_A7C_203)')
+                new = text.index('#elif defined(MLV2_TARGET_A7C_203)', a7c)
                 after = text.index(nxt)
             except ValueError as exc:
                 self.fail(f'{name}: {exc}')
