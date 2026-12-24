@@ -5929,7 +5929,8 @@
         "C2600007",
         "C2600008",
         "C2600009",
-        "C2600010"
+        "C2600010",
+        "C2600011"
       ],
       "inactive_claims": [
         "C18",
@@ -37861,6 +37862,15 @@
         "kind": "claim",
         "id": "C2600010",
         "file": "2600010-ilce-7c-203-seven-mod-effect-verification.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600011": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600011",
+        "file": "2600011-ilce-7c-203-arrivederci-modsui-wifisync-physical.md",
         "status": "verified-physical"
       }
     ],
@@ -70383,6 +70393,9 @@
       "mods"
     ],
     "2600010-ilce-7c-203-seven-mod-effect-verification.md": [
+      "mods"
+    ],
+    "2600011-ilce-7c-203-arrivederci-modsui-wifisync-physical.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

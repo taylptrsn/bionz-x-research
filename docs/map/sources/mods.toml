@@ -93,6 +93,7 @@ records = [
   "E0904:ilce-7rm4a",
   "0904-filmsim-hardware/*",
   "E2600010",
+  "E2600011",
 ]
 
 [[entity]]
@@ -997,3 +998,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Follow-up to E0846 on physical ILCE-7C FW 2.03 (pid=162, PrismLink.mod bus_caps=127, PC Remote 054C:0D2B, zero warm reboots): all 7 previously toggle-only mods pass live RAM/hook/mount/log effect and exact OFF revert verification — BitrateBoost (row10 50M L4.2 -> 100M L5.1, row0 100M -> 200M, byte-exact revert), Cine422 (row0 High 10 L5.1/EbcMode=(4,6)/200M, ch4k0, 3 dcv_psf_table_movie*.bin tmpfs bind-mounts, clean unmount & revert), MovieNR (all 6 CAMNRMOV switches cleared, CamShadow -> 0x62eccd14, exact revert to 0x643ec99c), SLog3Ext (8 tail knots 0x0000c8c0 -> 0x0000dc80, exact revert), SilentShutterUnlock (libObj.so hook 0x07048d80 + revert, inh=0x155 341 bits cleared, gate=w, 15/2943 ExcMgr bypasses), RearLcd60fps (libbackup.so hook 0x0406c204 + byte-exact revert), and ModsTabLook (libObj.so 0x06c10220 f000f8df live). Encoded SD-card .MP4 SPS/container checks prove C0019 stock (High L5.1 8-bit 4:2:0, gop=24, 104.87 Mbps), C0020 BitrateBoost (198.08 Mbps, 1.89x), C0021 Cine422 4K 10b 420 (High 10 L5.1 10-bit 4:2:0, gop=12, 198.08 Mbps), and C0022 Cine422 4K 10b 422 I (High 4:2:2 L5.1 10-bit 4:2:2, All-Intra no stss, 104.87 Mbps). Manual checks remain for ModsTabLook icon visual, RearLcd60fps 59.94 fps LCD motion, and SilentShutterUnlock strobe sync."
 evidence = ["E2600010"]
+
+[[claim]]
+id = "C2600011"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (sys_39119_08.2026013101, build 8.2.7.6, pid=162, PrismLink.mod bus_caps=127, zero warm reboots) verification of three previously offline-only 7C surfaces: Arrivederci.mod (1,740 B, gamma=w color=u sabin=n lut3d=n on ON and clean OFF restore; B8 remains unverified per BM-3.4), ModsUI.mod (28,808 B, mod_on 0ba43000 / mod_fnv 5998c83b, clean disable mod_off; Menu visual check remains manual), and WiFiSync.mod (200,152 B via SD /MODS/WIFISYNC.MOD since PLU0 caps uploads at 65,536 B: universal resolver matched profile with shadow_same=0, all rs_*=0 except libc/libpthread=1, rs_capture_off=9033320, live Wi-Fi pin group=7 bit=5 cfg=11 shadow=3 source=1 read in 0 ms, resolved=31, fail-closed unknown_dry_run_8.2.7.6 / on_refused_dry_run 31, clean mod_off 0; live 5 GHz AP test awaits allow_untested=1). Also recorded libJit.so a2 install-a2 fail-closed USB_SWITCH_RESULT=-12 (cave=other at libtestcmd.so+0x2d00)."
+evidence = ["E2600011"]
