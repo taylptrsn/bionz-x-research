@@ -1,6 +1,8 @@
 """Unit and Unicorn tests for Prism Link (Dev) (`PrismLink.mod` and `tools.research.prism_link`)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import struct
 import tempfile
@@ -538,6 +540,80 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
                     "--core", str(core_p),
                     "--mod", str(bad_mod),
                 ])
+
+            # 6. stage touchless_jit_a2 surfaces PRISM_AUTOBOOT_ERR install-a2 instead of dropping into timeout
+            files6: dict[str, bytes] = {}
+            class FakeJitErrSenser:
+                def __init__(self) -> None:
+                    self._last_path = ""
+
+                def j_write(self, path: str, data: bytes) -> None:
+                    files6[path.replace("/tmp/jiritsu/../../", "/")] = bytes(data)
+
+                def j_read(self, path: str) -> tuple[int, bytes]:
+                    norm = path.replace("/tmp/jiritsu/../../", "/")
+                    if norm in files6:
+                        return 0, files6[norm]
+                    return 0x10000006, b""
+
+                def j_set_path(self, path: str) -> None:
+                    self._last_path = path.replace("/tmp/jiritsu/../../", "/")
+
+                def jiritsu(self, cmd: int, _payload: bytes, check: bool = True) -> tuple[int, bytes]:
+                    if cmd == 0x10 and self._last_path == "/tmp/jiritsu/libJit.so":
+                        files6["/tmp_bt/mlv2/prism_autoboot.log"] = b"PRISM_AUTOBOOT_ERR install-a2 rc=-13\n"
+                        return 0, b""
+                    if cmd == 0x11:
+                        if self._last_path in files6:
+                            return 0, files6[self._last_path]
+                        if check:
+                            raise RuntimeError("missing")
+                        return 0x10000006, b""
+                    return 0, b""
+
+                def j_delete(self, path: str) -> int:
+                    files6.pop(path.replace("/tmp/jiritsu/../../", "/"), None)
+                    return 0
+
+                def close(self) -> None:
+                    pass
+
+            wait_mock = mock.Mock(return_value=None)
+            err_buf = io.StringIO()
+            with (
+                mock.patch.object(prism_link, "_open_senser", return_value=FakeJitErrSenser()),
+                mock.patch.object(prism_link, "_wait_for_usb_mode", wait_mock),
+                mock.patch.object(prism_link.time, "sleep", return_value=None),
+                contextlib.redirect_stderr(err_buf),
+            ):
+                rc6 = prism_link.main([
+                    "--msc-pid", "0x0D29",
+                    "stage",
+                    "--core", str(core_p),
+                    "--mod", str(mod_p),
+                    "--usb-switch-bin", str(sw_p),
+                    "--autoboot-jit", str(jit_p),
+                ])
+            self.assertEqual(rc6, 1)
+            wait_mock.assert_not_called()
+            self.assertIn("install-a2", err_buf.getvalue())
+            self.assertIn("E2600008 #6", err_buf.getvalue())
+
+            # 7. Senser `usb pcremote --apply` fails fast when status.json is missing
+            cmd_mock = mock.Mock(return_value="1 OK")
+            wait_u_mock = mock.Mock(return_value=None)
+            err_u = io.StringIO()
+            with (
+                mock.patch.object(prism_link, "_open_senser", return_value=make_fake_senser({}, {})),
+                mock.patch.object(prism_link, "_senser_cmd", cmd_mock),
+                mock.patch.object(prism_link, "_wait_for_usb_mode", wait_u_mock),
+                contextlib.redirect_stderr(err_u),
+            ):
+                rc7 = prism_link.main(["--msc-pid", "0x0D29", "usb", "pcremote", "--apply"])
+            self.assertEqual(rc7, 1)
+            cmd_mock.assert_not_called()
+            wait_u_mock.assert_not_called()
+            self.assertIn("status.json not present", err_u.getvalue())
 
     def test_pass3_cli_guards_lcc_bank_phys_peek_and_shot_buf(self) -> None:
         from tools.research import prism_link
@@ -1150,6 +1226,108 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         payload = json.loads(buf.getvalue())
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["error"], "senser_debugger_contention")
+
+    def test_wave3_helpers_phys_peek_chunked_logs_sweep_and_usb_host(self) -> None:
+        import contextlib
+        import io
+        import subprocess
+        import sys
+        from unittest import mock
+        from tools.research import prism_link
+        from tools.research.camlink import gates, transport, usb_host
+
+        # 1. Boot state classification
+        self.assertEqual(prism_link.classify_boot_state(b"\x00" * 21900, False, b""), "LEGACY_CORE")
+        self.assertEqual(prism_link.classify_boot_state(b"\x00" * 34000, True, b""), "POST_MENU_LOADED")
+        self.assertEqual(prism_link.classify_boot_state(b"\x00" * 34000, False, b"oril_id 64588400"), "POST_MENU_LOADED")
+        self.assertEqual(prism_link.classify_boot_state(b"\x00" * 34000, False, b""), "PRE_MENU_FRESH")
+
+        # 2. props writable & diff + phys-ring decode + liveview burst
+        decoded = {
+            0x5007: {"enabled": 1, "access": 0},
+            0x5001: {"enabled": 1, "access": 0x80},
+            0x5005: {"enabled": 0, "access": 0},
+        }
+        self.assertEqual(list(prism_link.filter_props_writable(decoded).keys()), [0x5007])
+        self.assertEqual(
+            prism_link.diff_props({"a": 1, "b": 2}, {"a": 1, "b": 3, "c": 4}),
+            {"b": {"before": 2, "after": 3}, "c": {"before": None, "after": 4}},
+        )
+        ring = prism_link.decode_phys_ring(b"SELG" + struct.pack("<III", 1, 2, 3), fmt="selg")
+        self.assertEqual(ring["magic"], "SELG")
+        self.assertEqual(len(ring["words"]), 4)
+        burst = prism_link.analyze_liveview_burst([b"AAA", b"AAA", b"BBB"], elapsed_s=1.0, check_seams=False)
+        self.assertEqual((burst["frames"], burst["unique_frames"]), (3, 2))
+
+        # 3. SimulatedPtpWire phys-peek, truncate, and >64 KiB read_file_chunked
+        wire = transport.SimulatedPtpWire()
+        big_log = b"0123456789ABCDEF" * 5000  # 80,000 B (> 64 KiB)
+        wire.files["/tmp_bt/mods/big.log"] = big_log
+        with prism_link.PtpLinkSession(wire=wire) as sess:
+            got_big, tot_big = sess.read_file_chunked("/tmp_bt/mods/big.log", chunk_size=32768)
+            self.assertEqual(tot_big, len(big_log))
+            self.assertEqual(got_big, big_log)
+
+            self.assertIn("truncated", sess.truncate_log("/tmp_bt/mods/big.log"))
+            self.assertEqual(wire.files["/tmp_bt/mods/big.log"], b"")
+            with self.assertRaises(RuntimeError):
+                sess.truncate_log("/tmp_bt/mods/evil.mod")
+
+            raw_p = sess.phys_peek(0x10000000, 8, width=4)
+            self.assertEqual(len(raw_p), 8)
+
+            # _dispatch_session_line parity
+            r_sl = prism_link._dispatch_session_line(sess, "sleep 0.0")
+            self.assertTrue(r_sl["ok"])
+            r_lv = prism_link._dispatch_session_line(sess, "liveview")
+            self.assertTrue(r_lv["ok"])
+
+            # run_sweep_plan checkpoint receipts + rollback
+            with tempfile.TemporaryDirectory() as td:
+                rep = prism_link.run_sweep_plan(
+                    sess,
+                    {"steps": [{"label": "s0", "cmd": "hud corner"}, {"label": "s1", "cmd": "sleep 0.0"}]},
+                    out_dir=Path(td),
+                )
+                self.assertTrue(rep["ok"])
+                self.assertTrue((Path(td) / "00_s0.json").is_file())
+                self.assertTrue((Path(td) / "sweep_summary.json").is_file())
+                self.assertEqual(wire.hud_mode, 0)  # rolled back
+
+        # 4. --ptp phys-peek does NOT silently switch to MSC
+        ens_msc = mock.Mock()
+        real_ptp_cls = prism_link.PtpLinkSession
+        buf = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "_ensure_msc_mode", ens_msc),
+            mock.patch.object(prism_link, "PtpLinkSession", side_effect=lambda **_kw: real_ptp_cls(wire=transport.SimulatedPtpWire())),
+            mock.patch.object(prism_link, "check_phys_peek_policy", return_value=(True, "AUTO", "ok")),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = prism_link.main(["--ptp", "--json", "phys-peek", "0x10000000", "8", "--width", "4"])
+        self.assertEqual(rc, 0)
+        ens_msc.assert_not_called()
+        self.assertEqual(json.loads(buf.getvalue())["transport"], "ptp")
+
+        # 5. gates.check_tmp_free_kb + usb_host permission error & unmountDisk force fallback
+        with self.assertRaises(RuntimeError):
+            gates.check_tmp_free_kb(64, 30000, reserve_kb=96)
+        gates.check_tmp_free_kb(512, 30000, reserve_kb=96)
+        self.assertTrue(usb_host.is_usb_permission_error(OSError(13, "Access denied")))
+        self.assertFalse(usb_host.is_usb_permission_error(OSError(5, "Input/output error")))
+
+        if sys.platform == "darwin":
+            def fake_run(cmd, **_kw):
+                if cmd[:3] == ["diskutil", "list", "external"]:
+                    return subprocess.CompletedProcess(cmd, 0, "/dev/disk9 (external, physical):\n   1: PMHOME\n", "")
+                if cmd[:3] == ["diskutil", "unmountDisk", "/dev/disk9"]:
+                    return subprocess.CompletedProcess(cmd, 1, "", "dissented by PID 423 (loginwindow)")
+                if cmd[:4] == ["diskutil", "unmountDisk", "force", "/dev/disk9"]:
+                    return subprocess.CompletedProcess(cmd, 0, "Forced unmount successful", "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(usb_host.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(usb_host.unmount_sony_disks_macos(retries=0), ["/dev/disk9"])
 
 
 if __name__ == "__main__":

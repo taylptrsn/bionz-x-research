@@ -1,8 +1,8 @@
-# Prism Link: Emulator Parity & Layer-1 Promotion Handoff
+# Prism Link: Emulator Parity & Cross-Repo Promotion Handoff
 
-- **Date:** 2026-12-22
-- **Status:** Plan / cross-repo handoff (no edits to frozen `emulators/` in `prism-research`)
-- **Depends on:** `AlphaPrism-dev/prism-loader#8` (for Layer-1 promotion)
+- **Date:** 2026-12-24
+- **Status:** Promoted to full mod in `prism-research` ([mods/prism_link/README.md](../../mods/prism_link/README.md), `31,432 B` `7395029d...` verified on `ILCE-7C` FW 2.03 via `E2600003`–`E2600008`); cross-repo handoff to `AlphaPrism-dev/emulators`, `prism-loader`, and `prism-mods` (no edits to frozen `emulators/` in `prism-research`)
+- **Depends on:** `AlphaPrism-dev/prism-loader#8` (for Layer-1 `camlink` / `prism-mods` port)
 
 ## 1. Opt-in strict alignment flag in `AlphaPrism-dev/emulators`
 
@@ -60,6 +60,7 @@ firmware inputs).
 or `emulators/` overlays so it can be promoted cleanly after `AlphaPrism-dev/prism-loader#8`
 merges:
 
+- [x] Promote Prism Link in `prism-research` as a full mod (`mods/prism_link/README.md`, `docs/PRISM_LINK_QUICKREF.md`, `31,432 B` `7395029d...` verified on `ILCE-7C` FW 2.03).
 - [ ] Confirm `AlphaPrism-dev/prism-loader#8` is merged and the `BUS1 v2` / `UI_DISPATCH` ABI
       is frozen.
 - [ ] Promote `gates.py`, `usb_host.py`, `receipts.py`, `transport.py`, and `qemu_stage.py`

@@ -69,7 +69,26 @@ These results apply to the builds in the cited records. The current 103,144-byte
 1. Use the [Mod Manager](../../docs/MOD_MANAGER_GUI.md) (`scripts/launch_mod_manager.bat` / `scripts/launch_mod_manager.sh`) or stage `FilmSimulations.mod` and `FilmPost.mod` via Mod Loader v2 (`E:\mods\` or `/tmp_bt/mods/`).
    **Loader requirement:** v3 `FilmSimulations.mod` sets `SMOD_V2_FLAG_BUS` (`256`) and requires a `"BUS1"`-capable Mod Loader v2 `core.bin` (`CTX_VERSION 7`, e.g. `mlv2-layout-build-7`; `mod_loader.log` reports `core_init 7` and `bus_init <caps>`). Earlier universal builds need at least a TGT1-capable Mod Loader v2 core (current Mod Manager builds). After enabling it, `mod_loader.log` should contain an `oril_id` line (`644f1000` = ILCE-6400 8.2.6.0 build, `644d3380` = 8.2.5.7); if that line is absent the loader predates target selection and the mod cannot arm or draw correctly — update the loader. Diagnostics are in `/tmp_bt/mods/film_sim_live.log` (an `oril_mismatch` line there carries the ORIL word actually read from your camera).
 2. In `MENU → Mods`, toggle **Fujifilm Film Simulations (Photo & Movie)** **ON** (and optionally **Film Post (Grain, Chrome & Clarity)** **ON**).
-3. In Live View, open the collapsed badge (`FS` / `P8`) to cycle looks with the D-pad or touch ribbon; press `ENTER` to lock or `MENU` to disarm.
+3. In Live View, use the **two-state modal picker** (for non-touch bodies like `ILCE-7C`, `ILCE-6400`, `ILCE-7M3` in `live_picker/film_sim_live_template.c`):
+
+   **Open the Picker (Collapsed → Armed)**
+   - **Long-press `CENTER` (`~500–600 ms`):** Arms the ribbon without stealing single-tap `DISP`/`ISO`/`Drive`/dials. *(Fallback: double-tap `DELETE`/`C4`, or `MENU → Mods → Film Simulations`.)*
+
+   **While Open (Armed)**
+
+   | Control | Action |
+   | :--- | :--- |
+   | **`LEFT` / `RIGHT`** *(or rear wheel)* | Previous / next film look (`Stock` + 13 looks) |
+   | **`UP` / `DOWN`** | Cycle parameter row (`Look` → `Grain` → `Halation` → `Chrome`/`Clarity`; Still-only chips hidden in `PP8`) |
+   | **`CENTER` (short press)** | **Lock & collapse** back to the `FS` / `P8` badge |
+   | **`CENTER` (press & hold)** *(or `C1`/trash)* | **Quick A/B peek (`Stock`)** while held |
+   | **`MENU`** | **Cancel & revert** to the look active before opening |
+   | **`S1` (half-shutter)** | **Instant lock, collapse, and pass through** to AF/shutter |
+
+   **Guardrails**
+   - **Idle auto-collapse (`~8 s`):** Locks the current look and hands the D-pad back to the camera automatically.
+   - **No surprise resets:** `Playback` preserves the active look; `OFF` / `KEY_POWER_OFF` restores stock ISP tables.
+
 4. Toggle **OFF** in `MENU → Mods` or power off normally (`KEY_POWER_OFF`) to restore all stock ISP tables cleanly.
 
 ## Log error codes

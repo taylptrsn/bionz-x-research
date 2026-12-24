@@ -543,10 +543,11 @@ class SimulatedPtpWire:
             "fps_x10": 300,
             "rss_kb": 64000,
             "threads": 196,
+            "tmp_free_kb": max(0, (self.tmp_bt_limit - self._tmp_bt_used()) // 1024),
             "cmds": [
-                "status", "selftest", "maps", "peek", "read", "dump", "shot",
-                "gfx-off", "breadcrumbs", "hud", "events", "keypad", "debugger",
-                "usb", "mods", "mod-on", "mod-off", "mod-set", "reload",
+                "status", "selftest", "maps", "peek", "phys-peek", "read", "truncate",
+                "dump", "shot", "gfx-off", "breadcrumbs", "hud", "events", "keypad",
+                "debugger", "usb", "mods", "mod-on", "mod-off", "mod-set", "reload",
                 "unload-all", "prepare-off", "emit", "tap", "widget",
             ],
         }
@@ -601,6 +602,36 @@ class SimulatedPtpWire:
                 else:
                     self.files["/tmp_bt/prism/peek.bin"] = (b"\x7fELF" + b"\x00" * max(0, length - 4))[:length]
                     self._set_res("OK", "peek")
+            elif cmd == "phys-peek":
+                pa = int(tok[1], 0) if len(tok) > 1 else 0
+                length = int(tok[2], 0) if len(tok) > 2 else 0
+                width = int(tok[3], 0) if len(tok) > 3 else 4
+                if length <= 0 or length > 256 or width not in (1, 2, 4):
+                    self._set_res("ERR_ARGS", "phys_args")
+                elif ((pa | length) & (width - 1)) != 0 or ((pa & 0xFFF) + length) > 0x1000:
+                    self._set_res("ERR_RANGE", "phys_bounds")
+                else:
+                    blob = struct.pack("<I", pa) * ((length + 3) // 4)
+                    self.files["/tmp_bt/prism/read.bin"] = blob[:length]
+                    self._set_res("OK", f"phys_peek {length}")
+            elif cmd == "truncate":
+                path = tok[1] if len(tok) > 1 else ""
+                flat_ok = (
+                    ".." not in path
+                    and "//" not in path
+                    and path.endswith(".log")
+                    and (
+                        (path.startswith("/tmp_bt/mods/") and "/" not in path[13:])
+                        or (path.startswith("/tmp_bt/prism/") and "/" not in path[14:])
+                    )
+                )
+                if not flat_ok:
+                    self._set_res("ERR_RANGE", "trunc_denied")
+                elif path not in self.files:
+                    self._set_res("ERR_IO", "trunc_open")
+                else:
+                    self.files[path] = b""
+                    self._set_res("OK", "truncated")
             elif cmd == "read":
                 path = tok[1] if len(tok) > 1 else ""
                 r_off = int(tok[2], 0) if len(tok) > 2 else 0
@@ -613,14 +644,20 @@ class SimulatedPtpWire:
                 ):
                     self._set_res("ERR_RANGE", "read_denied")
                 elif path in self.files:
-                    self.files["/tmp_bt/prism/read.bin"] = self.files[path][r_off : r_off + r_len]
-                    self._set_res("OK", "read")
+                    src = self.files[path]
+                    chunk = src[r_off : r_off + r_len]
+                    self.files["/tmp_bt/prism/read.bin"] = chunk
+                    self._set_res("OK", f"read {len(chunk)}/{len(src)}")
                 elif path.startswith("/tmp_bt/mods/uxc/") and path.rsplit("/", 1)[-1] in self._uxc_files:
-                    self.files["/tmp_bt/prism/read.bin"] = self._uxc_files[path.rsplit("/", 1)[-1]][r_off : r_off + r_len]
-                    self._set_res("OK", "read")
+                    src = self._uxc_files[path.rsplit("/", 1)[-1]]
+                    chunk = src[r_off : r_off + r_len]
+                    self.files["/tmp_bt/prism/read.bin"] = chunk
+                    self._set_res("OK", f"read {len(chunk)}/{len(src)}")
                 elif path.startswith("/tmp_bt/mods/") and path.rsplit("/", 1)[-1] in self._mods:
-                    self.files["/tmp_bt/prism/read.bin"] = self._mods[path.rsplit("/", 1)[-1]][r_off : r_off + r_len]
-                    self._set_res("OK", "read")
+                    src = self._mods[path.rsplit("/", 1)[-1]]
+                    chunk = src[r_off : r_off + r_len]
+                    self.files["/tmp_bt/prism/read.bin"] = chunk
+                    self._set_res("OK", f"read {len(chunk)}/{len(src)}")
                 else:
                     self.files["/tmp_bt/prism/read.bin"] = b""
                     self._set_res("ERR_IO", "read_open")

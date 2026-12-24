@@ -370,7 +370,7 @@ The Python package that tools and tests import. Package responsibilities
 | `trace/` | Structured execution events, deterministic ordering, explicit boundary reports. |
 | `frontend/` | OSD A/B presentation (640x480 RGBA4444) and physical-input delivery without host-invented UI. |
 | `visualization/` | Treemap and research-status SVG rendering. |
-| `debug/`, `sensor/`, `avcam/` | ARM hook / gadgetcore-EP0 debug models; sensor/DFE tables (IMX284 P2S, SGC0 syncseq, sabin); Open Gate patch specs and sensor-mode state (`og_*`). |
+| `debug/`, `sensor/`, `avcam/` | ARM hook / gadgetcore-EP0 debug models; sensor/DFE tables (IMX284 P2S, SGC0 syncseq, sabin); Open Gate patch specs (incl. declarative parametric `ILCE-7C` FW 2.03 Tier C 6K spec & hardware-invariant verifier) and sensor-mode state (`og_*`). |
 | `mod_manager/` | Mod Manager logic (GUI in `tools/`). |
 | `testing/` | Standard-library-only helpers for the six-tier BIONZ Verification & Test Standard (`docs/TESTING_STANDARD.md`), plus Unicorn Thumb-2 `LDRD`/`STRD` alignment guard `align_guard.py`. |
 
@@ -465,10 +465,10 @@ complementary: QEMU boots the full virtual camera; Unicorn runs fast isolated ke
 Runtime camera mods (RAM-only; no firmware flashing). Two organizing axes:
 
 - **Per mod:** `mods/<mod_name>/` - source, build scripts, README, packaged `.mod`:
-  `film_sims/`, `menu_touch_full/`, `arri_isp/arrivederci/`, `open_gate/`, `cine422/`,
+  `film_sims/`, `menu_touch_full/`, `arri_isp/arrivederci/`, `open_gate/`, `opengate_v3/` (`OpenGate.mod` Path A unified 5.1K / `ILCE-7C` FW 2.03 Tier C 6K `8,572 B` `9bb29377...` `E1300007`), `cine422/`,
   `pp_unlock/`, `photon_bin_6mp/`, `silent_shutter_unlock/`, `silent_flash_unlock/`,
   `wifisync/`, `bitrate_boost/`, `movie_nr/`, `dcv_soft/`, `slog3_ext/`, `mods_tab_look/`,
-  `mods_ui/`, `remote_keypad/`, `prism_link/` (`PrismLink.mod` developer/agent backplane: `E2600002`–`E2600008` verified physical `31,432 B` `0a7615a1...` with bidirectional PC Remote `0x9203`/`0x9205`/`0x9207`/`0x9209` — Data-In channel reads, Data-Out `PLS0`/`PLW0`/`PLU0`, op/arg control, and Data-In streaming — silent `ui_drain` `MLV2_BUS_CAP_UI_DISPATCH`, active front-buffer HUD `osd_src=3`, live USB re-enumeration + MSC `prism_usb_debugd.elf`, `PLU0` `.uxc`/`.uxd` into `/tmp_bt/mods/uxc/`, `PL_CH_RELOAD_RES`/`PL_CH_AUTOBOOT_LOG`, `cmd_drops`, `plu0_errs`, `shot cancel`/timeout, full `prepare-off`/`pl_off` cleanup, CLI `tools/research/prism_link.py`, quick ref `docs/PRISM_LINK_QUICKREF.md`), `liveview_quality/`, `rear_lcd_60fps/`, `hd_comp0/`,
+  `mods_ui/`, `remote_keypad/`, `prism_link/` (`PrismLink.mod` promoted developer/agent backplane: `mods/prism_link/README.md`, `E2600002`–`E2600008` verified physical `ILCE-7C` FW 2.03 `31,432 B` `7395029d...` with bidirectional PC Remote `0x9203`/`0x9205`/`0x9207`/`0x9209` — Data-In channel reads, Data-Out `PLS0`/`PLW0`/`PLU0`, op/arg control, and Data-In streaming — silent `ui_drain` `MLV2_BUS_CAP_UI_DISPATCH`, active front-buffer HUD `osd_src=3`, live USB re-enumeration + MSC `prism_usb_debugd.elf`, `PLU0` `.uxc`/`.uxd` into `/tmp_bt/mods/uxc/`, `PL_CH_RELOAD_RES`/`PL_CH_AUTOBOOT_LOG`, `cmd_drops`, `plu0_errs`, `shot cancel`/timeout, full `prepare-off`/`pl_off` cleanup, CLI `tools/research/prism_link.py`, quick ref `docs/PRISM_LINK_QUICKREF.md`), `liveview_quality/`, `rear_lcd_60fps/`, `hd_comp0/`,
   `iso_min_ss/`, `perf_fix/`, `focus_bracket_a6100/`, `focus_bracket_a7c/`, ...
   (`mlv2.h`/`core.c` support `EXC1` mutual exclusion and the `MlBusApi` `"BUS1"` shared
   event/render/PPF/touch/widget/UXC bus (`CTX_VERSION 7`, `SMOD_V2_FLAG_BUS = 256`, `E9905`);

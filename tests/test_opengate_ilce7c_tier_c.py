@@ -1,31 +1,40 @@
-"""Offline & Unicorn verification for ILCE-7C FW 2.03 IMX410 Tier C 6K Full-Gate spec.
+"""Offline & Unicorn verification for ILCE-7C FW 2.03 IMX410 Tier C 6K Open Gate.
 
-Verifies the 163-site research candidate spec (default OFF, unverified on silicon):
-  - 65 FE_REC_0A vertical offsets (0x63e7d06c, +0x0FA == 0 excluded, dy = +624, v_step 5818 -> 6888)
-  - 65 FE_REC_19 vertical offsets (0x63e8246c, +0x0FA == 0 excluded, dy = +624, v_step 5818 -> 6888)
-  - 13 Ifmt1 U32 ceiling/Y_START pairs (0x63e8632c..0x63e8653c, descriptor 0x645e2f80[+0])
-  - 13 Ifmt2 U32 ceiling/Y_START pairs (0x63e87130..0x63e87340, descriptor 0x645e2f80[+4])
-  -  3 DFE_D6 U32 ceiling pairs (0x63e86bd8..0x63e86bf8, descriptor 0x645e2f80[+12])
-  -  1 DFE_70 U32 buffer-size word (0x63e8a2ac: 760*3426 -> 760*4050, descriptor 0x645e2f80[+32])
-  -  3 FUN_63bbc330 movw #0x1296 -> #0x1496 VTOTAL sites (0x63bbc774, 0x63bbc7a4, 0x63bbc81c)
+Verifies the physically verified 250-entry parametric OpenGate v3 spec (Tier A 5.1K +
+Tier C 6K 24p 6000x4000 dy=+624 + Tier C 6K 25p 6000x3920 dy=+528):
+  - 4 physically proven hardware invariants (L0 frame budget, L2 TrsSgc_H>=722 + SGC2_H=1527,
+    L1 FE_REC+0x2F0 untouched, rolling-shutter TIMING hv1.V untouched + hv2.H=723)
+  - Stock-byte match across all 244 non-optional + 6 optional RT_T14 .bss sites
+  - Exact generated header parity (`mods/opengate_v3/generated_tables_ilce_7c_203_tierc.h`)
+  - Cortex-A5 Thumb-2 Unicorn verification of FUN_63bbc330 VTOTAL and built SMOD v2 binary
 """
 
 from __future__ import annotations
 
+import json
 import struct
 import unittest
+from pathlib import Path
 
 from project_paths import PROJECT_ROOT
 from src.a6400.avcam import og_patch_specs as ops
+from src.a6400.mod_manager.smod import SMOD_HEADER_SIZE, SMOD_HOOK_SIZE, parse_smod
+from src.a6400.testing.align_guard import install_arm_align8_trap
 
 try:
-    from unicorn import UC_ARCH_ARM, UC_MODE_THUMB, Uc
+    from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_INTR, UC_MODE_THUMB, Uc
     from unicorn.arm_const import (
         UC_ARM_REG_FP,
+        UC_ARM_REG_LR,
+        UC_ARM_REG_PC,
+        UC_ARM_REG_R0,
         UC_ARM_REG_R1,
+        UC_ARM_REG_R2,
+        UC_ARM_REG_R3,
         UC_ARM_REG_R4,
         UC_ARM_REG_R5,
         UC_ARM_REG_R6,
+        UC_ARM_REG_R7,
         UC_ARM_REG_R8,
         UC_ARM_REG_SP,
     )
@@ -35,68 +44,21 @@ except ImportError:
     HAVE_UNICORN = False
 
 AVCAM_BASE = 0x635C6000
+AVCAM_PHYS_BASE = 0x035C6000
 A7C_AVCAM = PROJECT_ROOT / "artifacts" / "ilce7c-203" / "av-cam.bin"
 A7M3_AVCAM = PROJECT_ROOT / "artifacts" / "a7m3-404-inputs" / "av-cam.bin"
+TIERC_BUILD_DIR = PROJECT_ROOT / "artifacts" / "tests" / "og-v3-a7c203-tierc-prod"
 
 FE_REC_0A_VA = 0x63E7D06C
 FE_REC_19_VA = 0x63E8246C
-DY = 624
+DY_NTSC = ops.ILCE7C_203_TIER_C_DY_NTSC_24P
+DY_PAL = ops.ILCE7C_203_TIER_C_DY_PAL_25P
 VSTEP_STOCK = 5818
-VSTEP_6K = 6888
 
-# (val_va, reg, stock_u32, patched_u32)
-DFE_TIER_C_SITES: tuple[tuple[int, int, int, int], ...] = (
-    # Ifmt1 (13 sites)
-    (0x63E8632C, 0xFC0A1420, 0x035A0D71, 0x035A0FE1),
-    (0x63E86344, 0xFC0A1434, 0x02FB0D71, 0x02FB0FE1),
-    (0x63E86354, 0xFC0A143C, 0x02C60D6C, 0x02C60FDC),
-    (0x63E86384, 0xFC0A1454, 0x02FB0D61, 0x02FB0FD1),
-    (0x63E863CC, 0xFC0A1D14, 0x01440101, 0x000C0101),
-    (0x63E863D4, 0xFC0A1D20, 0x0D710000, 0x0FE10000),
-    (0x63E86404, 0xFC0A1D44, 0x0D3F0000, 0x0FAF0000),
-    (0x63E8641C, 0xFC0A1D50, 0x0D710000, 0x0FE10000),
-    (0x63E8644C, 0xFC0A1D74, 0x0D3F0000, 0x0FAF0000),
-    (0x63E8648C, 0xFC0A1E74, 0x0D710000, 0x0FE10000),
-    (0x63E864B4, 0xFC0A1E88, 0x02FB0D3F, 0x02FB0FAF),
-    (0x63E864C4, 0xFC0A1E90, 0x0D710000, 0x0FE10000),
-    (0x63E8653C, 0xFC0A1ECC, 0x02FB0D3F, 0x02FB0FAF),
-    # Ifmt2 (13 mirror sites in descriptor 0x645e2f80[+4] = 0x63e8711c)
-    (0x63E87130, 0xFC0A2420, 0x03910D71, 0x03910FE1),
-    (0x63E87148, 0xFC0A2434, 0x03320D71, 0x03320FE1),
-    (0x63E87158, 0xFC0A243C, 0x03320D6C, 0x03320FDC),
-    (0x63E87188, 0xFC0A2454, 0x032A0D61, 0x032A0FD1),
-    (0x63E871D0, 0xFC0A2D14, 0x01440101, 0x000C0101),
-    (0x63E871D8, 0xFC0A2D20, 0x0D710000, 0x0FE10000),
-    (0x63E87208, 0xFC0A2D44, 0x0D3F0000, 0x0FAF0000),
-    (0x63E87220, 0xFC0A2D50, 0x0D710000, 0x0FE10000),
-    (0x63E87250, 0xFC0A2D74, 0x0D3F0000, 0x0FAF0000),
-    (0x63E87290, 0xFC0A2E74, 0x0D710000, 0x0FE10000),
-    (0x63E872B8, 0xFC0A2E88, 0x032A0D3F, 0x032A0FAF),
-    (0x63E872C8, 0xFC0A2E90, 0x0D710000, 0x0FE10000),
-    (0x63E87340, 0xFC0A2ECC, 0x032A0D3F, 0x032A0FAF),
-    # DFE_D6 (3 sites)
-    (0x63E86BD8, 0xFC0AD620, 0x02F80D6C, 0x02F80FDC),
-    (0x63E86BE8, 0xFC0AD62C, 0x02F70D6C, 0x02F70FDC),
-    (0x63E86BF8, 0xFC0AD63C, 0x3FFE0D62, 0x3FFE0FD2),
-    # DFE_70 (1 site: 760 * 3426 -> 760 * 4050)
-    (0x63E8A2AC, 0xFC0A7018, 0x0027BAF0, 0x002EF770),
-    # DFE_15 (2 sites, descriptor 0x645e2f80[+0x30] = 0x63e8a558: 3436 -> 4060)
-    (0x63E8A574, 0xFC0A1520, 0x03360D6C, 0x03360FDC),
-    (0x63E8A5EC, 0xFC0A1564, 0x0D6C0000, 0x0FDC0000),
-)
-
-# Pipe-height U16 descriptors on 0x645e2f80 (+0x44 left, +0x48 right, +0x54 full)
-DFE_PIPE_H_SITES: tuple[tuple[int, int, int], ...] = (
-    (0x63E8AFA4, 3437, 4061),
-    (0x63E8BD54, 3437, 4061),
-    (0x63E8C49C, 3437, 4061),
-)
-
-# (va, rd, stock_hw1_hw2, patched_imm16)
 VTOTAL_MOVW_SITES: tuple[tuple[int, int, bytes, int], ...] = (
-    (0x63BBC774, 1, bytes.fromhex("41f29621"), 0x1496),  # mode 4 (drive_mode 0x17)
-    (0x63BBC7A4, 1, bytes.fromhex("41f29621"), 0x1496),  # mode 5 (field_8bc == 4)
-    (0x63BBC81C, 12, bytes.fromhex("41f2962c"), 0x1496),  # default (mode 1)
+    (0x63BBC774, 1, bytes.fromhex("41f29621"), 0x1496),
+    (0x63BBC7A4, 1, bytes.fromhex("41f29621"), 0x1496),
+    (0x63BBC81C, 12, bytes.fromhex("41f2962c"), 0x1496),
 )
 
 
@@ -111,69 +73,82 @@ def _encode_thumb2_movw(rd: int, imm16: int) -> bytes:
 
 
 class TestIlce7c203TierCMath(unittest.TestCase):
-    """Pure arithmetic & non-overlap checks (always run in CI)."""
+    """Pure arithmetic & hardware-invariant checks (always run in CI)."""
 
-    def test_dfe_70_exact_line_stride_formula(self) -> None:
+    def test_line_stride_and_frame_budget_invariants(self) -> None:
         self.assertEqual(760 * 3426, 0x0027BAF0)
-        self.assertEqual(760 * (3426 + DY), 0x002EF770)
+        self.assertEqual(760 * (3426 + DY_NTSC), 0x002EF770)
+        self.assertEqual(760 * (3426 + DY_PAL), 0x002DDA70)
 
-    def test_tier_c_total_count_and_no_overlap_with_tier_a(self) -> None:
-        fe_offsets = [d for d in ops.FE_ALL_OFFSETS if d != 0x0FA]
-        self.assertEqual(len(fe_offsets), 65)
-        tier_c_pas = {
-            *(FE_REC_0A_VA - 0x60000000 + d for d in fe_offsets),
-            *(FE_REC_19_VA - 0x60000000 + d for d in fe_offsets),
-            *(va - 0x60000000 for va, _, _, _ in DFE_TIER_C_SITES),
-            *(va - 0x60000000 for va, _, _ in DFE_PIPE_H_SITES),
-            *(va + 2 - 0x60000000 for va, _, _, _ in VTOTAL_MOVW_SITES),
-        }
-        self.assertEqual(len(tier_c_pas), 168)
-        tier_a_pas = {e.pa for e in ops._build_ilce7c_203_tier_a_entries()}
-        self.assertEqual(tier_c_pas & tier_a_pas, set())
+        # L2=0x820a floor: TrsSgc_H >= 722
+        self.assertGreaterEqual(ops.ILCE7C_203_TRSSGC_H_6K, 722)
+
+        # L0 master frame budget (>= 10,000 ticks blanking margin)
+        ntsc_used = (3436 + DY_NTSC) * ops.ILCE7C_203_TRSSGC_H_6K
+        pal_used = (3436 + DY_PAL) * ops.ILCE7C_203_TRSSGC_H_6K
+        self.assertLessEqual(ntsc_used, ops.ILCE7C_203_NTSC_24P_FRAME_BUDGET - 10_000)
+        self.assertLessEqual(pal_used, ops.ILCE7C_203_PAL_25P_FRAME_BUDGET - 10_000)
+
+        # hv2 readout must fit inside stock hv1 (no hv1.V inflation -> no mid-frame exposure step)
+        self.assertLess((1718 + DY_NTSC // 2) * ops.ILCE7C_203_HV2_H_6K, 525 * 2860)
+        self.assertLess((1718 + DY_PAL // 2) * ops.ILCE7C_203_HV2_H_6K, 525 * 2740)
+
+    def test_forbidden_pas_fail_closed(self) -> None:
+        fake_img = bytearray(0x01100000)
+        for bad_pa in ops.ILCE7C_203_FORBIDDEN_TIER_C_PAS:
+            bad_entry = ops.ParametricPatchEntry(bad_pa, 0, 1, 2, 0, ops.OG_KIND_CONST, ops.OG_GRP_4K_6K, "bad")
+            with self.assertRaises(ValueError):
+                ops._verify_ilce7c_tier_c_invariants([bad_entry], bytes(fake_img))
 
 
 @unittest.skipUnless(A7C_AVCAM.is_file(), "ILCE-7C FW 2.03 av-cam.bin not present locally")
 class TestIlce7c203TierCBinary(unittest.TestCase):
-    """Stock-byte verification of all 163 Tier C sites against real FW 2.03 av-cam.bin."""
+    """Stock-byte, codegen, and invariant verification against real FW 2.03 av-cam.bin."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.c7 = A7C_AVCAM.read_bytes()
 
-    def test_all_32_dfe_pairs_and_pipe_h_match_stock(self) -> None:
-        for val_va, reg, stock, _patched in DFE_TIER_C_SITES:
-            off = val_va - AVCAM_BASE
-            got_reg, got_val = struct.unpack_from("<II", self.c7, off - 4)
-            self.assertEqual(got_reg, reg, f"reg mismatch at 0x{val_va:08x}")
-            self.assertEqual(got_val, stock, f"stock mismatch at 0x{val_va:08x}")
-        for va, stock_u16, _patched_u16 in DFE_PIPE_H_SITES:
-            got = struct.unpack_from("<H", self.c7, va - AVCAM_BASE)[0]
-            self.assertEqual(got, stock_u16, f"pipe height mismatch at 0x{va:08x}")
+    def test_parametric_table_counts_invariants_and_no_overlap(self) -> None:
+        entries = ops.build_ilce7c_203_tier_c_parametric_entries(self.c7)
+        self.assertEqual(len(entries), 250)
+        self.assertEqual(sum(1 for e in entries if e.group_mask & ops.OG_GRP_4K_6K), 246)
+        self.assertEqual(sum(1 for e in entries if e.group_mask & ops.OG_GRP_4K_5K1), 1)
+        self.assertEqual(sum(1 for e in entries if e.group_mask & ops.OG_GRP_LCD_DESQUEEZE), 3)
+        self.assertEqual(sum(1 for e in entries if e.optional), 6)
+
+        pas = {e.pa for e in entries}
+        self.assertEqual(len(pas), 250)
+        self.assertEqual(pas & set(ops.ILCE7C_203_FORBIDDEN_TIER_C_PAS), set())
+
+        # Both operating points must produce verified flat entries with zero collisions.
+        for dy in (DY_NTSC, DY_PAL):
+            flat = ops.build_unified_entries("ilce_7c_203", include_tier_c=True, tier_c_dy=dy, verify_libmpr=True)
+            self.assertEqual(len(flat), 250)
+            by_pa = {e.pa: e for e in flat}
+            self.assertEqual(by_pa[0x03E89C54].patched, 3436 + dy)
+            self.assertEqual(by_pa[0x03E89C56].patched, 722)
+            self.assertEqual(by_pa[0x03E8A574].patched, 3436 + dy)
+            self.assertEqual(by_pa[0x03E8A576].patched, 722)
+            self.assertEqual(by_pa[0x03E91CD0].patched, 723)
+            self.assertEqual(by_pa[0x03E92120].patched, 723)
 
     def test_generated_tier_c_header_matches_codegen(self) -> None:
         hdr_path = PROJECT_ROOT / "mods" / "opengate_v3" / "generated_tables_ilce_7c_203_tierc.h"
         generated = ops.export_c_header("ilce_7c_203", include_tier_c=True, verify_libmpr=True)
         self.assertEqual(generated, hdr_path.read_text(encoding="utf-8"))
-        entries = ops.build_unified_entries("ilce_7c_203", include_tier_c=True, verify_libmpr=True)
-        self.assertEqual(len(entries), 172)
-        self.assertEqual(sum(1 for e in entries if e.group_mask & ops.OG_GRP_4K_6K), 168)
+        self.assertIn("#define OG_HAS_6K_PARAMETRIC     1u", generated)
+        self.assertIn("#define OG_TIER_C_DY_NTSC_24P    624", generated)
+        self.assertIn("#define OG_TIER_C_DY_PAL_25P     528", generated)
+        self.assertIn("aligned(8)", generated)
 
     def test_all_130_fe_vertical_offsets_and_vstep_match_stock(self) -> None:
         for rec_va in (FE_REC_0A_VA, FE_REC_19_VA):
             off = rec_va - AVCAM_BASE
             self.assertEqual(struct.unpack_from("<H", self.c7, off + 0x0FA)[0], 0)
             self.assertEqual(struct.unpack_from("<H", self.c7, off + ops.FE_OFFSET_SCALED)[0], VSTEP_STOCK)
-            for d in ops.FE_OFFSETS_PLUS_DY:
-                if d == 0x0FA:
-                    continue
-                v = struct.unpack_from("<H", self.c7, off + d)[0]
-                self.assertTrue(3370 <= v <= 3435, f"unexpected FE+0x{d:03x}={v} at 0x{rec_va:08x}")
-            for d in ops.FE_OFFSETS_PLUS_HALF_DY:
-                v = struct.unpack_from("<H", self.c7, off + d)[0]
-                self.assertTrue(1685 <= v <= 1720, f"unexpected half FE+0x{d:03x}={v}")
-            for d in ops.FE_OFFSETS_PLUS_QUARTER_DY:
-                v = struct.unpack_from("<H", self.c7, off + d)[0]
-                self.assertTrue(840 <= v <= 860, f"unexpected quarter FE+0x{d:03x}={v}")
+            self.assertEqual(struct.unpack_from("<H", self.c7, off + 0x10A)[0], ops.ILCE7C_203_SGC2_H_STOCK)
+            self.assertEqual(struct.unpack_from("<I", self.c7, off + 0x2F0)[0], 1)
 
     def test_all_3_vtotal_movw_sites_match_stock(self) -> None:
         for va, rd, stock_bytes, _patched_imm in VTOTAL_MOVW_SITES:
@@ -192,7 +167,7 @@ class TestIlce7c203TierCBinary(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_UNICORN and A7C_AVCAM.is_file(), "requires unicorn and ILCE-7C 2.03 av-cam.bin")
 class TestIlce7c203TierCUnicorn(unittest.TestCase):
-    """Cortex-A5 Thumb-2 Unicorn verification of FUN_63bbc330 0x1296 -> 0x1496."""
+    """Cortex-A5 Thumb-2 Unicorn verification of FUN_63bbc330 and production Tier C SMOD v2."""
 
     def test_vtotal_generator_default_branch_lifts_4758_to_5270(self) -> None:
         c7 = A7C_AVCAM.read_bytes()
@@ -215,6 +190,213 @@ class TestIlce7c203TierCUnicorn(unittest.TestCase):
             uc.emu_start(0x63BBC818 | 1, 0x63BBC844)
             vtot = struct.unpack("<H", uc.mem_read(0x20000206, 2))[0]
             self.assertEqual(vtot, expect)
+
+    @unittest.skipUnless((TIERC_BUILD_DIR / "OpenGate.mod").is_file(), "production Tier C build not present")
+    def test_production_tierc_smod_e2e_transitions_page_cache_and_fastpath(self) -> None:
+        mod_bytes = (TIERC_BUILD_DIR / "OpenGate.mod").read_bytes()
+        smod = parse_smod(mod_bytes, require_align8=True)
+        pack = json.loads((TIERC_BUILD_DIR / "pack.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(pack["reloc_words"]), 1)
+        self.assertEqual(pack["submenu_items"], 2)
+
+        avcam = A7C_AVCAM.read_bytes()
+        syms = {
+            p[2]: int(p[0], 16)
+            for ln in (TIERC_BUILD_DIR / "ogv3.sym").read_text(encoding="utf-8").splitlines()
+            if len(p := ln.split()) >= 3
+        }
+        code_base, stack_top, stop_addr, mmap_base = 0x01000000, 0x01028000, 0x01030000, 0x40000000
+        bss_off = syms["__smod_bss"]
+
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        trap = install_arm_align8_trap(uc)
+        uc.mem_map(code_base, 0x10000)
+        code_off = SMOD_HEADER_SIZE + smod.hook_count * SMOD_HOOK_SIZE
+        uc.mem_write(code_base, mod_bytes[code_off : code_off + smod.code_size])
+        uc.mem_map(0x01010000, 0x10000)
+        uc.mem_map(stack_top - 0x4000, 0x4000)
+        uc.mem_map(stop_addr, 0x1000)
+
+        phys: dict[int, bytearray] = {}
+        orig: dict[int, bytes] = {}
+        for off in range(0, len(avcam), 0x1000):
+            pa = AVCAM_PHYS_BASE + off
+            pg = bytearray(0x1000)
+            chunk = avcam[off : off + 0x1000]
+            pg[: len(chunk)] = chunk
+            phys[pa] = pg
+            orig[pa] = bytes(pg)
+
+        # Simulate unused NTSC RT_T14[28]+0x68 holding 1u on a PAL body (tierc_v7 regression test)
+        phys[0x04291000][0x29C:0x2A0] = struct.pack("<I", 1)
+        orig_with_rt1 = {pa: bytes(pg) for pa, pg in phys.items()}
+
+        mmaps: dict[int, tuple[int, int, int]] = {}
+        stats = {"fd": 10, "va": mmap_base, "mmaps": 0, "munmaps": 0, "max_concurrent": 0}
+        logs: list[str] = []
+
+        def on_intr(u: Uc, _intno: int, _data: object) -> None:
+            nr = u.reg_read(UC_ARM_REG_R7)
+            r0 = u.reg_read(UC_ARM_REG_R0)
+            r1 = u.reg_read(UC_ARM_REG_R1)
+            r2 = u.reg_read(UC_ARM_REG_R2)
+            r5 = u.reg_read(UC_ARM_REG_R5)
+            if nr == 5:
+                fd = stats["fd"]
+                stats["fd"] += 1
+                u.reg_write(UC_ARM_REG_R0, fd)
+            elif nr == 4:
+                logs.append(bytes(u.mem_read(r1, r2)).decode("utf-8", errors="replace"))
+                u.reg_write(UC_ARM_REG_R0, r2)
+            elif nr == 6:
+                u.reg_write(UC_ARM_REG_R0, 0)
+            elif nr == 192:
+                pa = r5 << 12
+                self.assertIn(pa, phys, f"unmapped PA {pa:#x}")
+                va = stats["va"]
+                stats["va"] += 0x2000
+                u.mem_map(va, 0x1000)
+                u.mem_write(va, bytes(phys[pa]))
+                mmaps[va] = (pa, r1, r2)
+                stats["mmaps"] += 1
+                stats["max_concurrent"] = max(stats["max_concurrent"], len(mmaps))
+                u.reg_write(UC_ARM_REG_R0, va)
+            elif nr == 91:
+                pa, sz, prot = mmaps.pop(r0)
+                if prot & 2:
+                    phys[pa][:] = u.mem_read(r0, sz)
+                u.mem_unmap(r0, sz)
+                stats["munmaps"] += 1
+                u.reg_write(UC_ARM_REG_R0, 0)
+            else:
+                raise RuntimeError(f"unexpected syscall {nr}")
+
+        uc.hook_add(UC_HOOK_INTR, on_intr)
+
+        def call(sym: str, arg: int = 0) -> int:
+            uc.reg_write(UC_ARM_REG_R0, arg)
+            uc.reg_write(UC_ARM_REG_SP, stack_top)
+            uc.reg_write(UC_ARM_REG_LR, stop_addr | 1)
+            uc.emu_start((code_base + syms[sym]) | 1, stop_addr, count=5_000_000)
+            rv = uc.reg_read(UC_ARM_REG_R0)
+            return rv - 0x100000000 if rv >= 0x80000000 else rv
+
+        def rd(pa: int, w: int) -> int:
+            return int.from_bytes(phys[pa & ~0xFFF][pa & 0xFFF : (pa & 0xFFF) + w], "little")
+
+        def set_cfg(c0: int, c1: int) -> None:
+            uc.mem_write(code_base + bss_off + 4, bytes((c0, c1, 0, 0)))
+
+        # 1. Default ON -> 5.1K OpenGate (Tier A)
+        set_cfg(0, 0)
+        self.assertEqual(call("ogv3_on", 1), 0)
+        self.assertEqual(rd(0x03964C8E, 2), 0x1B0E)
+        self.assertEqual(rd(0x03E89C54, 2), 3436)
+
+        # 2. Switch to 6K 24p (NTSC, dy=+624) -> verify exact bytes & page-caching efficiency!
+        m_before = stats["mmaps"]
+        set_cfg(1, 0)
+        self.assertEqual(call("ogv3_cfg", 2), 0)
+        m_used = stats["mmaps"] - m_before
+        self.assertLess(m_used, 60, f"page caching failed: expected <60 mmaps, got {m_used}")
+        self.assertEqual(stats["max_concurrent"], 1, "must never map >1 page simultaneously (E0647)")
+        self.assertEqual(rd(0x03964C8E, 2), 0x1B14)  # 5.1K cleanly restored!
+        self.assertEqual(rd(0x0396502E, 2), 0xBF00)  # SyncRCCalc bypass active
+        self.assertEqual(rd(0x03E89C54, 2), 4060)
+        self.assertEqual(rd(0x03E89C56, 2), 722)
+        self.assertEqual(rd(0x03E91CD0, 4), 723)
+        self.assertEqual(rd(0x03E91CC8, 4), 2860)    # hv1.V strictly stock!
+        self.assertEqual(rd(0x03E7D35C, 4), 1)       # FE_REC+0x2F0 strictly stock!
+        self.assertEqual(rd(0x03E7D176, 2), 1527)    # SGC2_H strictly stock!
+
+        # 3. DAR-only toggle (Auto -> OFF -> Auto) must use zero /dev/mem mmaps!
+        m_before = stats["mmaps"]
+        set_cfg(1, 1)
+        self.assertEqual(call("ogv3_cfg", 2), 0)
+        self.assertEqual(stats["mmaps"], m_before, "DAR-only toggle must touch 0 /dev/mem pages")
+        self.assertEqual(struct.unpack("<I", uc.mem_read(code_base + bss_off + 0x0C, 4))[0], 0)
+        set_cfg(1, 0)
+        self.assertEqual(call("ogv3_cfg", 2), 0)
+        self.assertEqual(stats["mmaps"], m_before)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(code_base + bss_off + 0x0C, 4))[0], 1)
+
+        # 4. Switch live 6K 24p (dy=+624) -> 6K 25p (PAL, dy=+528)
+        set_cfg(2, 0)
+        self.assertEqual(call("ogv3_cfg", 2), 0)
+        self.assertEqual(rd(0x03E8A574, 2), 3964)
+        self.assertEqual(rd(0x03E8A576, 2), 722)
+        self.assertEqual(rd(0x03E92120, 4), 723)
+        self.assertEqual(rd(0x03E92118, 4), 2740)    # PAL hv1.V strictly stock!
+        self.assertEqual(rd(0x03E7D35C, 4), 1)       # FE_REC+0x2F0 strictly stock!
+
+        # 5. Clean OFF restores 100% byte-identical memory (including RT_T14=1 untouched)
+        self.assertEqual(call("ogv3_off", 0), 0)
+        dirty = [pa for pa, pg in phys.items() if bytes(pg) != orig_with_rt1[pa]]
+        self.assertEqual(dirty, [])
+
+        # 6. Cold OFF recovery from active 6K 24p AND 6K 25p (simulated BSS wipe)
+        for mode_idx in (1, 2):
+            set_cfg(mode_idx, 0)
+            self.assertEqual(call("ogv3_on", 1), 0)
+            uc.mem_write(code_base + bss_off, b"\x00" * 40)  # wipe BSS state
+            self.assertEqual(call("ogv3_off", 0), 0)
+            dirty = [pa for pa, pg in phys.items() if bytes(pg) != orig_with_rt1[pa]]
+            self.assertEqual(dirty, [], f"cold OFF failed to restore mode {mode_idx}")
+
+        # 7. Fail-closed single-site mismatch must write 0 bytes
+        phys[0x03E89000][0xC54:0xC56] = struct.pack("<H", 0xBEEF)
+        corrupted = {pa: bytes(pg) for pa, pg in phys.items()}
+        set_cfg(1, 0)
+        self.assertNotEqual(call("ogv3_on", 1), 0)
+        self.assertEqual([pa for pa, pg in phys.items() if bytes(pg) != corrupted[pa]], [])
+        phys[0x03E89000][0xC54:0xC56] = orig_with_rt1[0x03E89000][0xC54:0xC56]
+
+        # 8. Live tkhd_ser_tramp 3:2 DAR hook verification (6K 25p DAR=Auto / DAR=OFF / 0x0 track)
+        ret_va = 0x079A12D0
+        uc.mem_map(ret_va & ~0xFFF, 0x1000)
+        # Thumb-2 epilogue matching ml_orig_tkhd_ser prologue: add sp,#0xdc; movs r0,#0; pop.w {r4-r11,pc}
+        uc.mem_write(ret_va, bytes.fromhex("37b00020bde8f08f"))
+        desc_va = 0x01012000
+        seen_dims: list[tuple[int, int]] = []
+
+        def on_tkhd_ret(u: Uc, addr: int, _sz: int, _ud: object) -> None:
+            if addr == ret_va:
+                w, h = struct.unpack("<II", u.mem_read(desc_va + 0x5C, 8))
+                seen_dims.append((w, h))
+
+        uc.hook_add(UC_HOOK_CODE, on_tkhd_ret, begin=ret_va, end=ret_va + 2)
+
+        def invoke_tkhd(w_in: int, h_in: int) -> tuple[int, int]:
+            seen_dims.clear()
+            uc.mem_write(desc_va + 0x5C, struct.pack("<II", w_in, h_in))
+            sp = stack_top - 0x20
+            uc.mem_write(sp, struct.pack("<III", desc_va, 0, 0))
+            uc.reg_write(UC_ARM_REG_R0, 0)
+            uc.reg_write(UC_ARM_REG_R1, 0)
+            uc.reg_write(UC_ARM_REG_R2, 0)
+            uc.reg_write(UC_ARM_REG_R3, 0)
+            uc.reg_write(UC_ARM_REG_SP, sp)
+            uc.reg_write(UC_ARM_REG_LR, stop_addr | 1)
+            uc.emu_start((code_base + syms["tkhd_ser_tramp"]) | 1, stop_addr, count=1_000_000)
+            self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 0)
+            # desc+0x60 must always be restored to h_in immediately after orig() returns
+            w_after, h_after = struct.unpack("<II", uc.mem_read(desc_va + 0x5C, 8))
+            self.assertEqual((w_after, h_after), (w_in, h_in))
+            self.assertEqual(len(seen_dims), 1)
+            return seen_dims[0]
+
+        set_cfg(2, 0)
+        self.assertEqual(call("ogv3_on", 1), 0)
+        self.assertEqual(invoke_tkhd(3840 << 16, 2160 << 16), (3840 << 16, 2560 << 16))
+        self.assertEqual(invoke_tkhd(0, 0), (0, 0))  # audio/timecode track untouched
+        set_cfg(2, 1)  # DAR = OFF (16/9)
+        self.assertEqual(call("ogv3_cfg", 2), 0)
+        self.assertEqual(invoke_tkhd(3840 << 16, 2160 << 16), (3840 << 16, 2160 << 16))
+        self.assertEqual(call("ogv3_off", 0), 0)
+        self.assertEqual(invoke_tkhd(3840 << 16, 2160 << 16), (3840 << 16, 2160 << 16))
+
+        self.assertEqual(stats["mmaps"], stats["munmaps"])
+        self.assertEqual(getattr(trap, "faults", 0), 0)
 
 
 if __name__ == "__main__":

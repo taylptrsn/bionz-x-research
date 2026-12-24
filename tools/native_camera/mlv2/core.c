@@ -2031,6 +2031,7 @@ static int process_reload(Ctx *c) {
     ml_memset(buf, 0, sizeof(buf));
     int n = ml_read(fd, buf, sizeof(buf) - 1u);
     ml_close(fd);
+    ml_unlink(MLV2_RELOAD_RESULT);
     if (ml_unlink(MLV2_RELOAD_REQ) < 0) { reload_result("reload_err_unlink", 0); return 1; }
     if (n <= 0) { reload_result("reload_err_request", (uint32_t)n); return 1; }
     int pos = 0, any = 0;

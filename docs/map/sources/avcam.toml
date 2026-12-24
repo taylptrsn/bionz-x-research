@@ -11,7 +11,7 @@ dd8f8d0c... with cross-build translation, indirect call edges, and reverse-trans
 Open Gate findings) and ILCE-7M3 4.04 (e1b0f84e..., 322 commands, cc_buf_idx_pa and
 real-body mod validation, and S1C/S2A static decode reaching 64.50 % overall maturity)."""
 evidence_span = "see record index"
-reviewed = "2026-12-14"
+reviewed = "2026-12-24"
 records = [
   "E0759",
   "E0765",
@@ -28,6 +28,7 @@ records = [
   "E1300003",
   "E1300005",
   "E1300006",
+  "E1300007",
 ]
 deep_reviewed = [
   "E0759",
@@ -44,6 +45,7 @@ deep_reviewed = [
   "E1300003",
   "E1300005",
   "E1300006",
+  "E1300007",
 ]
 not_covered = """
 DMM kernel driver internals (dmm-idt area), per-mod FilmSimulations/SLog3Ext userland
@@ -236,3 +238,10 @@ entities = ["avcam.a7c_203", "avcam.a7m3_404"]
 status = "verified-offline"
 text = "ILCE-7C FW 2.03 IMX410 Tier C 6K Full-Gate candidate spec pins 163 non-overlapping scalar sites (0 overlap with Tier A): 65 FE_REC_0A (0x63e7d06c) + 65 FE_REC_19 (0x63e8246c) vertical offsets (+0x0FA=0 skipped, 1,280/1,280 B identical to ILCE-7M3 4.04), DFE descriptor 0x645e2f80 (13 Ifmt1 + 13 Ifmt2 mirror + 3 DFE_D6 + 1 DFE_70 760*3426->760*4050, slot +0x08 DrvSGC1 NULL), and 3 FUN_63bbc330 movw #0x1296->#0x1496 VTOTAL sites (Unicorn 4758->5270); reglist Y-window and silicon/QEMU 4K 24p replay remain open."
 evidence = ["E1300006"]
+
+[[claim]]
+id = "C1300007"
+entities = ["avcam.a7c_203", "avcam.a7m3_404"]
+status = "verified-physical"
+text = "ILCE-7C FW 2.03 Tier C OpenGate.mod (Open Gate (6K), 8,572 B, code_bytes=8,128, align8, reloc=1 ml_ret_tkhd_ser, SHA-256 9bb29377701e5448c7b74253a0a7ba869d5cbcaa1aecf443a8ea15c00c6ff5d6) promoted to mods/ilce_7c_203/OpenGate.mod and verified on physical ILCE-7C FW 2.03 hardware (volatile /tmp_bt via prism_link --ptp, monotonic uptime_ms 1215680->1629260, zero warm reboots): NTSC 4K 24p 6000x4000 (dy=+624, 100.0% full sensor, TrsSgc=0x02d20fdc 4060x722, SGC2=0x05f70fd2 4050x1527), PAL 4K 25p 6000x3920 (dy=+528, 98.0% full sensor, TrsSgc=0x02d20f7c 3964x722, SGC2=0x05f70f72 3954x1527, 30 s dwell + 100M recording), SELG 0/0/0/0/0/0, rtmd 0xe40a (5997,2848)/(5997,2916), tkhd 3840x2560 (3x r=0), zero-mmap DAR toggle, and compile-time enforcement of all 4 L0/L1/L2/blanking invariants in _verify_ilce7c_tier_c_invariants()."
+evidence = ["E1300007"]

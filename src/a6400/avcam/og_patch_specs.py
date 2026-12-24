@@ -1574,62 +1574,233 @@ def _build_ilce7c_203_tier_a_entries() -> List[UnifiedPatchEntry]:
 ILCE7C_203_FE_REC_0A_VA = 0x63E7D06C
 ILCE7C_203_FE_REC_19_VA = 0x63E8246C
 ILCE7C_203_TIER_C_DY = 624
+ILCE7C_203_TIER_C_DY_NTSC_24P = 624
+ILCE7C_203_TIER_C_DY_PAL_25P = 528
 ILCE7C_203_TIER_C_VSTEP_STOCK = 5818
 ILCE7C_203_TIER_C_VSTEP_6K = 6888
 
-# (val_va, mmio_reg, stock_u32, patched_u32) on DFE descriptor 0x645e2f80
-ILCE7C_203_DFE_TIER_C_U32_SITES: Tuple[Tuple[int, int, int, int], ...] = (
-    # Ifmt1 (13 sites, descriptor +0x00 = 0x63e86318)
-    (0x63E8632C, 0xFC0A1420, 0x035A0D71, 0x035A0FE1),
-    (0x63E86344, 0xFC0A1434, 0x02FB0D71, 0x02FB0FE1),
-    (0x63E86354, 0xFC0A143C, 0x02C60D6C, 0x02C60FDC),
-    (0x63E86384, 0xFC0A1454, 0x02FB0D61, 0x02FB0FD1),
-    (0x63E863CC, 0xFC0A1D14, 0x01440101, 0x000C0101),
-    (0x63E863D4, 0xFC0A1D20, 0x0D710000, 0x0FE10000),
-    (0x63E86404, 0xFC0A1D44, 0x0D3F0000, 0x0FAF0000),
-    (0x63E8641C, 0xFC0A1D50, 0x0D710000, 0x0FE10000),
-    (0x63E8644C, 0xFC0A1D74, 0x0D3F0000, 0x0FAF0000),
-    (0x63E8648C, 0xFC0A1E74, 0x0D710000, 0x0FE10000),
-    (0x63E864B4, 0xFC0A1E88, 0x02FB0D3F, 0x02FB0FAF),
-    (0x63E864C4, 0xFC0A1E90, 0x0D710000, 0x0FE10000),
-    (0x63E8653C, 0xFC0A1ECC, 0x02FB0D3F, 0x02FB0FAF),
-    # Ifmt2 (13 mirror sites, descriptor +0x04 = 0x63e8711c)
-    (0x63E87130, 0xFC0A2420, 0x03910D71, 0x03910FE1),
-    (0x63E87148, 0xFC0A2434, 0x03320D71, 0x03320FE1),
-    (0x63E87158, 0xFC0A243C, 0x03320D6C, 0x03320FDC),
-    (0x63E87188, 0xFC0A2454, 0x032A0D61, 0x032A0FD1),
-    (0x63E871D0, 0xFC0A2D14, 0x01440101, 0x000C0101),
-    (0x63E871D8, 0xFC0A2D20, 0x0D710000, 0x0FE10000),
-    (0x63E87208, 0xFC0A2D44, 0x0D3F0000, 0x0FAF0000),
-    (0x63E87220, 0xFC0A2D50, 0x0D710000, 0x0FE10000),
-    (0x63E87250, 0xFC0A2D74, 0x0D3F0000, 0x0FAF0000),
-    (0x63E87290, 0xFC0A2E74, 0x0D710000, 0x0FE10000),
-    (0x63E872B8, 0xFC0A2E88, 0x032A0D3F, 0x032A0FAF),
-    (0x63E872C8, 0xFC0A2E90, 0x0D710000, 0x0FE10000),
-    (0x63E87340, 0xFC0A2ECC, 0x032A0D3F, 0x032A0FAF),
-    # DFE_D6 (3 sites, descriptor +0x0C = 0x63e86bc4)
-    (0x63E86BD8, 0xFC0AD620, 0x02F80D6C, 0x02F80FDC),
-    (0x63E86BE8, 0xFC0AD62C, 0x02F70D6C, 0x02F70FDC),
-    (0x63E86BF8, 0xFC0AD63C, 0x3FFE0D62, 0x3FFE0FD2),
-    # DFE_70 (1 site, descriptor +0x20 = 0x63e8a290: 760*3426 -> 760*4050)
-    (0x63E8A2AC, 0xFC0A7018, 0x0027BAF0, 0x002EF770),
-    # DFE_15 (2 sites, descriptor +0x30 = 0x63e8a558: 3436 -> 4060)
-    (0x63E8A574, 0xFC0A1520, 0x03360D6C, 0x03360FDC),
-    (0x63E8A5EC, 0xFC0A1564, 0x0D6C0000, 0x0FDC0000),
+# Physically verified ILCE-7C FW 2.03 Tier C hardware invariants (v18..v31):
+#   1. L0 (Lost CAMOUT_V) master frame budget: TrsSgc_H * (3436 + dy) < budget
+#   2. L2 (0x820a CamCore Start Error) floor:  TrsSgc_H >= 722, SGC2_H == 1527 (stock)
+#   3. L1 (0x2306 ParamSetError) guard:        FE_REC+0x2F0 output_aspect untouched (== 1)
+#   4. Rolling-shutter AE/SHS latch guard:     TIMING hv1.V untouched stock, hv2.H == 723
+ILCE7C_203_TRSSGC_H_6K = 722
+ILCE7C_203_HV2_H_6K = 723
+ILCE7C_203_SGC2_H_STOCK = 1527
+ILCE7C_203_PAL_25P_FRAME_BUDGET = 2 * 525 * 2740   # 2,877,000 ticks (40.000 ms)
+ILCE7C_203_NTSC_24P_FRAME_BUDGET = 2 * 525 * 2860  # 3,003,000 ticks (41.708 ms)
+
+ILCE7C_203_FORBIDDEN_TIER_C_PAS: Tuple[int, ...] = (
+    0x03E7D35C,  # FE_REC_0A+0x2F0 output_aspect (causes L1=0x2306 ParamSetError loop)
+    0x03E8275C,  # FE_REC_19+0x2F0 output_aspect (causes L1=0x2306 ParamSetError loop)
+    0x03E7D176,  # FE_REC_0A SGC2_H=1527 (lowering causes right-edge dark-green bar)
+    0x03E82576,  # FE_REC_19 SGC2_H=1527 (lowering causes right-edge dark-green bar)
+    0x03E91CC8,  # TIMING_NTSC[28] hv1.V=2860 (inflating causes mid-frame exposure step)
+    0x03E92118,  # TIMING_PAL[27]  hv1.V=2740 (inflating causes mid-frame exposure step)
+    0x042911C8,  # RT_T14[27]+0x0c hv1.V (inflating causes mid-frame exposure step)
+    0x04291240,  # RT_T14[28]+0x0c hv1.V (inflating causes mid-frame exposure step)
+    0x03BBC746,  # FUN_63bbc330 br1 (causes 67% wrap / stair-step / crash)
+    0x03BBC74A,  # FUN_63bbc330 br1 (causes 67% wrap / stair-step / crash)
+    0x03BBC75C,  # FUN_63bbc330 br1 (causes 67% wrap / stair-step / crash)
+)
+
+# Parametric patch formula kinds shared by Python build verification and C runtime.
+OG_KIND_CONST = 0          # extra
+OG_KIND_ADD_DY = 1         # stock + dy
+OG_KIND_ADD_DY_HI16 = 2    # stock + (dy << 16)
+OG_KIND_ADD_HALF_DY = 3    # stock + (dy // 2)
+OG_KIND_SUB_HALF_DY = 4    # stock - (dy // 2)
+OG_KIND_SUB_HALF_HI16 = 5  # stock - ((dy // 2) << 16)
+OG_KIND_ADD_QTR_DY = 6     # stock + (dy // 4)
+OG_KIND_VSTEP_FE = 7       # (5818 * (3392 + dy) + 1696) // 3392
+OG_KIND_MWRAP_D314 = 8     # stock + 95 * dy
+OG_KIND_OUTSGC_7018 = 9    # stock + 760 * dy
+OG_KIND_IMX_YSTART_LO = 10 # (373 - dy // 2) & 0xFF
+OG_KIND_IMX_YSTART_HI = 11 # ((373 - dy // 2) >> 8) & 0xFF
+OG_KIND_IMX_YSIZE_LO = 12  # (1706 + dy // 2) & 0xFF
+OG_KIND_IMX_YSIZE_HI = 13  # ((1706 + dy // 2) >> 8) & 0xFF
+
+
+@dataclass(frozen=True)
+class ParametricPatchEntry:
+    """Single scalar patch entry parameterized by vertical height delta ``dy``."""
+
+    pa: int
+    stock: int
+    extra: int
+    width: int
+    optional: int
+    kind: int
+    group_mask: int
+    note: str = ""
+
+    @property
+    def va(self) -> int:
+        return self.pa + AVCAM_PHYS_DELTA
+
+
+def eval_parametric_patch(entry: ParametricPatchEntry, dy: int) -> int:
+    """Evaluate the exact target register/table scalar for ``entry`` at delta ``dy``."""
+    s = entry.stock
+    half = dy // 2
+    qtr = dy // 4
+    k = entry.kind
+    if k == OG_KIND_CONST:
+        return entry.extra
+    if k == OG_KIND_ADD_DY:
+        return s + dy
+    if k == OG_KIND_ADD_DY_HI16:
+        return s + (dy << 16)
+    if k == OG_KIND_ADD_HALF_DY:
+        return s + half
+    if k == OG_KIND_SUB_HALF_DY:
+        return s - half
+    if k == OG_KIND_SUB_HALF_HI16:
+        return s - (half << 16)
+    if k == OG_KIND_ADD_QTR_DY:
+        return s + qtr
+    if k == OG_KIND_VSTEP_FE:
+        return (5818 * (3392 + dy) + 1696) // 3392
+    if k == OG_KIND_MWRAP_D314:
+        return s + 95 * dy
+    if k == OG_KIND_OUTSGC_7018:
+        return s + 760 * dy
+    if k == OG_KIND_IMX_YSTART_LO:
+        return (373 - half) & 0xFF
+    if k == OG_KIND_IMX_YSTART_HI:
+        return ((373 - half) >> 8) & 0xFF
+    if k == OG_KIND_IMX_YSIZE_LO:
+        return (1706 + half) & 0xFF
+    if k == OG_KIND_IMX_YSIZE_HI:
+        return ((1706 + half) >> 8) & 0xFF
+    raise ValueError(f"Unsupported parametric patch kind {k}")
+
+
+# Declarative ILCE-7C FW 2.03 Tier C hardware blocks (PA = VA - 0x60000000).
+# (val_va, mmio_reg, stock_u32, kind) on DFE descriptor 0x645e2f80
+ILCE7C_203_DFE_TIER_C_PARAM_U32: Tuple[Tuple[int, int, int, int], ...] = (
+    # Ofmt_L (13 sites, descriptor +0x30 = 0x63e86318)
+    (0x63E8632C, 0xFC0A1420, 0x035A0D71, OG_KIND_ADD_DY),
+    (0x63E86344, 0xFC0A1434, 0x02FB0D71, OG_KIND_ADD_DY),
+    (0x63E86354, 0xFC0A143C, 0x02C60D6C, OG_KIND_ADD_DY),
+    (0x63E86384, 0xFC0A1454, 0x02FB0D61, OG_KIND_ADD_DY),
+    (0x63E863CC, 0xFC0A1D14, 0x01440101, OG_KIND_SUB_HALF_HI16),
+    (0x63E863D4, 0xFC0A1D20, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E86404, 0xFC0A1D44, 0x0D3F0000, OG_KIND_ADD_DY_HI16),
+    (0x63E8641C, 0xFC0A1D50, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E8644C, 0xFC0A1D74, 0x0D3F0000, OG_KIND_ADD_DY_HI16),
+    (0x63E8648C, 0xFC0A1E74, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E864B4, 0xFC0A1E88, 0x02FB0D3F, OG_KIND_ADD_DY),
+    (0x63E864C4, 0xFC0A1E90, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E8653C, 0xFC0A1ECC, 0x02FB0D3F, OG_KIND_ADD_DY),
+    # Ofmt_R (13 mirror sites, descriptor +0x34 = 0x63e8711c)
+    (0x63E87130, 0xFC0A2420, 0x03910D71, OG_KIND_ADD_DY),
+    (0x63E87148, 0xFC0A2434, 0x03320D71, OG_KIND_ADD_DY),
+    (0x63E87158, 0xFC0A243C, 0x03320D6C, OG_KIND_ADD_DY),
+    (0x63E87188, 0xFC0A2454, 0x032A0D61, OG_KIND_ADD_DY),
+    (0x63E871D0, 0xFC0A2D14, 0x01440101, OG_KIND_SUB_HALF_HI16),
+    (0x63E871D8, 0xFC0A2D20, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E87208, 0xFC0A2D44, 0x0D3F0000, OG_KIND_ADD_DY_HI16),
+    (0x63E87220, 0xFC0A2D50, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E87250, 0xFC0A2D74, 0x0D3F0000, OG_KIND_ADD_DY_HI16),
+    (0x63E87290, 0xFC0A2E74, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E872B8, 0xFC0A2E88, 0x032A0D3F, OG_KIND_ADD_DY),
+    (0x63E872C8, 0xFC0A2E90, 0x0D710000, OG_KIND_ADD_DY_HI16),
+    (0x63E87340, 0xFC0A2ECC, 0x032A0D3F, OG_KIND_ADD_DY),
+    # Ofmt_Mwrap (4 sites, descriptor +0x3c = 0x63e86bc4)
+    (0x63E86BD8, 0xFC0AD620, 0x02F80D6C, OG_KIND_ADD_DY),
+    (0x63E86BE8, 0xFC0AD62C, 0x02F70D6C, OG_KIND_ADD_DY),
+    (0x63E86BF8, 0xFC0AD63C, 0x3FFE0D62, OG_KIND_ADD_DY),
+    (0x63E86C58, 0xFC0AD314, 0x0004FB72, OG_KIND_MWRAP_D314),
+    # Ofmt_OutSgc (1 site, descriptor +0x50 = 0x63e8a290: 760 * (3426 + dy))
+    (0x63E8A2AC, 0xFC0A7018, 0x0027BAF0, OG_KIND_OUTSGC_7018),
+    # DrvSGC1_L (3 sites, descriptor +0x18 = 0x63e8b39c)
+    (0x63E8B3B0, 0xFC0A1224, 0x00000DF1, OG_KIND_ADD_DY),
+    (0x63E8B3E0, 0xFC0A1244, 0x02FA0DF1, OG_KIND_ADD_DY),
+    (0x63E8B410, 0xFC0A125C, 0x017D0DEF, OG_KIND_ADD_DY),
+    # DrvSGC1_R (3 sites, descriptor +0x1c = 0x63e8c9e4; 3 width regs untouched)
+    (0x63E8C9F8, 0xFC0A2224, 0x00000DF1, OG_KIND_ADD_DY),
+    (0x63E8CA28, 0xFC0A2244, 0x02FA0DF1, OG_KIND_ADD_DY),
+    (0x63E8CA58, 0xFC0A225C, 0x02F90DEF, OG_KIND_ADD_DY),
+    # Ifmt0_L (4 main + 2 +0xd0/+0xd8 sub-tables)
+    (0x63E8ACE0, 0xFC0A1320, 0x03550DE3, OG_KIND_ADD_DY),
+    (0x63E8AD18, 0xFC0A1344, 0x02FB0DE3, OG_KIND_ADD_DY),
+    (0x63E8AD68, 0xFC0A137C, 0x02FB0DD3, OG_KIND_ADD_DY),
+    (0x63E8ADE8, 0xFC0A13BC, 0x0DE30000, OG_KIND_ADD_DY_HI16),
+    (0x63E88A24, 0xFC0A1354, 0x02FB0DE3, OG_KIND_ADD_DY),
+    (0x63E8CF28, 0xFC0A1354, 0x02FB0DE3, OG_KIND_ADD_DY),
+    # Ifmt0_R (4 main + 2 +0xd0/+0xd8 sub-tables)
+    (0x63E8BAD0, 0xFC0A2320, 0x038C0DE3, OG_KIND_ADD_DY),
+    (0x63E8BB08, 0xFC0A2344, 0x03320DE3, OG_KIND_ADD_DY),
+    (0x63E8BB58, 0xFC0A237C, 0x032A0DD3, OG_KIND_ADD_DY),
+    (0x63E8BBD8, 0xFC0A23BC, 0x0DE30000, OG_KIND_ADD_DY_HI16),
+    (0x63E8C6F8, 0xFC0A2354, 0x03320DE3, OG_KIND_ADD_DY),
+    (0x63E8D950, 0xFC0A2354, 0x03320DE3, OG_KIND_ADD_DY),
+    # TrsSgc 0xFC0A1564 (NTSC 24p & PAL 25p; 0xFC0A1520 split into aligned U16 V/H below)
+    (0x63E89CCC, 0xFC0A1564, 0x0D6C0000, OG_KIND_ADD_DY_HI16),
+    (0x63E8A5EC, 0xFC0A1564, 0x0D6C0000, OG_KIND_ADD_DY_HI16),
+)
+
+# Backwards-compatible alias for tests inspecting the core 32 DFE U32 sites at dy=624.
+ILCE7C_203_DFE_TIER_C_U32_SITES: Tuple[Tuple[int, int, int, int], ...] = tuple(
+    (
+        va,
+        reg,
+        stk,
+        eval_parametric_patch(
+            ParametricPatchEntry(va - AVCAM_PHYS_DELTA, stk, 0, 4, 0, kind, OG_GRP_4K_6K),
+            ILCE7C_203_TIER_C_DY,
+        ),
+    )
+    for va, reg, stk, kind in ILCE7C_203_DFE_TIER_C_PARAM_U32
+)
+
+# GetDfeDrvParam + RCV_A (4K24p @ 0x63e84a90) and RCV_B (4K25p @ 0x63e84fdc): 12 U16 offsets each.
+ILCE7C_203_RCV_OFFSETS: Tuple[Tuple[int, int, str], ...] = (
+    (0x34, 3392, "pipe0_in_h_a"),
+    (0x48, 3392, "pipe0_in_h_b"),
+    (0x54, 3392, "pipe1_in_h_a"),
+    (0x68, 3392, "rcv+0x08"),
+    (0x74, 3392, "rcv+0x14"),
+    (0x78, 3376, "rcv+0x18"),
+    (0x8A, 3392, "rcv+0x2a"),
+    (0x90, 3437, "rcv+0x30"),
+    (0x98, 3392, "rcv+0x38"),
+    (0x9C, 3376, "rcv+0x3c"),
+    (0xAE, 3392, "rcv+0x4e"),
+    (0xB4, 3437, "rcv+0x54"),
 )
 
 # Pipe-height U16 descriptors on 0x645e2f80 (+0x44 left, +0x48 right, +0x54 full)
 ILCE7C_203_DFE_PIPE_H_SITES: Tuple[Tuple[int, int, int, str], ...] = (
-    (0x63E8AFA4, 3437, 4061, "DFE descriptor +0x44 left-pipe height 3437->4061 (ILCE-7C 2.03)"),
-    (0x63E8BD54, 3437, 4061, "DFE descriptor +0x48 right-pipe height 3437->4061 (ILCE-7C 2.03)"),
-    (0x63E8C49C, 3437, 4061, "DFE descriptor +0x54 full-width height 3437->4061 (ILCE-7C 2.03)"),
+    (0x63E8AFA4, 3437, 4061, "DFE descriptor +0x44 left-pipe height 3437+dy (ILCE-7C 2.03)"),
+    (0x63E8BD54, 3437, 4061, "DFE descriptor +0x48 right-pipe height 3437+dy (ILCE-7C 2.03)"),
+    (0x63E8C49C, 3437, 4061, "DFE descriptor +0x54 full-width height 3437+dy (ILCE-7C 2.03)"),
 )
 
-# FUN_63bbc330 movw #0x1296 -> #0x1496 VTOTAL sites (split into aligned U16 halves)
+# FUN_63bbc330 VTOTAL movw #0x1296 -> #0x1496 (3 core sites)
 ILCE7C_203_VTOTAL_MOVW_SITES: Tuple[Tuple[int, int, int, str], ...] = (
     (0x63BBC774, 0xF241, 0x1296, "FUN_63bbc330 VTOTAL mode 4 movw r1,#0x1296->#0x1496"),
     (0x63BBC7A4, 0xF241, 0x1296, "FUN_63bbc330 VTOTAL mode 5 movw r1,#0x1296->#0x1496"),
     (0x63BBC81C, 0xF241, 0x1296, "FUN_63bbc330 VTOTAL default movw ip,#0x1296->#0x1496"),
+)
+
+# Full FUN_63bbc330 VTOTAL + mode4/mode5/branch6a/branch6b/default sites (14 U16 hw2 patches; br1 excluded!)
+ILCE7C_203_VTOTAL_ALL_U16_SITES: Tuple[Tuple[int, int, int, str], ...] = (
+    (0x03BBC768, 0x26A5, 0x46A5, "FUN_63bbc330 mode4 movw r6,#0x12a5->#0x14a5"),
+    (0x03BBC76C, 0x2CE8, 0x4CE8, "FUN_63bbc330 mode4 movw ip,#0x12e8->#0x14e8"),
+    (0x03BBC776, 0x2196, 0x4196, "FUN_63bbc330 VTOTAL mode 4 movw r1,#0x1296->#0x1496"),
+    (0x03BBC77C, 0x6670, 0x5680, "FUN_63bbc330 mode4 mov.w r6,#0xf00->#0x1000"),
+    (0x03BBC798, 0x26A5, 0x46A5, "FUN_63bbc330 mode5 movw r6,#0x12a5->#0x14a5"),
+    (0x03BBC79C, 0x2CE8, 0x4CE8, "FUN_63bbc330 mode5 movw ip,#0x12e8->#0x14e8"),
+    (0x03BBC7A6, 0x2196, 0x4196, "FUN_63bbc330 VTOTAL mode 5 movw r1,#0x1296->#0x1496"),
+    (0x03BBC7AC, 0x6666, 0x5680, "FUN_63bbc330 mode5 mov.w r6,#0xe60->#0x1000"),
+    (0x03BBC7CA, 0x2AA5, 0x4AA5, "FUN_63bbc330 branch6a movw sl,#0x12a5->#0x14a5"),
+    (0x03BBC7CE, 0x2CE8, 0x4CE8, "FUN_63bbc330 branch6a movw ip,#0x12e8->#0x14e8"),
+    (0x03BBC7D8, 0x6650, 0x5680, "FUN_63bbc330 branch6a mov.w r6,#0xd00->#0x1000"),
+    (0x03BBC7E8, 0x6650, 0x5680, "FUN_63bbc330 branch6b mov.w r6,#0xd00->#0x1000"),
+    (0x03BBC81A, 0x6666, 0x5680, "FUN_63bbc330 dflt mov.w r6,#0xe60->#0x1000"),
+    (0x03BBC81E, 0x2C96, 0x4C96, "FUN_63bbc330 VTOTAL default movw ip,#0x1296->#0x1496"),
 )
 
 
@@ -1639,74 +1810,278 @@ def _encode_thumb2_movw_hw2(rd: int, imm16: int) -> int:
     return (imm3 << 12) | (rd << 8) | imm8
 
 
-def _build_ilce7c_203_tier_c_entries(image: bytes) -> List[UnifiedPatchEntry]:
-    """Return the 168-site opt-in Tier C 6K Full-Gate entries for ILCE-7C FW 2.03 (OG_GRP_4K_6K)."""
-    av_base = 0x635C6000
-    entries: List[UnifiedPatchEntry] = []
+def _fe_offset_kind(offset: int) -> int:
+    if offset == FE_OFFSET_SCALED:
+        return OG_KIND_VSTEP_FE
+    if offset in FE_OFFSETS_PLUS_HALF_DY:
+        return OG_KIND_ADD_HALF_DY
+    if offset in FE_OFFSETS_PLUS_QUARTER_DY:
+        return OG_KIND_ADD_QTR_DY
+    if offset in FE_OFFSETS_PLUS_DY:
+        return OG_KIND_ADD_DY
+    raise KeyError(f"Unsupported FE offset {offset:#x}")
 
+
+def _verify_ilce7c_tier_c_invariants(
+    entries: Sequence[ParametricPatchEntry],
+    image: bytes,
+) -> None:
+    """Fail-closed enforcement of every physically verified ILCE-7C FW 2.03 6K invariant."""
+    by_pa: Dict[int, ParametricPatchEntry] = {}
+    for e in entries:
+        if e.pa in by_pa:
+            raise ValueError(f"Duplicate PA 0x{e.pa:08x} in ILCE-7C parametric table")
+        if e.width not in (1, 2, 4) or (e.pa & (e.width - 1)) != 0:
+            raise ValueError(f"Unaligned/invalid width PA 0x{e.pa:08x} w={e.width}")
+        if (e.pa & 0xFFF) + e.width > 4096:
+            raise ValueError(f"4 KiB page crossing at PA 0x{e.pa:08x} w={e.width}")
+        if e.pa in ILCE7C_203_FORBIDDEN_TIER_C_PAS:
+            raise ValueError(f"Forbidden Tier C PA 0x{e.pa:08x} ({e.note}) violates silicon invariant")
+        by_pa[e.pa] = e
+
+        file_off = e.va - AVCAM_ORIL_BASE
+        actual = image[file_off : file_off + e.width]
+        if e.optional:
+            if actual != b"\x00" * e.width:
+                raise ValueError(f"Non-zero optional .bss slot at PA 0x{e.pa:08x}: {actual.hex()}")
+        else:
+            exp = _pack_scalar(e.stock, e.width)
+            if actual != exp:
+                raise ValueError(
+                    f"Stock mismatch at PA 0x{e.pa:08x} ({e.note}): got {actual.hex()}, expected {exp.hex()}"
+                )
+
+    # Verify hardware invariants directly against both verified operating points (NTSC 24p & PAL 25p).
+    for pa in (0x03E89C56, 0x03E8A576):
+        h = eval_parametric_patch(by_pa[pa], ILCE7C_203_TIER_C_DY_NTSC_24P)
+        if h < 722:
+            raise ValueError(f"TrsSgc_H at PA 0x{pa:08x} = {h} < 722 (triggers L2=0x820a)")
+    for pa in (0x03E91CD0, 0x03E92120):
+        h2 = eval_parametric_patch(by_pa[pa], ILCE7C_203_TIER_C_DY_NTSC_24P)
+        if h2 != ILCE7C_203_HV2_H_6K:
+            raise ValueError(f"TIMING hv2.H at PA 0x{pa:08x} = {h2} != {ILCE7C_203_HV2_H_6K}")
+
+    # Master frame-budget check (>= 10,000 ticks blanking margin) for both NTSC 24p and PAL 25p.
+    for label, dy, trs_h_pa, budget, hv1_budget in (
+        ("NTSC 24p", ILCE7C_203_TIER_C_DY_NTSC_24P, 0x03E89C56, ILCE7C_203_NTSC_24P_FRAME_BUDGET, 525 * 2860),
+        ("PAL 25p", ILCE7C_203_TIER_C_DY_PAL_25P, 0x03E8A576, ILCE7C_203_PAL_25P_FRAME_BUDGET, 525 * 2740),
+    ):
+        trh = eval_parametric_patch(by_pa[trs_h_pa], dy)
+        used = (3436 + dy) * trh
+        if budget - used < 10_000:
+            raise ValueError(f"{label} frame budget margin too tight: {used} / {budget}")
+        hv2_used = (1718 + dy // 2) * ILCE7C_203_HV2_H_6K
+        if hv2_used >= hv1_budget:
+            raise ValueError(f"{label} hv2 readout {hv2_used} exceeds stock hv1 {hv1_budget}")
+        for e in entries:
+            if not (e.group_mask & OG_GRP_4K_6K):
+                continue
+            pv = eval_parametric_patch(e, dy)
+            if pv < 0 or pv >= (1 << (8 * e.width)):
+                raise ValueError(f"{label} overflow at PA 0x{e.pa:08x}: {pv:#x} for width {e.width}")
+            if pv == e.stock:
+                raise ValueError(f"{label} no-op patch at PA 0x{e.pa:08x} ({e.note})")
+
+
+def build_ilce7c_203_tier_c_parametric_entries(
+    image: bytes,
+    *,
+    include_bss: bool = True,
+) -> Tuple[ParametricPatchEntry, ...]:
+    """Return all 250 verified parametric entries (Tier A + Tier C 6K) for ILCE-7C FW 2.03."""
+    av_base = 0x635C6000
+    entries: List[ParametricPatchEntry] = [
+        ParametricPatchEntry(
+            pa=e.pa,
+            stock=e.stock,
+            extra=e.patched,
+            width=e.width,
+            optional=e.optional,
+            kind=OG_KIND_CONST,
+            group_mask=e.group_mask,
+            note=e.note,
+        )
+        for e in _build_ilce7c_203_tier_a_entries()
+    ]
+
+    # 1. Defensive S-Ele guard (se=0 under normal operation) + SyncRCCalc 3:2 full-frame bypass
+    entries.extend(
+        [
+            ParametricPatchEntry(
+                pa=0x0393CD08,
+                stock=0x603F,
+                extra=0xBF00,
+                width=2,
+                optional=0,
+                kind=OG_KIND_CONST,
+                group_mask=OG_GRP_4K_6K,
+                note="S-Ele Refresh ng force exception defensive guard: str r7,[r7] -> nop",
+            ),
+            ParametricPatchEntry(
+                pa=0x0396502E,
+                stock=0xD01E,
+                extra=0xBF00,
+                width=2,
+                optional=0,
+                kind=OG_KIND_CONST,
+                group_mask=OG_GRP_4K_6K,
+                note="SyncRCCalc.cpp full-frame 3:2 no-crop bypass: beq -> nop",
+            ),
+        ]
+    )
+
+    # 2. FUN_63bbc330 VTOTAL + mode4/mode5/branch6a/branch6b/default (14 sites; br1 excluded)
+    for pa, st, pt, note in ILCE7C_203_VTOTAL_ALL_U16_SITES:
+        entries.append(ParametricPatchEntry(pa, st, pt, 2, 0, OG_KIND_CONST, OG_GRP_4K_6K, note))
+
+    # 3. FE_REC_0A (PAL 25p) & FE_REC_19 (NTSC 24p): 65 vertical offsets each (0x0FA & 0x2F0 excluded)
     for rec_label, rec_va in (("FE_REC_0A", ILCE7C_203_FE_REC_0A_VA), ("FE_REC_19", ILCE7C_203_FE_REC_19_VA)):
         rec_off = rec_va - av_base
         for d in FE_ALL_OFFSETS:
             if d == 0x0FA:
                 continue  # IMX410 has +0x0FA == 0
             stock_val = struct.unpack_from("<H", image, rec_off + d)[0]
-            patched_val = _compute_fe_value(d, stock_val, ILCE7C_203_TIER_C_DY)
             entries.append(
-                UnifiedPatchEntry(
+                ParametricPatchEntry(
                     pa=(rec_va + d) - AVCAM_PHYS_DELTA,
                     stock=stock_val,
-                    patched=patched_val,
+                    extra=0,
                     width=2,
                     optional=0,
+                    kind=_fe_offset_kind(d),
                     group_mask=OG_GRP_4K_6K,
-                    note=f"{rec_label}+0x{d:03x} {stock_val}->{patched_val} (ILCE-7C 2.03 Tier C)",
+                    note=f"{rec_label}+0x{d:03x} (ILCE-7C 2.03 Tier C)",
                 )
             )
 
-    for val_va, reg, stock_u32, patched_u32 in ILCE7C_203_DFE_TIER_C_U32_SITES:
+    # 4. GetDfeDrvParam + RCV_A (4K24p) / RCV_B (4K25p): 12 U16 height offsets each
+    for label, base_va in (("4K24p/RCV_A", 0x63E84A90), ("4K25p/RCV_B", 0x63E84FDC)):
+        for off_b, stk, field_name in ILCE7C_203_RCV_OFFSETS:
+            entries.append(
+                ParametricPatchEntry(
+                    pa=(base_va + off_b) - AVCAM_PHYS_DELTA,
+                    stock=stk,
+                    extra=0,
+                    width=2,
+                    optional=0,
+                    kind=OG_KIND_ADD_DY,
+                    group_mask=OG_GRP_4K_6K,
+                    note=f"GetDfeDrvParam {label} {field_name} ({stk}+dy)",
+                )
+            )
+
+    # 5. DFE U32 register scripts (Ofmt_L/R, Mwrap, OutSgc, DrvSGC1_L/R, Ifmt0_L/R, TrsSgc 1564)
+    for val_va, reg, stock_u32, kind in ILCE7C_203_DFE_TIER_C_PARAM_U32:
         entries.append(
-            UnifiedPatchEntry(
+            ParametricPatchEntry(
                 pa=val_va - AVCAM_PHYS_DELTA,
                 stock=stock_u32,
-                patched=patched_u32,
+                extra=0,
                 width=4,
                 optional=0,
+                kind=kind,
                 group_mask=OG_GRP_4K_6K,
-                note=f"DFE 0x{reg:08x} 0x{stock_u32:08x}->0x{patched_u32:08x} (ILCE-7C 2.03 Tier C)",
+                note=f"DFE 0x{reg:08x} (ILCE-7C 2.03 Tier C)",
             )
         )
 
-    for va, stock_u16, patched_u16, note in ILCE7C_203_DFE_PIPE_H_SITES:
+    # 6. TrsSgc 0xFC0A1520 split into aligned U16 V (3436+dy) and H (-> 722) for NTSC 24p & PAL 25p
+    for label, pa_v, stk_h in (("NTSC 24p", 0x03E89C54, 835), ("PAL 25p", 0x03E8A574, 822)):
         entries.append(
-            UnifiedPatchEntry(
+            ParametricPatchEntry(
+                pa=pa_v,
+                stock=3436,
+                extra=0,
+                width=2,
+                optional=0,
+                kind=OG_KIND_ADD_DY,
+                group_mask=OG_GRP_4K_6K,
+                note=f"TrsSgc {label} 0xfc0a1520 V (3436+dy)",
+            )
+        )
+        entries.append(
+            ParametricPatchEntry(
+                pa=pa_v + 2,
+                stock=stk_h,
+                extra=ILCE7C_203_TRSSGC_H_6K,
+                width=2,
+                optional=0,
+                kind=OG_KIND_CONST,
+                group_mask=OG_GRP_4K_6K,
+                note=f"TrsSgc {label} 0xfc0a1520 H ({stk_h}->{ILCE7C_203_TRSSGC_H_6K})",
+            )
+        )
+
+    # 7. DFE ROI pipe-height U16 descriptors (+0x44 left, +0x48 right, +0x54 full)
+    for va, stock_u16, _patched_u16, note in ILCE7C_203_DFE_PIPE_H_SITES:
+        entries.append(
+            ParametricPatchEntry(
                 pa=va - AVCAM_PHYS_DELTA,
                 stock=stock_u16,
-                patched=patched_u16,
+                extra=0,
                 width=2,
                 optional=0,
+                kind=OG_KIND_ADD_DY,
                 group_mask=OG_GRP_4K_6K,
                 note=note,
             )
         )
 
-    # Note: movw #0x1296 -> #0x1496 only changes hw2 (imm3: 2 -> 4), keeping hw1 (0xF241) identical!
-    for va, _hw1, _stk, note in ILCE7C_203_VTOTAL_MOVW_SITES:
-        rd = 12 if va == 0x63BBC81C else 1
-        stk_hw2 = _encode_thumb2_movw_hw2(rd, 0x1296)
-        pat_hw2 = _encode_thumb2_movw_hw2(rd, 0x1496)
-        entries.append(
-            UnifiedPatchEntry(
-                pa=(va + 2) - AVCAM_PHYS_DELTA,
-                stock=stk_hw2,
-                patched=pat_hw2,
-                width=2,
-                optional=0,
-                group_mask=OG_GRP_4K_6K,
-                note=note,
-            )
+    # 8. IMX410 t20 Y_START, TIMING hv2.H/hv2.V (hv1.V strictly untouched!), SIZE_ROWS, IMX410 REGLIST
+    entries.extend(
+        [
+            ParametricPatchEntry(0x03E913AA, 324, 0, 2, 0, OG_KIND_SUB_HALF_DY, OG_GRP_4K_6K, "IMX410 t20[27] PAL Y_START (324-dy/2)"),
+            ParametricPatchEntry(0x03E913B2, 324, 0, 2, 0, OG_KIND_SUB_HALF_DY, OG_GRP_4K_6K, "IMX410 t20[28] NTSC Y_START (324-dy/2)"),
+            ParametricPatchEntry(0x03E91CD0, 836, ILCE7C_203_HV2_H_6K, 4, 0, OG_KIND_CONST, OG_GRP_4K_6K, f"TIMING_NTSC[28] hv2.H 836->{ILCE7C_203_HV2_H_6K} (hv1.V stock 2860)"),
+            ParametricPatchEntry(0x03E91CD4, 1718, 0, 4, 0, OG_KIND_ADD_HALF_DY, OG_GRP_4K_6K, "TIMING_NTSC[28] hv2.V (1718+dy/2)"),
+            ParametricPatchEntry(0x03E92120, 823, ILCE7C_203_HV2_H_6K, 4, 0, OG_KIND_CONST, OG_GRP_4K_6K, f"TIMING_PAL[27] hv2.H 823->{ILCE7C_203_HV2_H_6K} (hv1.V stock 2740)"),
+            ParametricPatchEntry(0x03E92124, 1718, 0, 4, 0, OG_KIND_ADD_HALF_DY, OG_GRP_4K_6K, "TIMING_PAL[27] hv2.V (1718+dy/2)"),
+            ParametricPatchEntry(0x03E92B4C, 3376, 0, 4, 0, OG_KIND_ADD_DY, OG_GRP_4K_6K, "SIZE_ROWS[27] PAL v_active (3376+dy)"),
+            ParametricPatchEntry(0x03E92B98, 3376, 0, 4, 0, OG_KIND_ADD_DY, OG_GRP_4K_6K, "SIZE_ROWS[28] NTSC v_active (3376+dy)"),
+            ParametricPatchEntry(0x045E5536, 0x75, 0, 1, 0, OG_KIND_IMX_YSTART_LO, OG_GRP_4K_6K, "IMX410 reg 0x0794 Y_START_lo (373-dy/2)"),
+            ParametricPatchEntry(0x045E554E, 0x01, 0, 1, 0, OG_KIND_IMX_YSTART_HI, OG_GRP_4K_6K, "IMX410 reg 0x050c Y_START_hi (373-dy/2)"),
+            ParametricPatchEntry(0x045E5566, 0xAA, 0, 1, 0, OG_KIND_IMX_YSIZE_LO, OG_GRP_4K_6K, "IMX410 reg 0x0236 Y_SIZE_lo (1706+dy/2)"),
+            ParametricPatchEntry(0x045E557E, 0x06, 0, 1, 0, OG_KIND_IMX_YSIZE_HI, OG_GRP_4K_6K, "IMX410 reg 0x0237 Y_SIZE_hi (1706+dy/2)"),
+        ]
+    )
+
+    if include_bss:
+        entries.extend(
+            [
+                ParametricPatchEntry(0x0429120C, 3376, 0, 4, 1, OG_KIND_ADD_DY, OG_GRP_4K_6K, "RT_T14[27]+0x50 PAL v_active (3376+dy)"),
+                ParametricPatchEntry(0x04291224, 823, ILCE7C_203_HV2_H_6K, 4, 1, OG_KIND_CONST, OG_GRP_4K_6K, f"RT_T14[27]+0x68 PAL hv2.H 823->{ILCE7C_203_HV2_H_6K}"),
+                ParametricPatchEntry(0x04291228, 1718, 0, 4, 1, OG_KIND_ADD_HALF_DY, OG_GRP_4K_6K, "RT_T14[27]+0x6c PAL hv2.V (1718+dy/2)"),
+                ParametricPatchEntry(0x04291284, 3376, 0, 4, 1, OG_KIND_ADD_DY, OG_GRP_4K_6K, "RT_T14[28]+0x50 NTSC v_active (3376+dy)"),
+                ParametricPatchEntry(0x0429129C, 836, ILCE7C_203_HV2_H_6K, 4, 1, OG_KIND_CONST, OG_GRP_4K_6K, f"RT_T14[28]+0x68 NTSC hv2.H 836->{ILCE7C_203_HV2_H_6K}"),
+                ParametricPatchEntry(0x042912A0, 1718, 0, 4, 1, OG_KIND_ADD_HALF_DY, OG_GRP_4K_6K, "RT_T14[28]+0x6c NTSC hv2.V (1718+dy/2)"),
+            ]
         )
 
-    return entries
+    entries.sort(key=lambda e: (e.pa, e.group_mask))
+    _verify_ilce7c_tier_c_invariants(entries, image)
+    return tuple(entries)
+
+
+def _build_ilce7c_203_tier_c_entries(
+    image: bytes,
+    *,
+    dy: int = ILCE7C_203_TIER_C_DY_NTSC_24P,
+    include_bss: bool = True,
+) -> List[UnifiedPatchEntry]:
+    """Evaluate verified ILCE-7C FW 2.03 Tier C parametric entries at ``dy`` into flat entries."""
+    return [
+        UnifiedPatchEntry(
+            pa=e.pa,
+            stock=e.stock,
+            patched=eval_parametric_patch(e, dy),
+            width=e.width,
+            optional=e.optional,
+            group_mask=e.group_mask,
+            note=e.note,
+        )
+        for e in build_ilce7c_203_tier_c_parametric_entries(image, include_bss=include_bss)
+        if e.group_mask & OG_GRP_4K_6K
+    ]
 
 
 def build_unified_entries(
@@ -1720,6 +2095,7 @@ def build_unified_entries(
     verify_libmpr: bool = True,
     libmpr_bytes: Optional[bytes] = None,
     include_tier_c: bool = False,
+    tier_c_dy: int = ILCE7C_203_TIER_C_DY_NTSC_24P,
 ) -> Tuple[UnifiedPatchEntry, ...]:
     """Build and fail-closed verify the unified OpenGate v3 scalar patch table for ``target``."""
     get_target_pin(target)
@@ -1730,7 +2106,7 @@ def build_unified_entries(
         verify_oril_for_target(target_image, "ilce_7c_203")
         raw_7c = list(_build_ilce7c_203_tier_a_entries())
         if include_tier_c:
-            raw_7c.extend(_build_ilce7c_203_tier_c_entries(target_image))
+            raw_7c.extend(_build_ilce7c_203_tier_c_entries(target_image, dy=tier_c_dy, include_bss=include_bss))
         final_entries = _merge_and_validate_entries(raw_7c)
         verify_unified_entries_against_image(final_entries, target_image, "ilce_7c_203")
         if verify_libmpr:
@@ -1853,6 +2229,115 @@ def export_c_header(
 ) -> str:
     """Generate a deterministic, self-contained OpenGate v3 C header for ``target``."""
     pin = get_target_pin(target)
+
+    if target == "ilce_7c_203" and include_tier_c:
+        if target_image is None:
+            target_image = (PROJECT_ROOT / pin.avcam_rel_path).read_bytes()
+        verify_oril_for_target(target_image, target)
+        if verify_libmpr:
+            if libmpr_bytes is None:
+                libmpr_bytes = (PROJECT_ROOT / pin.libmpr_rel_path).read_bytes()
+            verify_libmpr_for_target(libmpr_bytes, target)
+        p_entries = build_ilce7c_203_tier_c_parametric_entries(target_image, include_bss=include_bss)
+        cnt_4k_6k = sum(1 for e in p_entries if e.group_mask & OG_GRP_4K_6K)
+        cnt_4k_5k1 = sum(1 for e in p_entries if e.group_mask & OG_GRP_4K_5K1)
+        cnt_lcd_desq = sum(1 for e in p_entries if e.group_mask & OG_GRP_LCD_DESQUEEZE)
+        lines: List[str] = [
+            "/* Auto-generated by src/a6400/avcam/og_patch_specs.py (fail-closed, parametric Tier C). Do not edit manually. */",
+            f"/* Target: {pin.name} -- ILCE-7C FW 2.03 (8.2.7.6, IMX410) Tier A 5.1K + Tier C 6K (24p 6000x4000 / 25p 6000x3920) */",
+            f"/* av-cam.bin ({pin.avcam_build_id}) SHA-256: {pin.avcam_sha256} */",
+            f"/* libmpr.so SHA-256: {pin.libmpr_sha256} */",
+            "#ifndef OG_GENERATED_TABLES_H",
+            "#define OG_GENERATED_TABLES_H",
+            "",
+            f'#define OG_TARGET_NAME           "{pin.name}"',
+            f'#define OG_AVCAM_SHA256          "{pin.avcam_sha256}"',
+            f'#define OG_LIBMPR_SHA256         "{pin.libmpr_sha256}"',
+            "",
+            f"#define AVCAM_PHYS_BASE          0x{pin.oril_pa:08X}u",
+            f"#define ORIL_MAGIC_0             0x{ORIL_MAGIC_0:08X}u",
+            f"#define ORIL_MAGIC_1             0x{ORIL_MAGIC_1:08X}u",
+            f"#define ORIL_VERSION             0x{ORIL_VERSION:08X}u",
+            f"#define ORIL_DATA_VA_EXP         0x{pin.oril_data_va:08X}u",
+            f"#define ORIL_DATA_SZ_EXP         0x{pin.oril_data_sz:08X}u",
+            "",
+            f"#define LIBMPR_REF_BASE          0x{pin.libmpr_ref_base:08X}u",
+            f"#define LIBMPR_TKHD_HOOK_OFF     0x{pin.libmpr_tkhd_hook_off:08X}u",
+            f"#define LIBMPR_TKHD_HOOK_VA      0x{pin.libmpr_tkhd_hook_va:08X}u",
+            f"#define LIBMPR_TKHD_RET_VA       0x{pin.libmpr_tkhd_ret_va:08X}u",
+            f'#define LIBMPR_TKHD_PROLOGUE     "{pin.libmpr_tkhd_prologue}"',
+            f"#define LIBMPR_TKHD_PROLOGUE_LEN {len(pin.libmpr_tkhd_prologue) // 2}u",
+            "",
+            "/* Target capabilities & physically verified 6K vertical deltas. */",
+            "#define OG_HAS_6K_PARAMETRIC     1u",
+            "#define OG_HAS_LCD_DESQUEEZE     1u",
+            f"#define OG_TIER_C_DY_NTSC_24P    {ILCE7C_203_TIER_C_DY_NTSC_24P}",
+            f"#define OG_TIER_C_DY_PAL_25P     {ILCE7C_203_TIER_C_DY_PAL_25P}",
+            "",
+            "/* Patch group bitmasks (select one 4K tier cleanly). */",
+            "#define OG_GRP_4K_6K             (1u << 0) /* Tier C: 6K OpenGate (24p 6000x4000 / 25p 6000x3920) */",
+            "#define OG_GRP_4K_5K1            (1u << 1) /* Tier A: 5.1K-Safe (1-site SyncRCCalc tbb[0], 0 FE bytes) */",
+            "#define OG_GRP_HD_M10_CORE       (1u << 2)",
+            "#define OG_GRP_HD_M10_UNCROP     (1u << 3)",
+            "#define OG_GRP_HD_M10_24P_TIME   (1u << 4)",
+            "#define OG_GRP_HD_SYNCRCCALC     (1u << 5)",
+            "#define OG_GRP_HD_M10_25P_TIME   (1u << 6)",
+            "#define OG_GRP_LCD_DESQUEEZE     (1u << 7) /* Display: Rear LCD & EVF 3:2 LiveView desqueeze (3 sites) */",
+            f"#define OG_GRP_ALL               0x{OG_GRP_ALL:04X}u",
+            "",
+            f"#define OG_PATCH_COUNT                 {len(p_entries)}u",
+            f"#define OG_PATCH_COUNT_4K_6K           {cnt_4k_6k}u",
+            f"#define OG_PATCH_COUNT_4K_5K1          {cnt_4k_5k1}u",
+            "#define OG_PATCH_COUNT_HD_M10_CORE     0u",
+            "#define OG_PATCH_COUNT_HD_M10_UNCROP   0u",
+            "#define OG_PATCH_COUNT_HD_M10_24P_TIME 0u",
+            "#define OG_PATCH_COUNT_HD_SYNCRCCALC   0u",
+            "#define OG_PATCH_COUNT_HD_M10_25P_TIME 0u",
+            f"#define OG_PATCH_COUNT_LCD_DESQUEEZE   {cnt_lcd_desq}u",
+            "",
+            "#ifndef __ASSEMBLER__",
+            "#include <stdint.h>",
+            "",
+            "typedef struct {",
+            "    uint32_t pa;",
+            "    uint32_t stock;",
+            "    uint32_t extra;      /* target scalar when kind == 0 (CONST) */",
+            "    uint8_t  width;      /* 1, 2, or 4 bytes */",
+            "    uint8_t  optional;   /* 1 for runtime .bss slots */",
+            "    uint8_t  kind;       /* OG_KIND_* parametric formula id (0..13) */",
+            "    uint8_t  group_mask; /* bitmask of OG_GRP_* flags */",
+            "} og_patch_entry_t;",
+            "",
+            "#ifndef OG_PATCH_TABLE_DECL",
+            '#define OG_PATCH_TABLE_DECL __attribute__((visibility("default"), aligned(8))) const og_patch_entry_t OG_PATCHES[OG_PATCH_COUNT]',
+            "#endif",
+            "",
+            "OG_PATCH_TABLE_DECL = {",
+        ]
+        for e in p_entries:
+            st_s = _format_scalar_hex(e.stock, e.width)
+            ex_s = _format_scalar_hex(e.extra, e.width) if e.kind == OG_KIND_CONST else "0x00000000u"
+            grp_s = _format_group_mask_expr(e.group_mask)
+            safe_note = e.note.replace("*/", "* /")
+            lines.append(
+                f"    {{0x{e.pa:08x}u, {st_s:>11s}, {ex_s:>11s}, {e.width}u, {e.optional}u, {e.kind:2d}u, (uint8_t)({grp_s})}}, /* {safe_note} */"
+            )
+        lines.extend(
+            [
+                "};",
+                "",
+                "#endif /* !__ASSEMBLER__ */",
+                "#endif /* OG_GENERATED_TABLES_H */",
+                "",
+            ]
+        )
+        header = "\n".join(lines)
+        if out_path is not None:
+            out_path = Path(out_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(header, encoding="utf-8", newline="\n")
+        return header
+
     entries = build_unified_entries(
         target,
         include_bss=include_bss,

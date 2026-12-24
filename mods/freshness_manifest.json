@@ -145,15 +145,59 @@
     },
     {
       "mod_path": "mods/ilce_7c_203/EShutterSpeed.mod",
-      "mod_sha256": "8cf131387245527c37b5fbddc1290c0c2f1d7b7babbadefc16cdc383c04b2ce6",
+      "mod_sha256": "21ce1e61f7aa6811d7ad2472abee1b460e5bc84e06efaf45df0ea40a2688703c",
       "sources": {
-        "mods/eshutter_speed/cave_a7c_203.S": "6b2f98cf3afe32739f0efcd2ce7d250a599b504195ba85d12f2325e45f356b32",
-        "mods/eshutter_speed/cave_a7c_203.ld": "2aa8fb49fef89d02595238620e34b0d398c4131fce8fb62671922469f500e3a8",
-        "mods/eshutter_speed/gen_cave_header.py": "8aaac8fa2d3122d95fc52195068f89883be21b2719f76d5d68382e0b1385adc1",
-        "mods/eshutter_speed/eshutter_speed.c": "db2f871cd7c9a83013e2b7f4215d4909d2ed7e10c5542e1a4add4ae7d6c0765c",
-        "mods/eshutter_speed/build_wsl.sh": "9b51954043f6766f721d32ee62fb5a054de25532a2bae747ee042d2faf7cae90"
+        "mods/eshutter_speed/cave_a7c_203.S": "e704c8de73abc4ee5485086e98131115caf80e7f55bbf0890638b2fd30564389",
+        "mods/eshutter_speed/cave_a7c_203.ld": "02bc8f5411b3715385efc79f866e5e9f7c84879715ac79c9b6dee791a25b232e",
+        "mods/eshutter_speed/gen_cave_header.py": "0b4e3ceb7a2828dd4c6e42022722cefc13dbbcc41915f89584566ceed64c8500",
+        "mods/eshutter_speed/eshutter_speed.c": "a25921d653a032902b78f9d424e2128abeb5788cad48c7db24a8c9d3b3883c9c",
+        "mods/eshutter_speed/build_wsl.sh": "a876311f42a817fc13c06648be57a54d8d4eaf0d483031d0d272a224821cd7cd"
       },
       "rebuild_cmd": "bash mods/eshutter_speed/build_wsl.sh /tmp/eshutter_build --install"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/OpenGate.mod",
+      "mod_sha256": "9bb29377701e5448c7b74253a0a7ba869d5cbcaa1aecf443a8ea15c00c6ff5d6",
+      "sources": {
+        "mods/opengate_v3/opengate_v3.c": "74d440ac75ebafd215ca526d7512de4eea40677ec7e3bdbbc37c7092e6c26e04",
+        "mods/opengate_v3/opengate_v3_trampoline.S": "63b05226e11b07e6844ec06d4ed1952e1cd30af8b9c66b55fafe9d97dc68f3b6",
+        "mods/opengate_v3/generated_tables_ilce_7c_203_tierc.h": "8d9cc5cc9f31bb66f5d8bed7a0bbabb77f68f8f64cec62ecdad6ad72857453b2",
+        "mods/opengate_v3/build_v2_wsl.sh": "b8acdd2dd309532e222c690f8023240ffbb8e3ca123a3f3cf057ca5f128d163b"
+      },
+      "rebuild_cmd": "bash mods/opengate_v3/build_v2_wsl.sh artifacts/tests/og-v3-a7c203-tierc-prod --target ilce_7c_203_tierc"
+    },
+    {
+      "mod_path": "mods/opengate_v3/OpenGate.mod",
+      "mod_sha256": "d75325fd856d03377e1e06f4c33ad138a4aa8953a4ed710583b3834d8846acdd",
+      "sources": {
+        "mods/opengate_v3/opengate_v3.c": "74d440ac75ebafd215ca526d7512de4eea40677ec7e3bdbbc37c7092e6c26e04",
+        "mods/opengate_v3/opengate_v3_trampoline.S": "63b05226e11b07e6844ec06d4ed1952e1cd30af8b9c66b55fafe9d97dc68f3b6",
+        "mods/opengate_v3/generated_tables_ilce_6400.h": "4340ef147efbe7871f613efb4588adbf43990e220510b9403651211a396505a2",
+        "mods/opengate_v3/build_v2_wsl.sh": "b8acdd2dd309532e222c690f8023240ffbb8e3ca123a3f3cf057ca5f128d163b"
+      },
+      "rebuild_cmd": "bash mods/opengate_v3/build_v2_wsl.sh artifacts/tests/og-v3-build --target ilce_6400"
+    },
+    {
+      "mod_path": "mods/prism_link/PrismLink.mod",
+      "mod_sha256": "7395029dc7d47ea996f8f433a0f60adbb86df6092dfd3916a1414ddb7463439a",
+      "sources": {
+        "mods/prism_link/prism_link.c": "70c8232688a78add1751f05d163073a4afff1aeaf251e1ee4d03809f65862d84",
+        "mods/prism_link/prism_link.h": "e3e601e05b7a2ca4a277bd29303b7b1b2983a187bc6c44a6480a1605129eed5",
+        "mods/prism_link/prism_link_hooks.S": "87dce5360354d8d0d900825d6bf928e0f76f305cb93ba61a3548c3f24c0abb70",
+        "mods/prism_link/build_macos.sh": "9bdbab5bf7a4d69618e4781f14dc9f98e58a2a79f193c5262c22d81ef5e5365a"
+      },
+      "rebuild_cmd": "bash mods/prism_link/build_macos.sh artifacts/tests/prism-link-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/PrismLink.mod",
+      "mod_sha256": "7395029dc7d47ea996f8f433a0f60adbb86df6092dfd3916a1414ddb7463439a",
+      "sources": {
+        "mods/prism_link/prism_link.c": "70c8232688a78add1751f05d163073a4afff1aeaf251e1ee4d03809f65862d84",
+        "mods/prism_link/prism_link.h": "e3e601e05b7a2ca4a277bd29303b7b1b2983a187bc6c44a6480a1605129eed5",
+        "mods/prism_link/prism_link_hooks.S": "87dce5360354d8d0d900825d6bf928e0f76f305cb93ba61a3548c3f24c0abb70",
+        "mods/prism_link/build_macos.sh": "9bdbab5bf7a4d69618e4781f14dc9f98e58a2a79f193c5262c22d81ef5e5365a"
+      },
+      "rebuild_cmd": "bash mods/prism_link/build_macos.sh artifacts/tests/prism-link-build"
     }
   ]
 }

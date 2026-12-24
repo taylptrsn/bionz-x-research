@@ -9,18 +9,17 @@ import sys
 
 CAVE_VA = 0x635C6600
 CAVE_PA = 0x035C6600
-CAVE_SIZE = 0x200
+CAVE_SIZE = 0x280
 CAVE_WORDS = CAVE_SIZE // 4
 ES_MAGIC = 0x32535345  # "ESS2"
-CAVE_VERSION = 0x00000002
+CAVE_VERSION = 0x00000004
 DEFAULT_TV = 0x00001D00
 
-IDX_SLOT0 = 116     # 0x1D0
-IDX_SLOT1 = 120     # 0x1E0
-IDX_VAR_CTRL = 124  # 0x1F0
-IDX_VERSION = 125   # 0x1F4
-IDX_MAGIC = 126     # 0x1F8
-IDX_TV_MAX = 127    # 0x1FC
+IDX_VAR_US_Q8 = 155  # 0x26C
+IDX_VAR_TV_Q8 = 156  # 0x270
+IDX_VERSION = 157    # 0x274
+IDX_MAGIC = 158      # 0x278
+IDX_TV_MAX = 159     # 0x27C
 
 # (name, kind, va, stock_word, prev_word, next_word, target_sym)
 HOOK_SITES = [
@@ -35,6 +34,11 @@ HOOK_SITES = [
     ("SITE9_VAR_TV_SEC", "bl", 0x63B9FAB8, 0x0044F8AD, 0x920D0A38, 0xFF42F7FF, "stub_var_tv_secondary"),
     ("SITE10_VAR_DELTA1", "bl", 0x63E26BC8, 0xFFF1F7FF, 0x0246F8B0, 0xF8B4B190, "stub_var_fast_delta"),
     ("SITE11_VAR_DELTA2", "b.w", 0x63E26C68, 0x4604B5F8, 0x477002B4, 0x4616460D, "stub_var_fast_delta2"),
+    ("SITE12_EE_SOLVE", "b.w", 0x63BD5B14, 0x47F0E92D, 0x000006C0, 0x4F384698, "stub_var_ee_svr_shr"),
+    ("SITE13_EE_DELTA", "b.w", 0x63E2C824, 0x43F8E92D, 0xBD08E9C6, 0xF8934605, "stub_var_ee_delta"),
+    ("SITE14_EE_TV32_6FA4", "bl", 0x63BD6FA4, 0xF81EF7D2, 0x6EAA10DC, 0x0344F8C7, "stub_var_ee_tv32"),
+    ("SITE15_EE_TV32_78D4", "bl", 0x63BD78D4, 0xFB86F7D1, 0x0B02F836, 0x02E8F107, "stub_var_ee_tv32"),
+    ("SITE16_EE_TV32_4828", "bl", 0x63BE4828, 0xFBDCF7C4, 0x007AF8B5, 0x6E6B686A, "stub_var_ee_tv32"),
 ]
 
 
@@ -121,8 +125,10 @@ def main() -> int:
         raise SystemExit(f"Expected {CAVE_SIZE} B cave binary, got {len(cave)} B")
 
     words = list(struct.unpack(f"<{CAVE_WORDS}I", cave))
-    if words[IDX_VAR_CTRL] != 0:
-        raise SystemExit(f"Cave var_ctrl mismatch at word[{IDX_VAR_CTRL}]: 0x{words[IDX_VAR_CTRL]:08x}")
+    if words[IDX_VAR_US_Q8] != 0:
+        raise SystemExit(f"Cave var_us_q8 mismatch at word[{IDX_VAR_US_Q8}]: 0x{words[IDX_VAR_US_Q8]:08x}")
+    if words[IDX_VAR_TV_Q8] != 0:
+        raise SystemExit(f"Cave var_tv_q8 mismatch at word[{IDX_VAR_TV_Q8}]: 0x{words[IDX_VAR_TV_Q8]:08x}")
     if words[IDX_VERSION] != CAVE_VERSION:
         raise SystemExit(f"Cave version mismatch at word[{IDX_VERSION}]: 0x{words[IDX_VERSION]:08x}")
     if words[IDX_MAGIC] != ES_MAGIC:
@@ -160,10 +166,9 @@ def main() -> int:
         "",
         f"#define ES_CAVE_PA           0x{CAVE_PA:08X}u",
         f"#define ES_CAVE_WORDS_COUNT  {CAVE_WORDS}u",
-        f"#define ES_CAVE_CODE_WORDS   {IDX_SLOT0}u",
-        f"#define ES_CAVE_IDX_SLOT0    {IDX_SLOT0}u",
-        f"#define ES_CAVE_IDX_SLOT1    {IDX_SLOT1}u",
-        f"#define ES_CAVE_IDX_VAR_CTRL {IDX_VAR_CTRL}u",
+        f"#define ES_CAVE_CODE_WORDS   {IDX_VAR_US_Q8}u",
+        f"#define ES_CAVE_IDX_VAR_US_Q8 {IDX_VAR_US_Q8}u",
+        f"#define ES_CAVE_IDX_VAR_TV_Q8 {IDX_VAR_TV_Q8}u",
         f"#define ES_CAVE_IDX_VERSION  {IDX_VERSION}u",
         f"#define ES_CAVE_IDX_MAGIC    {IDX_MAGIC}u",
         f"#define ES_CAVE_IDX_TV_MAX   {IDX_TV_MAX}u",

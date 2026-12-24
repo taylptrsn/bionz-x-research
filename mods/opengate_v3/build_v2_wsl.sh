@@ -48,7 +48,7 @@ elif [ "$TARGET" = "ilce_7c_203_tierc" ]; then
   RELOC_LAYOUT="tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
   EXPECT_SMNU=2
   SMNU_ARGS=(
-    --submenu-item "4K Gate:0:5.1K OpenGate|6K Full (Exp)|OFF"
+    --submenu-item "4K Gate:0:5.1K OpenGate|6K 24p (NTSC)|6K 25p (PAL)|OFF"
     --submenu-item "3/2 DAR:0:Auto (3/2)|OFF (16/9)"
   )
 elif [ "$TARGET" = "ilce_7c_203" ]; then

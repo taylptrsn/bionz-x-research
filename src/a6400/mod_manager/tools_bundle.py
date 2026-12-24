@@ -326,7 +326,15 @@ def configure_libusb_backend() -> dict[str, object]:
     ]
     if os.name == "nt":
         pmca_deps.extend((("win32file", "pywin32"), ("comtypes", "comtypes")))
-    missing_pmca = [pkg for mod, pkg in pmca_deps if importlib.util.find_spec(mod) is None]
+    def _mod_present(mod_name: str) -> bool:
+        if mod_name in sys.modules:
+            return True
+        try:
+            return importlib.util.find_spec(mod_name) is not None
+        except ValueError:
+            return False
+
+    missing_pmca = [pkg for mod, pkg in pmca_deps if not _mod_present(mod)]
     missing.extend(missing_pmca)
     if missing_pmca and not detail:
         detail = "Missing PMCA runtime package(s): " + ", ".join(missing_pmca)

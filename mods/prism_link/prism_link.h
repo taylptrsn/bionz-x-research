@@ -122,7 +122,7 @@
 #define PL_DBG_BIN_TMP_ALT   "/tmp_bt/usb_debugd.elf"
 #define PL_DBG_BIN_PRISM     "/tmp_bt/prism_usb_debugd.elf"
 #define PL_DBG_ALLOW_FLAG    "/tmp_bt/prism/allow_dbg"
-#define PL_MAX_OSD_MAPS      8u
+#define PL_MAX_OSD_MAPS      16u
 #define PL_DBG_NODE          "/dev/usb/usb_extcmd"
 #define PL_SHOT_RAM_PATH     "/tmp_bt/prism/shot.ppm"
 #define PL_SHOT_RAM_TMP      "/tmp_bt/prism/shot.ppm.tmp"
@@ -154,8 +154,10 @@
 
 /* ARM Linux syscall constants */
 #define PL_O_NONBLOCK        0x800
+#define PL_O_WR_TRUNC        0x201
 #define PL_O_WR_CREAT_TRUNC  0x241
 #define PL_O_WR_CREAT_APP    0x441
+#define PL_O_SYNC            0x101000
 #define PL_CLONE_VM          0x00000100u
 #define PL_CLONE_FS          0x00000200u
 #define PL_CLONE_FILES       0x00000400u
@@ -163,6 +165,7 @@
 #define PL_CLONE_VFORK       0x00004000u
 #define PL_CLONE_THREAD      0x00010000u
 #define PL_CLONE_SYSVSEM     0x00040000u
+#define PL_SIGBUS            7
 #define PL_SIGCHLD           17u
 #define PL_SIGTERM           15
 #define PL_WNOHANG           1
@@ -316,6 +319,8 @@ typedef struct {
     volatile uint32_t usb_apply_pending; /* 0=idle, 1=pcremote, 2=msc, 3=stock */
     uint32_t shot_armed_ms;
     volatile uint32_t plu0_errs;
+    uint32_t last_tmp_free_kb;
+    uint32_t shot_ppf_ticks;
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");
@@ -362,6 +367,32 @@ static inline int pl_nanosleep(uint32_t sec, uint32_t nsec) {
     uint32_t rem[2] = { 0, 0 };
     return pl_sc2(162, (int)req, (int)rem);
 }
+static inline int pl_fork(void) {
+    register int r0 __asm__("r0") = 0;
+    register int r7 __asm__("r7") = 2; /* __NR_fork */
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r7) : "memory");
+    return r0;
+}
+static inline int pl_rt_sigaction(int sig, const void *act, void *oldact, uint32_t sigsetsize) {
+    return pl_sc4(174, sig, (int)act, (int)oldact, (int)sigsetsize);
+}
+static inline int pl_statfs64(const char *path, uint32_t sz, void *buf) {
+    return ml_sc3(266, (int)path, (int)sz, (int)buf);
+}
+static inline int pl_ftruncate(int fd, uint32_t len) {
+    return pl_sc2(93, fd, (int)len);
+}
+static inline uint32_t pl_mmap_ro_sync(int fd, uint32_t len, uint32_t pgoff) {
+    register int r0 __asm__("r0") = 0;
+    register int r1 __asm__("r1") = (int)((len + 0xfffu) & ~0xfffu);
+    register int r2 __asm__("r2") = 1; /* PROT_READ */
+    register int r3 __asm__("r3") = 1; /* MAP_SHARED */
+    register int r4 __asm__("r4") = fd;
+    register int r5 __asm__("r5") = (int)pgoff;
+    register int r7 __asm__("r7") = 192; /* mmap2 */
+    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r7) : "memory");
+    return (uint32_t)r0 >= 0xfffff000u ? 0u : (uint32_t)r0;
+}
 static inline uint32_t pl_mmap_rw(uint32_t len) {
     register int r0 __asm__("r0") = 0;
     register int r1 __asm__("r1") = (int)((len + 0xfffu) & ~0xfffu);
@@ -387,6 +418,7 @@ extern int pl_bkup_read_wrap(int key, void *out);
 extern int pl_bkup_write_wrap(int key, const void *in);
 extern uint32_t pl_get_bkup_read_wrap(void);
 extern uint32_t pl_get_bkup_write_wrap(void);
+extern uint32_t pl_get_sigbus_handler(void);
 extern uint32_t pl_self_base(void);
 extern PrismLinkState *pl_get_bss_ptr(void);
 

@@ -29,6 +29,8 @@ if str(ROOT) not in sys.path:
 from tools.research.camlink.gates import (
     check_core_gate,
     check_mod_allowed,
+    check_mod_preflight,
+    check_tmp_free_kb,
     mod_requirements,
     prepare_mod_bytes,
     resolve_mod_dependencies,
@@ -60,12 +62,14 @@ from tools.research.camlink.usb_host import (
     detect_sony_usb as _detect_sony_usb,
     host_lock as _host_lock,
     infer_target_for_usb_pid,
+    is_usb_permission_error as _is_usb_permission_error,
     known_msc_pids,
     known_pc_remote_pids,
     reclaim_macos_ptp as _reclaim_macos_ptp,
     resolve_body_usb_pids,
     temporary_msc_winusb_swap as _temporary_msc_winusb_swap,
     unmount_sony_disks_macos as _cl_unmount_sony_disks,
+    usb_permission_hint as _usb_permission_hint,
     wait_for_usb_mode as _wait_for_usb_mode,
 )
 
@@ -809,7 +813,12 @@ def _open_senser(msc_pid: int | None):
     # avoid doing a redundant double diskutil unmount pass on macOS.
     from tools.native_camera.mlv2.flash_ram_fast import SenserSession
 
-    return SenserSession(msc_pid=msc_pid)
+    try:
+        return SenserSession(msc_pid=msc_pid)
+    except Exception as exc:
+        if _is_usb_permission_error(exc):
+            raise PermissionError(f"{_usb_permission_hint()} ({exc})") from exc
+        raise
 
 
 def _senser_read_bytes(sess: Any, remote: str) -> tuple[int, bytes]:
@@ -979,7 +988,7 @@ def _ensure_ptp_mode(ptp_pid: int | None, *, wait_s: float = 20.0, quiet: bool =
                         print("Note: Prism Link status.json not present; run `prism_link stage` first.", file=sys.stderr, flush=True)
                     return ptp_pid
                 try:
-                    rep_sw = _senser_cmd(sess_m, ["usb pcremote apply"], wait_s=0.4)
+                    rep_sw = _senser_cmd(sess_m, ["usb pcremote apply"], wait_s=1.5)
                     ok_sw, rc_sw, hint_sw = parse_cmd_reply(rep_sw)
                     if not ok_sw and rc_sw.startswith("ERR_") and rc_sw not in ("ERR_TIMEOUT", "ERR_STALE_SEQ"):
                         if not quiet:
@@ -1069,6 +1078,18 @@ def _default_autoboot_jit() -> Path | None:
     return p if p.is_file() else None
 
 
+def _default_guard_pair(msc_pid: int | None) -> tuple[Path, Path] | None:
+    if msc_pid not in (None, resolve_body_usb_pids("ilce_7c").get("msc")):
+        return None
+    guard = ROOT / "artifacts" / "tests" / "prism-link-probe" / "mlv2-a7c203" / "mlv2_guard_arm"
+    req_p2 = ROOT / "artifacts" / "tests" / "prism-link-phase2" / "mlv2-a7c203" / "mlv2.req"
+    req_p1 = ROOT / "artifacts" / "tests" / "prism-link-probe" / "mlv2-a7c203" / "mlv2.req"
+    req = req_p2 if req_p2.is_file() else req_p1
+    if guard.is_file() and req.is_file():
+        return (guard, req)
+    return None
+
+
 def _ptp_open_with_reclaim(pid: int | None = None):
     from tools.research.filmsim_auto_eval import _reopen_ptp_no_close
 
@@ -1083,15 +1104,15 @@ def _ptp_open_with_reclaim(pid: int | None = None):
             last_exc = exc
             ctx = getattr(exc, "__context__", None)
             err_hit = (
-                getattr(exc, "errno", None) == 13
-                or getattr(ctx, "errno", None) == 13
-                or "Access denied" in str(exc)
-                or "Access denied" in str(ctx)
+                _is_usb_permission_error(exc)
+                or (ctx is not None and _is_usb_permission_error(ctx))
                 or type(exc).__name__ == "GenericUsbException"
             )
             if attempt == 0 and sys.platform == "darwin" and err_hit:
                 _reclaim_macos_ptp()
                 continue
+            if _is_usb_permission_error(exc) or (ctx is not None and _is_usb_permission_error(ctx)):
+                raise PermissionError(f"{_usb_permission_hint()} ({exc})") from exc
             raise
     assert last_exc is not None
     raise last_exc
@@ -1224,6 +1245,244 @@ def _dispatch_senser_line(sess: Any, ln: str, *, wait_s: float = 1.5) -> dict[st
     return rec
 
 
+def _parse_read_got_total(reply: str) -> tuple[int, int] | None:
+    """Parse ``<seq> OK read <got>/<total>`` (returns None if legacy reply)."""
+    m = re.search(r"\bread\s+(\d+)/(\d+)\b", reply)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def classify_boot_state(
+    core_bytes: bytes | None,
+    has_status: bool,
+    loader_log: bytes | str = b"",
+) -> str:
+    """Classify camera boot state before staging: LEGACY_CORE, POST_MENU_LOADED, or PRE_MENU_FRESH."""
+    if core_bytes is not None and len(core_bytes) == 21900:
+        return "LEGACY_CORE"
+    if has_status:
+        return "POST_MENU_LOADED"
+    log_txt = loader_log.decode("utf-8", errors="replace") if isinstance(loader_log, (bytes, bytearray)) else str(loader_log)
+    if "oril_id" in log_txt or "mod_on" in log_txt:
+        return "POST_MENU_LOADED"
+    return "PRE_MENU_FRESH"
+
+
+def filter_props_writable(decoded: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Filter Sony 0x9209 property descriptors to currently writable entries."""
+    out: dict[int, dict[str, Any]] = {}
+    for code, desc in decoded.items():
+        if int(desc.get("enabled", 0)) == 1 and not (int(desc.get("access", 0)) & 0x80):
+            out[code] = desc
+    return out
+
+
+def diff_props(before: dict[str, Any], after: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Compute property changes between two JSON property snapshots."""
+    changes: dict[str, dict[str, Any]] = {}
+    for k in sorted(set(before.keys()) | set(after.keys())):
+        bv = before.get(k)
+        av = after.get(k)
+        if bv != av:
+            changes[k] = {"before": bv, "after": av}
+    return changes
+
+
+def decode_phys_ring(data: bytes, fmt: str = "u32") -> dict[str, Any]:
+    """Decode a bounded physical ring/register dump (<=256 B) as u32 words or SELG header."""
+    words = [
+        struct.unpack_from("<I", data, off)[0]
+        for off in range(0, len(data) - (len(data) % 4), 4)
+    ]
+    out: dict[str, Any] = {
+        "fmt": fmt,
+        "len": len(data),
+        "words": [f"0x{w:08x}" for w in words],
+    }
+    if fmt == "selg" and len(data) >= 16:
+        out["magic"] = data[:4].decode("ascii", errors="replace")
+        out["header"] = [f"0x{w:08x}" for w in words[:4]]
+        out["entries"] = [f"0x{w:08x}" for w in words[4:]]
+    return out
+
+
+def analyze_liveview_burst(frames: list[bytes], *, elapsed_s: float = 0.0, check_seams: bool = False) -> dict[str, Any]:
+    """Analyze a burst of live-view JPEG frames for cadence, uniqueness, MAE, and optional seams."""
+    hashes = [hashlib.sha256(f).hexdigest() for f in frames]
+    unique = len(set(hashes))
+    report: dict[str, Any] = {
+        "frames": len(frames),
+        "unique_frames": unique,
+        "elapsed_s": round(elapsed_s, 3),
+        "unique_fps": round(unique / elapsed_s, 2) if elapsed_s > 0 else 0.0,
+    }
+    if not frames:
+        return report
+    try:
+        import io
+        from PIL import Image
+
+        imgs = []
+        for f in frames:
+            try:
+                imgs.append(Image.open(io.BytesIO(f)).convert("RGB"))
+            except Exception:
+                return report
+        if len(imgs) >= 2:
+            maes: list[float] = []
+            for a, b in zip(imgs[:-1], imgs[1:]):
+                if a.size != b.size:
+                    continue
+                pa = a.resize((160, 120)).tobytes()
+                pb = b.resize((160, 120)).tobytes()
+                maes.append(sum(abs(x - y) for x, y in zip(pa, pb)) / float(len(pa)))
+            if maes:
+                report["mean_mae"] = round(sum(maes) / len(maes), 2)
+                report["max_mae"] = round(max(maes), 2)
+        if check_seams:
+            im = imgs[-1].resize((160, 120))
+            w, h = im.size
+            px = im.load()
+            mid_x = w // 2
+            seam_diff = sum(
+                abs(px[mid_x - 1, y][c] - px[mid_x, y][c]) for y in range(h) for c in range(3)
+            ) / float(h * 3)
+            top_rgb = [
+                sum(px[x, y][c] for x in range(w) for y in range(h * 3 // 4)) / float(w * (h * 3 // 4))
+                for c in range(3)
+            ]
+            bot_rgb = [
+                sum(px[x, y][c] for x in range(w) for y in range(h * 3 // 4, h)) / float(w * (h - h * 3 // 4))
+                for c in range(3)
+            ]
+            bot_shift = sum(abs(top_rgb[c] - bot_rgb[c]) for c in range(3)) / 3.0
+            report["seam_mid_x_diff"] = round(seam_diff, 2)
+            report["bottom_band_shift"] = round(bot_shift, 2)
+            report["seam_warning"] = seam_diff > 28.0 or bot_shift > 35.0
+    except ImportError:
+        if check_seams:
+            report["seam_warning"] = None
+            report["seam_note"] = "Pillow not installed; skipped pixel seam analysis."
+    return report
+
+
+def run_sweep_plan(
+    sess_p: PtpLinkSession,
+    plan: dict[str, Any],
+    *,
+    out_dir: Path | None = None,
+    state_file: Path | None = None,
+    auto_menu: bool = True,
+) -> dict[str, Any]:
+    """Execute a declarative sweep plan over one persistent session with checkpoints and rollback."""
+    steps = list(plan.get("steps") or [])
+    baseline = sess_p.get_status()
+    base_pid = baseline.get("pid")
+    base_up = baseline.get("uptime_ms")
+    base_hud = int(baseline.get("hud_mode", 0))
+    base_mods: list[dict[str, Any]] = []
+    try:
+        r_m = sess_p.ui_cmd("mods", auto_menu=auto_menu, wait_s=1.0)
+        if parse_cmd_reply(r_m)[0]:
+            txt_m = sess_p.read_channel(PL_CH_MODS).decode("utf-8", errors="replace").strip()
+            if txt_m:
+                base_mods = list(json.loads(txt_m).get("mods", []))
+    except Exception:
+        base_mods = []
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    receipts: list[dict[str, Any]] = []
+    aborted = False
+    abort_reason = ""
+    try:
+        for idx, step in enumerate(steps):
+            st_now = sess_p.get_status()
+            if (base_pid is not None and st_now.get("pid") != base_pid) or (
+                base_up is not None and st_now.get("uptime_ms") is not None and st_now["uptime_ms"] < base_up
+            ):
+                aborted = True
+                abort_reason = "warm_reboot_detected"
+                break
+            base_up = st_now.get("uptime_ms", base_up)
+            if state_file is not None:
+                check_warm_reboot(st_now, state_file)
+            label = str(step.get("label") or f"step_{idx:02d}")
+            action = str(step.get("cmd") or step.get("action") or "")
+            t0 = time.monotonic()
+            rec: dict[str, Any] = {"index": idx, "label": label, "action": action, "ts_utc": utc_now_iso()}
+            try:
+                if action == "sleep":
+                    time.sleep(float(step.get("seconds", 0.5)))
+                    rec["ok"] = True
+                elif action == "liveview":
+                    jpg = sess_p.get_liveview_jpeg_retry(
+                        wait_s=float(step.get("wait_s", 2.0)),
+                        retry=int(step.get("retry", 2)),
+                    )
+                    rec["ok"] = jpg is not None
+                    if jpg is not None and out_dir is not None:
+                        p = out_dir / f"{idx:02d}_{label}.jpg"
+                        atomic_write_bytes(p, jpg)
+                        rec["saved"] = str(p)
+                        rec["sha256"] = hashlib.sha256(jpg).hexdigest()
+                elif action == "shot":
+                    buf = sess_p.capture_shot_buf(wait_s=float(step.get("wait_s", 2.0)))
+                    rec["ok"] = bool(buf)
+                    rec["bytes"] = len(buf)
+                elif action == "phys-peek":
+                    pa = int(str(step["pa"]), 0)
+                    ln = int(step.get("len", 4))
+                    w = int(step.get("width", 4))
+                    ok_p, lvl, rsn = check_phys_peek_policy(pa, ln, go_ahead=bool(step.get("go_ahead", False)))
+                    if not ok_p:
+                        raise PermissionError(f"policy_denied({lvl}): {rsn}")
+                    blob = sess_p.phys_peek(pa, ln, width=w)
+                    rec["ok"] = True
+                    rec["hex"] = blob.hex()
+                else:
+                    res = _dispatch_session_line(sess_p, action, auto_menu=auto_menu, wait_s=float(step.get("wait_s", 1.5)))
+                    rec.update(res)
+            except Exception as exc:
+                rec["ok"] = False
+                rec["error"] = f"{type(exc).__name__}: {exc}"
+            rec["elapsed_ms"] = round((time.monotonic() - t0) * 1000.0, 2)
+            receipts.append(rec)
+            if out_dir is not None:
+                write_receipt(out_dir / f"{idx:02d}_{label}.json", rec)
+            if not rec.get("ok") and step.get("fail_fast"):
+                aborted = True
+                abort_reason = f"step_{idx}_failed"
+                break
+    finally:
+        # Guaranteed rollback of HUD and baseline mod submenu/enabled states.
+        try:
+            sess_p.cmd([f"hud {['off', 'corner', 'full'][min(2, max(0, base_hud))]}"], wait_s=1.0)
+        except Exception:
+            pass
+        for bm in base_mods:
+            nm = str(bm.get("name", "")).strip()
+            if not nm or nm == "Prism Link (Dev)":
+                continue
+            try:
+                sess_p.ui_cmd(f"mod-{'on' if bm.get('on') else 'off'} {nm}", auto_menu=auto_menu, wait_s=1.0)
+                for si, sv in enumerate(bm.get("subs", [])):
+                    sess_p.ui_cmd(f"mod-set {nm} {si} {sv}", auto_menu=auto_menu, wait_s=1.0)
+            except Exception:
+                pass
+    summary = {
+        "ok": (not aborted) and all(r.get("ok") for r in receipts),
+        "aborted": aborted,
+        "abort_reason": abort_reason,
+        "steps_run": len(receipts),
+        "steps_total": len(steps),
+        "receipts": receipts,
+    }
+    if out_dir is not None:
+        write_receipt(out_dir / "sweep_summary.json", summary)
+    return summary
+
+
 def _dispatch_session_line(
     sess_p: PtpLinkSession,
     ln: str,
@@ -1239,7 +1498,57 @@ def _dispatch_session_line(
     wire_ln = "status" if brief else ln
     data_out: Any = None
     try:
-        if verb == "key":
+        if verb == "sleep":
+            dur = float(toks[1]) if len(toks) > 1 else 0.5
+            time.sleep(max(0.0, dur))
+            ok_s, rc_s, hint_s, rep_s = True, "OK", None, f"slept {dur:.3f}s"
+        elif verb == "liveview":
+            jpg = sess_p.get_liveview_jpeg_retry(wait_s=wait_s, retry=2)
+            if jpg is None:
+                ok_s, rc_s, hint_s, rep_s = False, "ERR_NO_FRAME", "No live-view JPEG frame returned.", "ERR no_frame"
+            else:
+                out_p = Path(toks[toks.index("--out") + 1]) if "--out" in toks and toks.index("--out") + 1 < len(toks) else None
+                if out_p is not None:
+                    atomic_write_bytes(out_p, jpg)
+                ok_s, rc_s, hint_s, rep_s = True, "OK", None, f"liveview {len(jpg)} B"
+                data_out = {"bytes": len(jpg), "sha256": hashlib.sha256(jpg).hexdigest(), "saved": str(out_p) if out_p else None}
+        elif verb == "props":
+            ss = sess_p.sony_settings()
+            snap = ss.refresh()
+            ok_s, rc_s, hint_s, rep_s = True, "OK", None, f"props {len(snap)}"
+            data_out = snap
+        elif verb == "prop-set":
+            if len(toks) < 3:
+                raise ValueError("prop-set requires <name> <value>")
+            ss = sess_p.sony_settings()
+            ss.apply(toks[1], int(toks[2], 0))
+            ok_s, rc_s, hint_s, rep_s = True, "OK", None, f"prop-set {toks[1]}={toks[2]}"
+        elif verb == "push":
+            if len(toks) < 2:
+                raise ValueError("push requires <mod_path>")
+            res_p = sess_p.push_mod(Path(toks[1]), auto_menu=auto_menu)
+            ok_s, rc_s, hint_s = parse_cmd_reply(res_p)
+            rep_s = res_p.strip()
+        elif verb == "shot" and "--buf" in toks[1:]:
+            buf = sess_p.capture_shot_buf(wait_s=wait_s)
+            out_p = Path(toks[toks.index("--out") + 1]) if "--out" in toks and toks.index("--out") + 1 < len(toks) else None
+            if out_p is not None:
+                atomic_write_bytes(out_p, buf)
+            ok_s, rc_s, hint_s, rep_s = True, "OK", None, f"shot_buf {len(buf)} B"
+            data_out = {"bytes": len(buf), "saved": str(out_p) if out_p else None}
+        elif verb == "phys-peek":
+            if len(toks) < 3:
+                raise ValueError("phys-peek requires <pa_hex> <len> [width]")
+            pa_s = int(toks[1], 0)
+            ln_s = int(toks[2], 0)
+            w_s = int(toks[3], 0) if len(toks) > 3 else 4
+            ok_pol, lvl, rsn = check_phys_peek_policy(pa_s, ln_s, go_ahead=("--go-ahead" in toks))
+            if not ok_pol:
+                raise PermissionError(f"PHYS_PEEK_DENIED level={lvl}: {rsn}")
+            blob = sess_p.phys_peek(pa_s, ln_s, width=w_s)
+            ok_s, rc_s, hint_s, rep_s = True, "OK", None, f"phys_peek {len(blob)}"
+            data_out = blob.hex()
+        elif verb == "key":
             if len(toks) < 2:
                 raise ValueError(f"key requires a button name ({', '.join(sorted(PTP_KEYS))})")
             rc_k = sess_p.press_key(toks[1], count=int(toks[2]) if len(toks) > 2 else 1)
@@ -1261,6 +1570,8 @@ def _dispatch_session_line(
                 else:
                     chan, kind = _CHAN_BY_CMD[verb]
                     raw = sess_p.read_channel(chan)
+                    if verb == "read" and "--out" in toks and toks.index("--out") + 1 < len(toks):
+                        atomic_write_bytes(Path(toks[toks.index("--out") + 1]), raw)
                     if kind == "json":
                         txt = raw.decode("utf-8", errors="replace").strip()
                         parsed = json.loads(txt) if txt else None
@@ -1269,7 +1580,7 @@ def _dispatch_session_line(
                         data_out = raw.hex()
                     else:
                         data_out = raw.decode("utf-8", errors="replace")
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, PermissionError) as exc:
         ok_s, rc_s, hint_s, rep_s = False, type(exc).__name__, str(exc), f"ERR {exc}"
     ms_s = round((time.monotonic() - t0) * 1000.0, 2)
     rec: dict[str, Any] = {"cmd": ln, "ok": ok_s, "rc": rc_s, "reply": rep_s, "elapsed_ms": ms_s}
@@ -1488,6 +1799,71 @@ class PtpLinkSession:
             raise RuntimeError(f"read failed ({rc}): {hint or res.strip()}")
         return self.read_channel(PL_CH_READ)
 
+    def read_file_chunked(
+        self,
+        path: str,
+        *,
+        offset: int = 0,
+        max_bytes: int | None = None,
+        chunk_size: int = 65536,
+    ) -> tuple[bytes, int]:
+        """Read an allowlisted file across multiple 64 KiB chunks using ``read <got>/<total>``."""
+        buf = bytearray()
+        cur = max(0, offset)
+        total = cur
+        while True:
+            want = chunk_size
+            if max_bytes is not None:
+                rem = max_bytes - len(buf)
+                if rem <= 0:
+                    break
+                want = min(want, rem)
+            res = self.cmd([f"read {path} {cur} {want}"], wait_s=1.5)
+            ok, rc, hint = parse_cmd_reply(res)
+            if not ok:
+                raise RuntimeError(f"read failed ({rc}): {hint or res.strip()}")
+            chunk = self.read_channel(PL_CH_READ)
+            gt = _parse_read_got_total(res)
+            if gt is not None:
+                _got, total = gt
+            else:
+                total = cur + len(chunk)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            cur += len(chunk)
+            if cur >= total or len(chunk) < want:
+                break
+        return bytes(buf), total
+
+    def phys_peek(self, pa: int, length: int, *, width: int = 4) -> bytes:
+        """E0647-safe PC-Remote-native physical read (single 4 KiB page, <=256 B)."""
+        res = self.cmd([f"phys-peek {pa:#x} {length} {width}"], wait_s=2.0)
+        ok, rc, hint = parse_cmd_reply(res)
+        if not ok:
+            raise RuntimeError(f"phys-peek failed ({rc}): {hint or res.strip()}")
+        return self.read_channel(PL_CH_READ)
+
+    def truncate_log(self, path: str) -> str:
+        """Truncate an allowlisted flat ``/tmp_bt/{mods,prism}/*.log`` file."""
+        res = self.cmd([f"truncate {path}"], wait_s=1.0)
+        ok, rc, hint = parse_cmd_reply(res)
+        if not ok:
+            raise RuntimeError(f"truncate failed ({rc}): {hint or res.strip()}")
+        return res
+
+    def get_liveview_jpeg_retry(self, *, wait_s: float = 0.0, retry: int = 0) -> bytes | None:
+        """Fetch a live-view JPEG with optional backoff retries after mode/mod transitions."""
+        attempts = max(1, int(retry) + 1)
+        deadline = time.monotonic() + max(0.0, float(wait_s))
+        for i in range(attempts):
+            jpg = self.get_liveview_jpeg()
+            if jpg is not None:
+                return jpg
+            if i + 1 < attempts and (wait_s <= 0.0 or time.monotonic() < deadline):
+                time.sleep(min(0.4, max(0.1, wait_s / max(1, attempts))))
+        return None
+
     def cmd(self, lines: list[str], *, wait_s: float = 2.0) -> str:
         seq = _next_seq()
         rc = self._write_d2fe(encode_ptp_cmd_write(lines, seq=seq))
@@ -1608,8 +1984,11 @@ class PtpLinkSession:
         resolve_deps: bool = True,
         allow_old_core: bool = False,
         core_bytes: bytes | None = None,
+        if_changed: bool = False,
+        unload_first: bool = False,
+        no_reload: bool = False,
     ) -> str:
-        check_mod_allowed(mod_path)
+        check_mod_preflight(mod_path, strict_align8=strict_align8)
         if resolve_deps:
             all_paths, _auto_deps = resolve_mod_dependencies([mod_path], target_id=target, deps_first=True)
         else:
@@ -1626,7 +2005,9 @@ class PtpLinkSession:
                         self.cmd(["status"], wait_s=1.0)
                         raw_st = self.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace").strip()
                         if raw_st:
-                            live_bus_caps = int(json.loads(raw_st).get("bus_caps", 0))
+                            st_obj = json.loads(raw_st)
+                            live_bus_caps = int(st_obj.get("bus_caps", 0))
+                            check_tmp_free_kb(st_obj.get("tmp_free_kb"), p.stat().st_size)
                     if live_bus_caps == 0:
                         raise RuntimeError(
                             f"{p.name} requires BUS1 support, but live status reports bus_caps=0 "
@@ -1634,6 +2015,19 @@ class PtpLinkSession:
                         )
             mod_bytes, _info = prepare_mod_bytes(p, auto_on=auto_on, strict_align8=strict_align8)
             want_sha = hashlib.sha256(mod_bytes).hexdigest()
+            if if_changed:
+                try:
+                    existing, _tot = self.read_file_chunked(f"/tmp_bt/mods/{p.name}", max_bytes=_PLU0_MAX_BYTES)
+                    if existing and hashlib.sha256(existing).hexdigest() == want_sha:
+                        last_res = f"0 OK unchanged {p.name}"
+                        continue
+                except Exception:
+                    pass
+            if unload_first:
+                try:
+                    self.ui_cmd(f"mod-off {p.name}", auto_menu=auto_menu, wait_s=1.0)
+                except Exception:
+                    pass
             self.upload_named_file(p.name, mod_bytes, is_uxc=False, chunk_sz=chunk_sz)
             if verify_readback:
                 r_res = self.cmd([f"read /tmp_bt/mods/{p.name} 0 {_PLU0_MAX_BYTES}"], wait_s=1.0)
@@ -1646,6 +2040,9 @@ class PtpLinkSession:
                         f"PLU0 readback SHA-256 mismatch for {p.name} (got {got}, want {want_sha[:12]}); "
                         f"re-run `prism_link push {p}` (or remove /tmp_bt/mods/{p.name} over Senser) before reloading."
                     )
+            if no_reload:
+                last_res = f"0 OK uploaded_no_reload {p.name}"
+                continue
             # Snapshot pre-reload result so unchanged stale reload.result isn't mistaken for a fresh pass.
             pre_rr = ""
             try:
@@ -1687,7 +2084,7 @@ class PtpLinkSession:
                     want_mod_name = ""
                 if want_mod_name:
                     try:
-                        r_mc = self.ui_cmd(["mods"], auto_menu=auto_menu)
+                        r_mc = self.ui_cmd("mods", auto_menu=auto_menu)
                         if parse_cmd_reply(r_mc)[0]:
                             time.sleep(0.25)
                             mj = json.loads(self.read_channel(PL_CH_MODS).decode("utf-8", errors="replace"))
@@ -1859,6 +2256,7 @@ def main(argv: list[str] | None = None) -> int:
     global_parent.add_argument("--qemu-socket", type=Path, default=argparse.SUPPRESS, help="QEMU DWC3 AF_UNIX socket for PC Remote PTP parity")
     global_parent.add_argument("--no-auto-menu", action="store_true", default=argparse.SUPPRESS, help="Do not auto-pulse MENU (0xD2F1) for UI commands over PTP")
     global_parent.add_argument("--no-auto-usb-switch", action="store_true", default=argparse.SUPPRESS, help="Disable automatic USB mode switching (PC Remote <-> MSC)")
+    global_parent.add_argument("--allow-usb-switch", action="store_true", default=argparse.SUPPRESS, help="Explicitly permit switching PC Remote <-> MSC when required (e.g. phys-peek)")
     global_parent.add_argument("--no-driver-swap", action="store_true", default=argparse.SUPPRESS, help="Disable Windows USBSTOR->WinUSB swap for Senser operations")
     global_parent.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit pure structured JSON on stdout")
     global_parent.add_argument("-q", "--quiet", action="store_true", default=argparse.SUPPRESS, help="Suppress non-essential status lines on stderr")
@@ -1875,6 +2273,7 @@ def main(argv: list[str] | None = None) -> int:
         "qemu_socket": None,
         "no_auto_menu": False,
         "no_auto_usb_switch": False,
+        "allow_usb_switch": False,
         "no_driver_swap": False,
         "json": False,
         "quiet": False,
@@ -1917,6 +2316,11 @@ def main(argv: list[str] | None = None) -> int:
     p_sh.add_argument("--wait-s", type=float, default=1.5, help="Per-command reply wait seconds (default: 1.5)")
     p_props = _add_sub("props", help="Read Sony PC Remote camera properties via 0x9209")
     p_props.add_argument("--all", action="store_true", dest="all_props", help="Include all decoded descriptors")
+    p_props.add_argument("--writable", action="store_true", help="Filter to currently writable descriptors")
+    p_props.add_argument("--diff", type=Path, default=None, dest="diff_file", help="Diff against a saved JSON snapshot")
+    p_props.add_argument("--save", type=Path, default=None, dest="save_file", help="Save snapshot JSON to path")
+    p_wdc = _add_sub("wait-dial-cycle", help="Poll 0x500E until physical mode dial leaves and returns to initial mode")
+    p_wdc.add_argument("--timeout-s", type=float, default=30.0)
     p_pset = _add_sub("prop-set", help="Set a Sony PC Remote camera property by name and integer value")
     p_pset.add_argument("name")
     p_pset.add_argument("value", type=lambda x: int(x, 0))
@@ -1929,6 +2333,9 @@ def main(argv: list[str] | None = None) -> int:
     p_push.add_argument("--target", dest="watch_target", default=None, help="Target id for build/dep resolution")
     p_push.add_argument("--allow-old-core", action="store_true", help="Downgrade core capability gate to a warning")
     p_push.add_argument("--strict-align8", action="store_true", help="Require SMOD code_size to be 8-byte aligned")
+    p_push.add_argument("--if-changed", action="store_true", help="Skip upload if remote SHA-256 already matches")
+    p_push.add_argument("--unload-first", action="store_true", help="Disable sibling mod before overwriting and reloading")
+    p_push.add_argument("--no-reload", action="store_true", help="Upload and verify readback without reloading")
     p_push.add_argument("--wifi", default=None, help="Push mod via Wi-Fi TCP listener (<ip>[:<port>])")
     p_push.add_argument("--watch", action="store_true", help="Watch source directory, rebuild with build_mod.py, and push")
     p_push.add_argument("--watch-src", type=Path, default=None, help="Directory to watch (default: mod parent)")
@@ -2022,6 +2429,22 @@ def main(argv: list[str] | None = None) -> int:
     p_stage = _add_sub("stage", help="Stage core.bin + PrismLink.mod over Senser and optionally hop to PC Remote")
     p_stage.add_argument("--core", type=Path, default=None, help="Path to core.bin (auto-detected per body)")
     p_stage.add_argument("--mod", type=Path, default=ROOT / "mods" / "prism_link" / "PrismLink.mod", help="Path to PrismLink.mod")
+    p_stage.add_argument("--extra-mod", type=Path, action="append", default=[], help="Additional .mod file to stage in the same Senser session (repeatable)")
+    p_reb = _add_sub("rebootstrap", help="Alias for staging core + PrismLink.mod (+ optional --extra-mod) and hopping to PC Remote")
+    p_reb.add_argument("--core", type=Path, default=None)
+    p_reb.add_argument("--mod", type=Path, default=ROOT / "mods" / "prism_link" / "PrismLink.mod")
+    p_reb.add_argument("--extra-mod", type=Path, action="append", default=[])
+    p_reb.add_argument("--target", default=None)
+    p_reb.add_argument("--allow-old-core", action="store_true")
+    p_reb.add_argument("--strict-align8", action="store_true")
+    p_reb.add_argument("--stage-debugger", type=Path, default=None)
+    p_reb.add_argument("--no-stage-debugger", action="store_true")
+    p_reb.add_argument("--usb-switch-bin", type=Path, default=None)
+    p_reb.add_argument("--autoboot-jit", type=Path, default=None)
+    p_reb.add_argument("--manual-menu", action="store_true")
+    p_reb.add_argument("--no-hop", action="store_true")
+    p_reb.add_argument("--wait-s", type=float, default=25.0)
+    p_reb.add_argument("--receipt", type=Path, default=None)
     p_stage.add_argument("--target", default=None, help="Target id for core gate remediation messages")
     p_stage.add_argument("--allow-old-core", action="store_true", help="Downgrade core capability gate to a warning")
     p_stage.add_argument("--strict-align8", action="store_true", help="Require SMOD code_size to be 8-byte aligned")
@@ -2043,10 +2466,23 @@ def main(argv: list[str] | None = None) -> int:
     p_logs_g.add_argument("--mod", dest="mod_log", default=None, help="Read /tmp_bt/mods/<file>")
     p_logs_g.add_argument("--dmesg", action="store_true", help="Read kernel dmesg via prism_usb_debugd")
     p_logs.add_argument("--tail", type=int, default=None, help="Keep only last N lines")
+    p_logs.add_argument("--offset", type=int, default=0, help="Start byte offset for chunked reads")
+    p_logs.add_argument("--since-bookmark", type=Path, default=None, help="Read bytes after saved offset bookmark file and update it")
     p_logs.add_argument("--grep", default=None, help="Case-insensitive regex filter")
+    p_trunc = _add_sub("truncate", help="Truncate an allowlisted flat /tmp_bt/{mods,prism}/*.log file")
+    p_trunc.add_argument("path")
     _add_sub("recover", help="Send PTP 0x9282 SonyReqReconnect to force camera back to MSC")
     p_lv = _add_sub("liveview", help="Fetch a PC Remote live-view JPEG frame")
     p_lv.add_argument("--out", type=Path, default=None)
+    p_lv.add_argument("--wait-s", type=float, default=0.0, help="Retry window in seconds if no frame arrives yet")
+    p_lv.add_argument("--retry", type=int, default=0, help="Number of retries on empty live-view response")
+    p_lv.add_argument("--burst", type=int, default=1, help="Capture N consecutive frames and report cadence/MAE")
+    p_lv.add_argument("--interval-ms", type=int, default=0, help="Delay between burst frames in ms")
+    p_lv.add_argument("--out-dir", type=Path, default=None, help="Directory to save burst frames")
+    p_lv.add_argument("--check-seams", action="store_true", help="Run seam/bottom-band color-shift heuristic on last frame")
+    p_rec = _add_sub("record", help="Start/stop Movie recording via 0xD2C8 for --duration seconds")
+    p_rec.add_argument("--duration", type=float, default=2.0)
+    p_rec.add_argument("--pull-latest", type=Path, default=None, dest="pull_latest_dir")
     p_comp = _add_sub("composite", help="Composite 640x480 OSD shot --buf over PC Remote live-view JPEG")
     p_comp.add_argument("--out", type=Path, default=None)
     p_shoot = _add_sub("shoot", help="Trigger shutter S1/S2 over PC Remote PTP")
@@ -2059,7 +2495,33 @@ def main(argv: list[str] | None = None) -> int:
     p_pp = _add_sub("phys-peek", help="Policy-gated single-page /dev/mem read (E0647, <=256 B)")
     p_pp.add_argument("pa")
     p_pp.add_argument("length", type=int)
+    p_pp.add_argument("--width", type=int, choices=[1, 2, 4], default=4)
     p_pp.add_argument("--go-ahead", action="store_true")
+    p_pd = _add_sub("phys-diff", help="Diff two policy-gated single-page physical reads")
+    p_pd.add_argument("pa")
+    p_pd.add_argument("length", type=int)
+    p_pd.add_argument("--width", type=int, choices=[1, 2, 4], default=4)
+    p_pd.add_argument("--wait", type=float, default=1.0)
+    p_pd.add_argument("--baseline", type=Path, default=None)
+    p_pd.add_argument("--go-ahead", action="store_true")
+    p_pw = _add_sub("phys-watch", help="Poll a policy-gated single-page physical range and print changed words")
+    p_pw.add_argument("pa")
+    p_pw.add_argument("length", type=int)
+    p_pw.add_argument("--width", type=int, choices=[1, 2, 4], default=4)
+    p_pw.add_argument("--interval-ms", type=int, default=250)
+    p_pw.add_argument("--count", type=int, default=5)
+    p_pw.add_argument("--go-ahead", action="store_true")
+    p_rd = _add_sub("reg-dump", help="Read a JSON profile of policy-gated single-page physical registers")
+    p_rd.add_argument("--profile", type=Path, required=True)
+    p_rd.add_argument("--go-ahead", action="store_true")
+    p_pr = _add_sub("phys-ring", help="Read and decode a bounded physical ring/SELG descriptor (<=256 B)")
+    p_pr.add_argument("pa")
+    p_pr.add_argument("length", type=int)
+    p_pr.add_argument("--format", choices=["u32", "selg"], default="u32")
+    p_pr.add_argument("--go-ahead", action="store_true")
+    p_swp = _add_sub("sweep", help="Run a declarative sweep plan JSON over one persistent session with rollback")
+    p_swp.add_argument("plan", type=Path)
+    p_swp.add_argument("--out-dir", type=Path, default=None)
     p_uxc = _add_sub("uxc-push", help="Upload a .uxc/.uxd file to /tmp_bt/mods/uxc/ via PLU0 or Senser")
     p_uxc.add_argument("uxc_path", type=Path)
     p_lb = _add_sub("lcc-bank", help="Upload a binary LCC bank file via Wi-Fi TCP listener")
@@ -2087,6 +2549,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
+    if args.command == "rebootstrap":
+        args.command = "stage"
     if args.command == "selftest" and args.mode == "unicorn":
         return _cmd_selftest_unicorn()
     if args.command == "selftest" and args.mode == "qemu":
@@ -2099,7 +2563,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dbg_socket:
         dbg_kwargs["socket_path"] = args.dbg_socket
 
-    if args.command == "phys-peek":
+    if args.command == "phys-peek" and not args.ptp and args.qemu_socket is None and args.ptp_pid is None:
         pa = int(args.pa, 0)
         ok, level, reason = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
         if not ok:
@@ -2136,6 +2600,22 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": True, "pa": f"{pa:#x}", "len": len(data), "level": level, "hex": data.hex()}, indent=2))
         else:
             print(data.hex())
+        return 0
+    if args.command == "phys-peek" and args.ptp and args.allow_usb_switch:
+        # Explicit opt-in to drop PC Remote and read via MSC/ro_page.
+        pa = int(args.pa, 0)
+        ok, level, reason = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
+        if not ok:
+            print(f"PHYS_PEEK_DENIED level={level} pa={pa:#x} len={args.length}: {reason}", file=sys.stderr)
+            return 2
+        _ensure_msc_mode(
+            args.msc_pid, start_debugger=True, quiet=args.quiet,
+            dbg_host=args.dbg_host, dbg_port=args.dbg_port, dbg_socket=args.dbg_socket,
+        )
+        from tools.ro_page import read_page
+
+        data = read_page(pa & ~0xFFF, pa & 0xFFF, args.length, go_ahead=args.go_ahead, transport="auto", **dbg_kwargs)
+        print(json.dumps({"ok": True, "pa": f"{pa:#x}", "len": len(data), "level": level, "hex": data.hex()}, indent=2) if args.json else data.hex())
         return 0
     if args.command == "logs" and args.dmesg:
         # Dispatch before opening SenserSession (which drops MSC/extcmd debugger access).
@@ -2403,12 +2883,149 @@ def main(argv: list[str] | None = None) -> int:
                 if args.command == "props":
                     ss = sess_p.sony_settings()
                     snap = ss.refresh()
-                    if args.all_props:
-                        decoded = {f"{k:#06x}": v.__dict__ if hasattr(v, "__dict__") else v for k, v in ss.decoded_properties().items()}
-                        print(json.dumps(decoded, indent=2, default=str))
+                    if args.save_file is not None:
+                        atomic_write_text(args.save_file, json.dumps(snap, indent=2) + "\n")
+                    if args.diff_file is not None:
+                        before = json.loads(args.diff_file.read_text(encoding="utf-8"))
+                        print(json.dumps(diff_props(before, snap), indent=2))
+                    elif args.all_props or args.writable:
+                        if args.writable:
+                            raw_props = filter_props_writable(ss.properties)
+                            print(json.dumps({f"{k:#06x}": v for k, v in raw_props.items()}, indent=2, default=str))
+                        else:
+                            props_map = ss.decoded_properties()
+                            decoded = {f"{k:#06x}": v.__dict__ if hasattr(v, "__dict__") else v for k, v in props_map.items()}
+                            print(json.dumps(decoded, indent=2, default=str))
                     else:
                         print(json.dumps(snap, indent=2))
                     return 0
+                if args.command == "wait-dial-cycle":
+                    ss = sess_p.sony_settings()
+                    ss.refresh()
+                    init_mode = ss.properties.get(0x500E, {}).get("current")
+                    deadline = time.monotonic() + max(1.0, float(args.timeout_s))
+                    left = False
+                    while time.monotonic() < deadline:
+                        time.sleep(0.25)
+                        ss.refresh()
+                        cur_mode = ss.properties.get(0x500E, {}).get("current")
+                        if not left and cur_mode != init_mode:
+                            left = True
+                        elif left and cur_mode == init_mode:
+                            print(json.dumps({"ok": True, "mode": init_mode}) if args.json else f"DIAL_CYCLE_OK mode={init_mode}")
+                            return 0
+                    print(json.dumps({"ok": False, "error": "timeout", "initial_mode": init_mode, "left": left}) if args.json else "Timed out waiting for dial cycle.", file=(sys.stdout if args.json else sys.stderr))
+                    return 1
+                if args.command == "phys-peek":
+                    pa = int(args.pa, 0)
+                    ok_p, level_p, reason_p = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
+                    if not ok_p:
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "policy_denied", "level": level_p, "pa": f"{pa:#x}", "len": args.length, "reason": reason_p}, indent=2))
+                        else:
+                            print(f"PHYS_PEEK_DENIED level={level_p} pa={pa:#x} len={args.length}: {reason_p}", file=sys.stderr)
+                        return 2
+                    data_p = sess_p.phys_peek(pa, args.length, width=args.width)
+                    if args.json:
+                        print(json.dumps({"ok": True, "transport": "ptp", "pa": f"{pa:#x}", "len": len(data_p), "width": args.width, "level": level_p, "hex": data_p.hex()}, indent=2))
+                    else:
+                        print(data_p.hex())
+                    return 0
+                if args.command == "phys-diff":
+                    pa = int(args.pa, 0)
+                    ok_p, level_p, reason_p = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
+                    if not ok_p:
+                        print(f"PHYS_PEEK_DENIED level={level_p}: {reason_p}", file=sys.stderr)
+                        return 2
+                    if args.baseline is not None:
+                        base_b = bytes.fromhex(json.loads(args.baseline.read_text(encoding="utf-8"))["hex"])
+                    else:
+                        base_b = sess_p.phys_peek(pa, args.length, width=args.width)
+                        time.sleep(max(0.0, args.wait))
+                    cur_b = sess_p.phys_peek(pa, args.length, width=args.width)
+                    diffs = [
+                        {"off": f"+{i:#x}", "pa": f"{pa + i:#x}", "before": f"{base_b[i]:02x}", "after": f"{cur_b[i]:02x}"}
+                        for i in range(min(len(base_b), len(cur_b)))
+                        if base_b[i] != cur_b[i]
+                    ]
+                    print(json.dumps({"ok": True, "pa": f"{pa:#x}", "changed": len(diffs), "diffs": diffs}, indent=2))
+                    return 0
+                if args.command == "phys-watch":
+                    pa = int(args.pa, 0)
+                    ok_p, level_p, reason_p = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
+                    if not ok_p:
+                        print(f"PHYS_PEEK_DENIED level={level_p}: {reason_p}", file=sys.stderr)
+                        return 2
+                    prev_b: bytes | None = None
+                    events_w: list[dict[str, Any]] = []
+                    for i in range(max(1, args.count)):
+                        cur_b = sess_p.phys_peek(pa, args.length, width=args.width)
+                        if prev_b is not None and cur_b != prev_b:
+                            ch = [
+                                {"off": f"+{o:#x}", "before": f"{prev_b[o]:02x}", "after": f"{cur_b[o]:02x}"}
+                                for o in range(min(len(prev_b), len(cur_b))) if prev_b[o] != cur_b[o]
+                            ]
+                            ev_w = {"poll": i, "ts_utc": utc_now_iso(), "changes": ch}
+                            events_w.append(ev_w)
+                            if not args.json:
+                                print(json.dumps(ev_w), flush=True)
+                        prev_b = cur_b
+                        if i + 1 < args.count:
+                            time.sleep(max(0.05, args.interval_ms / 1000.0))
+                    if args.json:
+                        print(json.dumps({"ok": True, "pa": f"{pa:#x}", "polls": args.count, "events": events_w}, indent=2))
+                    return 0
+                if args.command == "reg-dump":
+                    prof = json.loads(args.profile.read_text(encoding="utf-8"))
+                    entries_r = list(prof.get("registers", prof) if isinstance(prof, dict) else prof)
+                    out_r: list[dict[str, Any]] = []
+                    for ent in entries_r:
+                        pa_r = int(str(ent["pa"]), 0)
+                        ln_r = int(ent.get("len", 4))
+                        w_r = int(ent.get("width", 4))
+                        ok_r, lvl_r, rsn_r = check_phys_peek_policy(pa_r, ln_r, go_ahead=args.go_ahead)
+                        if not ok_r:
+                            out_r.append({"name": ent.get("name", f"{pa_r:#x}"), "pa": f"{pa_r:#x}", "ok": False, "error": f"policy_denied({lvl_r}): {rsn_r}"})
+                            continue
+                        b_r = sess_p.phys_peek(pa_r, ln_r, width=w_r)
+                        out_r.append({"name": ent.get("name", f"{pa_r:#x}"), "pa": f"{pa_r:#x}", "ok": True, "hex": b_r.hex()})
+                    print(json.dumps({"ok": all(e["ok"] for e in out_r), "registers": out_r}, indent=2))
+                    return 0 if all(e["ok"] for e in out_r) else 2
+                if args.command == "phys-ring":
+                    pa = int(args.pa, 0)
+                    ok_p, level_p, reason_p = check_phys_peek_policy(pa, args.length, go_ahead=args.go_ahead)
+                    if not ok_p:
+                        print(f"PHYS_PEEK_DENIED level={level_p}: {reason_p}", file=sys.stderr)
+                        return 2
+                    blob_r = sess_p.phys_peek(pa, args.length, width=4)
+                    print(json.dumps({"ok": True, "pa": f"{pa:#x}", **decode_phys_ring(blob_r, args.format)}, indent=2))
+                    return 0
+                if args.command == "truncate":
+                    return _emit_reply_or_err(sess_p.truncate_log(args.path), json_mode=args.json, quiet=args.quiet)
+                if args.command == "sweep":
+                    plan_obj = json.loads(args.plan.read_text(encoding="utf-8"))
+                    rep_sw = run_sweep_plan(sess_p, plan_obj, out_dir=args.out_dir, state_file=args.state_file, auto_menu=auto_menu)
+                    print(json.dumps(rep_sw, indent=2))
+                    return 0 if rep_sw["ok"] else 1
+                if args.command == "record":
+                    rc1 = sess_p._set_prop_u8(0xD2C8, 2)
+                    rc2 = sess_p._set_prop_u8(0xD2C8, 1)
+                    time.sleep(max(0.2, float(args.duration)))
+                    rc3 = sess_p._set_prop_u8(0xD2C8, 2)
+                    rc4 = sess_p._set_prop_u8(0xD2C8, 1)
+                    ok_rec = all(r == PTP_RC_OK for r in (rc1, rc2, rc3, rc4))
+                    rec_out: dict[str, Any] = {"ok": ok_rec, "duration_s": args.duration, "start": [f"{rc1:#x}", f"{rc2:#x}"], "stop": [f"{rc3:#x}", f"{rc4:#x}"]}
+                    if ok_rec and args.pull_latest_dir is not None:
+                        objs_r = sess_p.list_still_objects()
+                        if objs_r:
+                            h_r, nm_r, _sz_r = objs_r[-1]
+                            rc_o, blob_o = sess_p.get_object(h_r)
+                            if int(rc_o) == PTP_RC_OK and blob_o:
+                                p_o = args.pull_latest_dir / (nm_r or f"clip_{h_r:08x}.mp4")
+                                atomic_write_bytes(p_o, blob_o)
+                                rec_out["saved"] = str(p_o)
+                    print(json.dumps(rec_out, indent=2) if args.json else f"RECORD ok={ok_rec} duration={args.duration}s")
+                    return 0 if ok_rec else 1
                 if args.command == "prop-set":
                     ss = sess_p.sony_settings()
                     ss.apply(args.name, args.value)
@@ -2516,6 +3133,9 @@ def main(argv: list[str] | None = None) -> int:
                             target=eff_target,
                             allow_old_core=args.allow_old_core,
                             core_bytes=core_bytes_p,
+                            if_changed=args.if_changed,
+                            unload_first=args.unload_first,
+                            no_reload=args.no_reload,
                         )
                     rec_dig: str | None = None
                     if args.receipt is not None:
@@ -2576,33 +3196,45 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"UXC_PUSHED name={safe_name} bytes={len(raw_uxc)} sha256={want_sha}")
                     return 0
                 if args.command == "logs":
+                    bm_off = 0
+                    if args.since_bookmark is not None and args.since_bookmark.is_file():
+                        try:
+                            bm_off = int(args.since_bookmark.read_text(encoding="utf-8").strip() or "0")
+                        except ValueError:
+                            bm_off = 0
+                    start_off = max(int(args.offset or 0), bm_off)
                     if args.mod_log:
                         safe_log = validate_safe_rel_filename(args.mod_log, suffixes=(".log", ".txt", ".json"))
-                        rep_l = sess_p.cmd([f"read /tmp_bt/mods/{safe_log} 0 65536"], wait_s=1.0)
-                        ok_l, _rc_l, hint_l = parse_cmd_reply(rep_l)
-                        if not args.quiet or not ok_l:
-                            print(rep_l.strip(), file=sys.stderr)
-                            if not ok_l and hint_l:
-                                print(f"HINT: {hint_l}", file=sys.stderr)
-                        if not ok_l:
+                        try:
+                            raw_log, total_sz = sess_p.read_file_chunked(
+                                f"/tmp_bt/mods/{safe_log}",
+                                offset=start_off,
+                            )
+                        except RuntimeError as exc:
+                            print(str(exc), file=sys.stderr)
                             return 1
-                        raw_log = sess_p.read_channel(PL_CH_READ)
                     else:
-                        seek_off = 0
-                        if args.tail is not None and not args.grep:
+                        seek_off = start_off
+                        if args.tail is not None and not args.grep and start_off == 0:
                             try:
                                 total_sz = sess_p.get_channel_size(PL_CH_LOADER_LOG)
                                 seek_off = max(0, total_sz - max(4096, args.tail * 256))
                             except Exception:
-                                seek_off = 0
+                                total_sz = 0
+                        else:
+                            total_sz = 0
                         raw_log = sess_p.read_channel(PL_CH_LOADER_LOG, offset=seek_off)
+                        if total_sz == 0:
+                            total_sz = seek_off + len(raw_log)
+                    if args.since_bookmark is not None:
+                        atomic_write_text(args.since_bookmark, f"{max(start_off, total_sz)}\n")
                     if args.json:
                         txt_out = (
                             _filter_text_lines(raw_log.decode("utf-8", errors="replace"), tail=args.tail, grep=args.grep)
                             if (args.tail is not None or args.grep)
                             else raw_log.decode("utf-8", errors="replace")
                         )
-                        print(json.dumps({"ok": True, "source": args.mod_log or "mod_loader.log", "text": txt_out}, indent=2))
+                        print(json.dumps({"ok": True, "source": args.mod_log or "mod_loader.log", "offset": start_off, "total": total_sz, "text": txt_out}, indent=2))
                     elif args.tail is not None or args.grep:
                         txt_log = _filter_text_lines(
                             raw_log.decode("utf-8", errors="replace"), tail=args.tail, grep=args.grep
@@ -2612,10 +3244,30 @@ def main(argv: list[str] | None = None) -> int:
                         sys.stdout.buffer.write(raw_log)
                     return 0
                 if args.command == "liveview":
-                    jpeg = sess_p.get_liveview_jpeg()
+                    if args.burst and args.burst > 1:
+                        frames: list[bytes] = []
+                        t0_b = time.monotonic()
+                        for bi in range(args.burst):
+                            jpg_b = sess_p.get_liveview_jpeg_retry(wait_s=args.wait_s, retry=args.retry)
+                            if jpg_b is not None:
+                                frames.append(jpg_b)
+                                if args.out_dir is not None:
+                                    atomic_write_bytes(args.out_dir / f"frame_{bi:03d}.jpg", jpg_b)
+                            if bi + 1 < args.burst and args.interval_ms > 0:
+                                time.sleep(args.interval_ms / 1000.0)
+                        rep_lv = analyze_liveview_burst(frames, elapsed_s=time.monotonic() - t0_b, check_seams=args.check_seams)
+                        print(json.dumps({"ok": bool(frames), **rep_lv}, indent=2))
+                        return 0 if frames else 1
+                    jpeg = sess_p.get_liveview_jpeg_retry(wait_s=args.wait_s, retry=args.retry)
                     if jpeg is None:
                         print("No live-view JPEG frame returned.", file=sys.stderr)
                         return 1
+                    if args.check_seams:
+                        rep_lv = analyze_liveview_burst([jpeg], check_seams=True)
+                        if args.out is not None:
+                            atomic_write_bytes(args.out, jpeg)
+                        print(json.dumps({"ok": True, "bytes": len(jpeg), "saved": str(args.out) if args.out else None, **rep_lv}, indent=2))
+                        return 0
                     return _emit_binary_or_save(jpeg, args.out, "jpeg", json_mode=args.json)
                 if args.command == "composite":
                     jpeg = sess_p.get_liveview_jpeg()
@@ -3323,6 +3975,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.json:
                     print(json.dumps({"ok": True, "va": f"{va:#x}", "length": args.length, "samples": samples_ws}, indent=2))
                 return 0
+            if args.command == "truncate":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"truncate {args.path}"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)
             if args.command == "read":
                 rep_rd = _senser_cmd(sess, [f"read {args.path} {args.offset} {args.length}"])
                 ok_rd, _rc_rd, hint_rd = parse_cmd_reply(rep_rd)
@@ -3514,8 +4168,19 @@ def main(argv: list[str] | None = None) -> int:
                 rep_us = ""
                 interrupted_s = False
                 if args.apply:
+                    st_ok_u, raw_st_u = _senser_read_bytes(sess, PL_STATUS)
+                    if st_ok_u != 0 or not raw_st_u:
+                        msg_u = (
+                            "PrismLink status.json not present; press MENU once on camera "
+                            "or run `prism_link stage` first."
+                        )
+                        if args.json:
+                            print(json.dumps({"ok": False, "error": "prism_link_not_ready", "detail": msg_u}, indent=2))
+                        else:
+                            print(f"Error: {msg_u}", file=sys.stderr)
+                        return 1
                     try:
-                        rep_us = _senser_cmd(sess, [line], wait_s=0.4)
+                        rep_us = _senser_cmd(sess, [line], wait_s=1.5)
                     except Exception as exc:
                         interrupted_s = True
                         if not args.quiet:
@@ -3613,6 +4278,21 @@ def main(argv: list[str] | None = None) -> int:
                         _senser_write_verified(sess, mod_dst, mod_bytes, args.mod.name)
                     else:
                         skipped.append(args.mod.name)
+                    for extra_p in (args.extra_mod or []):
+                        ex_bytes, _ex_info = prepare_mod_bytes(extra_p, auto_on=True, strict_align8=args.strict_align8)
+                        ex_sha = hashlib.sha256(ex_bytes).hexdigest()
+                        ex_dst = f"/tmp_bt/mods/{extra_p.name}"
+                        prev_ex_sha: str | None = None
+                        try:
+                            st_pe, raw_pe = _senser_read_bytes(sess, ex_dst)
+                            if st_pe == 0 and raw_pe:
+                                prev_ex_sha = hashlib.sha256(raw_pe).hexdigest()
+                        except Exception:
+                            prev_ex_sha = None
+                        if prev_ex_sha != ex_sha:
+                            _senser_write_verified(sess, ex_dst, ex_bytes, extra_p.name)
+                        else:
+                            skipped.append(extra_p.name)
                     dbg_stage_bin = args.stage_debugger
                     if dbg_stage_bin is None and not args.no_stage_debugger:
                         dbg_stage_bin = _default_debugger_bin()
@@ -3657,6 +4337,13 @@ def main(argv: list[str] | None = None) -> int:
                         print(json.dumps({"ok": True, "core": core_path.name, "core_sha256": core_sha, "mod": args.mod.name, "mod_sha256": mod_sha, "skipped": skipped, "hopped": False}, indent=2))
                     return 0
                 st_pre, raw_pre_st = _senser_read_bytes(sess, PL_STATUS)
+                try:
+                    _, raw_pre_log = _senser_read_bytes(sess, "/tmp_bt/mods/mod_loader.log")
+                except Exception:
+                    raw_pre_log = b""
+                boot_cls = classify_boot_state(core_bytes, st_pre == 0 and bool(raw_pre_st), raw_pre_log)
+                if not args.json and not args.quiet:
+                    print(f"BOOT_STATE {boot_cls}", file=sys.stderr)
                 if st_pre == 0 and raw_pre_st:
                     try:
                         if check_warm_reboot(json.loads(raw_pre_st.decode("utf-8", errors="replace")), args.state_file) and not args.quiet:
@@ -3694,6 +4381,32 @@ def main(argv: list[str] | None = None) -> int:
                             mode_tag = "touchless_a2"
                         else:
                             assert jit_bin is not None
+                            guard_pair = _default_guard_pair(msc_pid)
+                            if guard_pair is not None:
+                                guard_bin, req_bin = guard_pair
+                                for g_src, g_dst, g_name in (
+                                    (guard_bin, "/tmp_bt/mlv2/mlv2_guard_arm", "mlv2_guard_arm"),
+                                    (req_bin, "/tmp_bt/mlv2/mlv2.req", "mlv2.req"),
+                                ):
+                                    g_bytes = g_src.read_bytes()
+                                    g_sha = hashlib.sha256(g_bytes).hexdigest()
+                                    prev_g_sha: str | None = None
+                                    try:
+                                        st_pg, raw_pg = _senser_read_bytes(sess, g_dst)
+                                        if st_pg == 0 and raw_pg:
+                                            prev_g_sha = hashlib.sha256(raw_pg).hexdigest()
+                                    except Exception:
+                                        prev_g_sha = None
+                                    if prev_g_sha != g_sha:
+                                        _senser_write_verified(sess, g_dst, g_bytes, g_name)
+                            for stale_log in (
+                                "/tmp_bt/mlv2/prism_autoboot.log",
+                                "/tmp_bt/mlv2/prism_guard.log",
+                            ):
+                                try:
+                                    sess.j_delete(senser_path(stale_log))
+                                except Exception:
+                                    pass
                             jit_bytes = jit_bin.read_bytes()
                             from tools.research.camlink.usb_host import is_senser_enospc
 
@@ -3718,7 +4431,48 @@ def main(argv: list[str] | None = None) -> int:
                             if not args.json:
                                 print("Triggered touchless cold-boot (libJit.so a2 auto_boot -> PC Remote)...", flush=True)
                             mode_tag = "touchless_jit_a2"
-                        time.sleep(1.5)
+                        if mode_tag == "touchless_jit_a2":
+                            time.sleep(0.3)
+                            # Single-shot zero-reconnect read so we never race PATH_DISCON at t~2.0s.
+                            try:
+                                sess.j_set_path(senser_path("/tmp_bt/mlv2/prism_autoboot.log"))
+                                ab_ok, ab_raw = sess.jiritsu(0x11, b"\x00\xff\x00", check=False)
+                                if ab_ok == 0 and ab_raw and b"PRISM_AUTOBOOT_ERR" in ab_raw:
+                                    ab_txt = ab_raw.decode("utf-8", errors="replace").strip()
+                                    guard_txt = ""
+                                    try:
+                                        sess.j_set_path(senser_path("/tmp_bt/mlv2/prism_guard.log"))
+                                        g_ok, g_raw = sess.jiritsu(0x11, b"\x00\xff\x00", check=False)
+                                        if g_ok == 0 and g_raw:
+                                            guard_txt = g_raw.decode("utf-8", errors="replace").strip()
+                                    except Exception:
+                                        pass
+                                    if args.json:
+                                        payload_err: dict[str, Any] = {
+                                            "ok": False,
+                                            "error": "autoboot_failed",
+                                            "mode": mode_tag,
+                                            "log": ab_txt,
+                                        }
+                                        if guard_txt:
+                                            payload_err["guard_log"] = guard_txt
+                                        print(json.dumps(payload_err, indent=2))
+                                    else:
+                                        print(f"Touchless cold-boot failed ({ab_txt}).", file=sys.stderr)
+                                        if guard_txt:
+                                            print(f"prism_guard.log:\n{guard_txt}", file=sys.stderr)
+                                        if "install-a2" in ab_txt:
+                                            print(
+                                                "Hint: install-a2 refuses when an AUTO_ON BUS1 mod already hooked "
+                                                "EventManager::push (E2600008 #6). Upgrade boot core.bin to BUS1 v2 "
+                                                "(bus_caps=127) or press MENU once to load PrismLink.",
+                                                file=sys.stderr,
+                                            )
+                                    return 1
+                            except Exception:
+                                pass
+                        else:
+                            time.sleep(1.5)
                         _close_senser_bounded(sess)
                         sess = None
                         ptp_found = _wait_for_usb_mode("ptp", timeout_s=max(args.wait_s, 25.0))
@@ -3784,7 +4538,7 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"Warm stage reload failed: {rr_txt_s}", file=sys.stderr)
                         return 1
                 try:
-                    rep_sw = _senser_cmd(sess, ["usb pcremote apply"], wait_s=0.4)
+                    rep_sw = _senser_cmd(sess, ["usb pcremote apply"], wait_s=1.5)
                     if not args.json and not args.quiet:
                         print(rep_sw.strip())
                 except Exception as exc:

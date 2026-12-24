@@ -280,6 +280,15 @@ class PrismLinkUnicorn:
         self.next_fd = 10
         self.pipe_bufs: dict[int, bytearray] = {}
         self.fail_vfork = False
+        self.in_fork_child = False
+        self.fork_child_exit: int | None = None
+        self.fork_sigbus_handler: int = 0
+        self.fork_parent_regs: dict[int, int] | None = None
+        self.fork_child_fds: set[int] = set()
+        self.phys_pages: dict[int, bytes] = {}
+        self.phys_sigbus_pages: set[int] = set()
+        self.phys_mmap_va = 0x62000000
+        self.munmap_calls: list[tuple[int, int]] = []
         self.renames: list[tuple[str, str]] = []
         self.msg_pool = self.DATA + 0x10000
         self.msg_idx = 0
@@ -532,16 +541,66 @@ class PrismLinkUnicorn:
         a1 = uc.reg_read(A.UC_ARM_REG_R1)
         a2 = uc.reg_read(A.UC_ARM_REG_R2)
         res = 0
+        if nr == 1 and self.in_fork_child:  # _exit inside forked child -> restore parent
+            self.fork_child_exit = a0 & 0xFF
+            self.in_fork_child = False
+            saved_regs, saved_fds, resume_pc, sp_lo, saved_stk = self.fork_parent_regs
+            self.fork_parent_regs = None
+            uc.mem_write(sp_lo, saved_stk)
+            for reg, val in saved_regs.items():
+                uc.reg_write(reg, val)
+            self.fds = saved_fds
+            self._last_fork_pid = 1001
+            self._last_fork_ws = (self.fork_child_exit if self.fork_child_exit is not None else 1) << 8
+            uc.reg_write(A.UC_ARM_REG_R0, self._last_fork_pid)
+            uc.reg_write(A.UC_ARM_REG_PC, resume_pc)
+            return
+        if nr == 2:  # __NR_fork — run child in same emu_start loop, restore parent on _exit
+            saved_regs = {
+                reg: uc.reg_read(reg)
+                for reg in (
+                    A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3,
+                    A.UC_ARM_REG_R4, A.UC_ARM_REG_R5, A.UC_ARM_REG_R6, A.UC_ARM_REG_R7,
+                    A.UC_ARM_REG_R8, A.UC_ARM_REG_R9, A.UC_ARM_REG_R10, A.UC_ARM_REG_R11,
+                    A.UC_ARM_REG_R12, A.UC_ARM_REG_SP, A.UC_ARM_REG_LR, A.UC_ARM_REG_PC,
+                    A.UC_ARM_REG_CPSR,
+                )
+            }
+            sp_lo = saved_regs[A.UC_ARM_REG_SP]
+            saved_stk = bytes(uc.mem_read(sp_lo, 0x400))
+            resume_pc = saved_regs[A.UC_ARM_REG_PC] | 1  # Unicorn already points PC past svc #0
+            self.fork_parent_regs = (saved_regs, dict(self.fds), resume_pc, sp_lo, saved_stk)
+            self.in_fork_child = True
+            self.fork_child_exit = None
+            self.fork_sigbus_handler = 0
+            self.fork_child_fds.clear()
+            uc.reg_write(A.UC_ARM_REG_R0, 0)
+            return
         if nr == 5:  # open
             path = self._read_cstr(a0)
-            if path in ("/dev/mem", "/dev/stream") or path.startswith("/sys/"):
+            if path == "/dev/mem":
+                if not self.in_fork_child:
+                    raise AssertionError("forbidden open('/dev/mem') in parent process!")
+                fd = self.next_fd; self.next_fd += 1
+                self.fds[fd] = ["devmem", path]
+                self.fork_child_fds.add(fd)
+                res = fd
+            elif path == "/dev/stream" or path.startswith("/sys/"):
                 res = -13  # Should never even be opened by PrismLink!
                 raise AssertionError(f"forbidden open({path!r})")
-            if a1 & 0x241 == 0x241:
+            elif a1 & 0x241 == 0x241:
                 self.files[path] = b""
                 fd = self.next_fd; self.next_fd += 1
                 self.fds[fd] = ["w", path]
                 res = fd
+            elif a1 == 0x201:  # O_WRONLY | O_TRUNC (no O_CREAT)
+                if path not in self.files:
+                    res = -2
+                else:
+                    self.files[path] = b""
+                    fd = self.next_fd; self.next_fd += 1
+                    self.fds[fd] = ["w", path]
+                    res = fd
             elif a1 & 0x441 == 0x441:
                 self.files.setdefault(path, b"")
                 fd = self.next_fd; self.next_fd += 1
@@ -638,8 +697,32 @@ class PrismLinkUnicorn:
         elif nr == 37:  # kill
             self.killed_pids.append((a0, a1))
             res = 0
+        elif nr == 93:  # ftruncate
+            ent = self.fds.get(a0)
+            if ent and ent[0] == "w":
+                cur = self.files.get(ent[1], b"")
+                self.files[ent[1]] = cur[:a1]
+                res = 0
+            else:
+                res = -9
+        elif nr == 174:  # rt_sigaction
+            assert self.in_fork_child, "rt_sigaction MUST only run in isolated fork() child!"
+            if a0 == 7:  # SIGBUS
+                self.fork_sigbus_handler = struct.unpack("<I", uc.mem_read(a1, 4))[0]
+            res = 0
+        elif nr == 266:  # statfs64
+            # f_type(4), f_bsize(4), f_blocks(8), f_bfree(8), f_bavail(8) -> 512 KiB free
+            buf = bytearray(88)
+            struct.pack_into("<IIQQQ", buf, 0, 0x01021994, 4096, 256, 128, 128)
+            uc.mem_write(a2, bytes(buf))
+            res = 0
         elif nr == 114:  # wait4 (return 0 on WNOHANG while child has not been killed)
-            res = a0 if (not (a2 & 1) or any(p == a0 for p, _ in self.killed_pids)) else 0
+            if hasattr(self, "_last_fork_pid") and a0 == self._last_fork_pid:
+                if a1:
+                    uc.mem_write(a1, struct.pack("<I", self._last_fork_ws))
+                res = a0
+            else:
+                res = a0 if (not (a2 & 1) or any(p == a0 for p, _ in self.killed_pids)) else 0
         elif nr == 118:  # fsync
             res = 0
         elif nr == 11:  # execve (mocked child path inside pl_vfork_exec)
@@ -669,15 +752,33 @@ class PrismLinkUnicorn:
         elif nr == 162:  # nanosleep
             res = 0
         elif nr == 192:  # mmap2
-            addr = self.DATA + 0x18000
-            if not hasattr(self, "_mmap_next"):
-                self._mmap_next = self.DATA + 0x20000
-            sz = (a1 + 0xFFF) & ~0xFFF
-            addr = self._mmap_next
-            self._mmap_next += sz + 0x1000
-            self.uc.mem_map(addr, sz)
-            res = addr
+            a4 = uc.reg_read(A.UC_ARM_REG_R4)
+            a5 = uc.reg_read(A.UC_ARM_REG_R5)
+            ent = self.fds.get(a4) if a4 != 0xFFFFFFFF else None
+            if ent and ent[0] == "devmem":
+                assert self.in_fork_child, "/dev/mem mmap2 only allowed in forked child!"
+                pfn = a5 & 0xFFFFF
+                if pfn in self.phys_sigbus_pages:
+                    # Simulate SIGBUS by redirecting child to its installed SIGBUS handler.
+                    assert self.fork_sigbus_handler, "SIGBUS with no handler!"
+                    uc.reg_write(A.UC_ARM_REG_PC, self.fork_sigbus_handler | 1)
+                    return
+                va = self.phys_mmap_va
+                self.phys_mmap_va += 0x2000
+                uc.mem_map(va, 0x1000)
+                data = self.phys_pages.get(pfn, b"\x00" * 0x1000)
+                uc.mem_write(va, (data + b"\x00" * 0x1000)[:0x1000])
+                res = va
+            else:
+                if not hasattr(self, "_mmap_next"):
+                    self._mmap_next = self.DATA + 0x20000
+                sz = (a1 + 0xFFF) & ~0xFFF
+                addr = self._mmap_next
+                self._mmap_next += sz + 0x1000
+                self.uc.mem_map(addr, sz)
+                res = addr
         elif nr == 91:  # munmap
+            self.munmap_calls.append((a0, a1))
             res = 0
         elif nr == 20:  # getpid
             res = 157
@@ -1316,6 +1417,98 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         self.assertIn("ERR_IO", hn.files["/tmp_bt/prism/results.txt"].decode())
         hn.uc.mem_write(hn.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         hn.call(hn.sym("pl_off"), 0)
+
+    def test_wave2_phys_peek_tmpfree_read_truncate_shotbuf(self) -> None:
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2)
+        h.call(h.sym("pl_on"), 1)
+        st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st["tmp_free_kb"], 512)
+        self.assertIn("phys-peek", st["cmds"])
+        self.assertIn("truncate", st["cmds"])
+
+        # phys-peek happy paths (width 1, 2, 4) in isolated forked child
+        pfn = 0x10000
+        page = bytearray(4096)
+        page[0x20:0x28] = b"\x11\x22\x33\x44\x55\x66\x77\x88"
+        h.phys_pages[pfn] = bytes(page)
+        for w in (1, 2, 4):
+            h.files["/tmp_bt/prism/cmd"] = f"@100 phys-peek 0x{pfn * 4096 + 0x20:x} 8 {w}\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+            self.assertIn("OK phys_peek 8", h.files["/tmp_bt/prism/results.txt"].decode())
+            self.assertEqual(h.files["/tmp_bt/prism/read.bin"], b"\x11\x22\x33\x44\x55\x66\x77\x88")
+
+        # phys-peek refusals (len 0, >256, bad width, unaligned, cross-page)
+        for bad in (
+            f"phys-peek 0x{pfn * 4096:x} 0 4",
+            f"phys-peek 0x{pfn * 4096:x} 260 4",
+            f"phys-peek 0x{pfn * 4096:x} 8 3",
+            f"phys-peek 0x{pfn * 4096 + 2:x} 4 4",
+            f"phys-peek 0x{pfn * 4096 + 0xFF0:x} 32 4",
+        ):
+            h.files["/tmp_bt/prism/cmd"] = f"@101 {bad}\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+            self.assertIn("ERR_", h.files["/tmp_bt/prism/results.txt"].decode(), bad)
+
+        # phys-peek SIGBUS isolation: child runs SIGBUS handler, parent stays intact
+        bad_pfn = 0x20000
+        h.phys_sigbus_pages.add(bad_pfn)
+        h.files["/tmp_bt/prism/cmd"] = f"@102 phys-peek 0x{bad_pfn * 4096:x} 4 4\n@end\n".encode()
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("ERR_IO phys_peek_sigbus", h.files["/tmp_bt/prism/results.txt"].decode())
+
+        # read <got>/<total>
+        h.files["/tmp_bt/mods/mod_loader.log"] = b"core_init 7\n"  # 12 B
+        h.files["/tmp_bt/prism/cmd"] = b"@103 read /tmp_bt/mods/mod_loader.log 0 4\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK read 4/12", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertEqual(h.files["/tmp_bt/prism/read.bin"], b"core")
+
+        # truncate allowlist & rejections
+        h.files["/tmp_bt/prism/cmd"] = b"@104 truncate /tmp_bt/mods/mod_loader.log\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK truncated", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertEqual(h.files["/tmp_bt/mods/mod_loader.log"], b"")
+        for bad_t in (
+            "/tmp_bt/mods/foo.mod",
+            "/tmp_bt/prism/../mods/mod_loader.log",
+            "/tmp_bt/mods/sub/a.log",
+            "/dev/mem",
+            "/mnt/sd/a.log",
+        ):
+            h.files["/tmp_bt/prism/cmd"] = f"@105 truncate {bad_t}\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+            self.assertIn("ERR_RANGE trunc_denied", h.files["/tmp_bt/prism/results.txt"].decode(), bad_t)
+
+        # shot buf exact-size allocation + shot cancel release
+        ctx, rt, surf, nwin, dwin = h.DATA + 0xA00, h.DATA + 0xB00, h.DATA + 0xD00, h.DATA + 0xE00, h.DATA + 0xF00
+        vec, bmp, info = h.DATA + 0x1100, h.DATA + 0x1200, h.DATA + 0x1300
+        h.uc.mem_write(h.LIBOBJ + 0x200, struct.pack("<I", ctx))
+        h.uc.mem_write(ctx + 0x10, struct.pack("<I", rt))
+        h.uc.mem_write(rt + 0x16C, struct.pack("<I", surf))
+        h.uc.mem_write(surf + 0x70, struct.pack("<I", nwin))
+        h.uc.mem_write(nwin + 0x04, struct.pack("<I", 0))
+        h.uc.mem_write(nwin + 0x0C, struct.pack("<I", dwin))
+        h.uc.mem_write(dwin + 0xB0, struct.pack("<2I", vec, vec + 8))
+        h.uc.mem_write(vec, struct.pack("<2I", bmp, 0))
+        h.uc.mem_write(bmp + 0x04, struct.pack("<2I", info, h.OSD))
+        h.uc.mem_write(info + 0x10, struct.pack("<2H", 640, 480))
+        h.uc.mem_write(info + 0x18, struct.pack("<2H", 640, 480))
+        h.uc.mem_write(info + 0x1C, struct.pack("<I", 1))
+        h.files["/tmp_bt/prism/cmd"] = b"@106 gfx-off 0x200\n@107 shot buf\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("shot_armed_buf", h.files["/tmp_bt/prism/results.txt"].decode())
+        h.munmap_calls.clear()
+        h.files["/tmp_bt/prism/cmd"] = b"@108 shot cancel\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("shot_cancelled", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertEqual(len(h.munmap_calls), 1)
+        self.assertEqual(h.munmap_calls[0][1], 640 * 480 * 2)  # exact page-aligned 614,400 B (not 1 MiB)
+        st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st["shot_ready"], 0)
+        self.assertEqual(st["shot_state"], 0)
+
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
 
 
 if __name__ == "__main__":

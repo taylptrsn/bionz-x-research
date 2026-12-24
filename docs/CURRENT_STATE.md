@@ -14,6 +14,36 @@ For the full documentation index see [docs/INDEX.md](INDEX.md). For the verified
 
 Historical 2026-10-18 and 2026-11-06 checkpoints are preserved in [docs/archives/](archives/).
 
+## ILCE-7C FW 2.03 OpenGate v3 Tier C 6K (2026-12-24 / E1300007)
+
+[E1300007](evidence/1300007-ilce-7c-203-tierc-6k-opengate-physical.md) promotes
+`OpenGate.mod` (`Open Gate (6K)`, `8,572 B`, `code_bytes=8,128`, `align8`,
+SHA-256 `9bb29377701e5448c7b74253a0a7ba869d5cbcaa1aecf443a8ea15c00c6ff5d6`) to
+[`mods/ilce_7c_203/OpenGate.mod`](../mods/ilce_7c_203/OpenGate.mod) with
+physical `ILCE-7C` FW 2.03 (`IMX410`, `8.2.7.6`) verification over volatile
+`/tmp_bt` (`prism_link --ptp`, monotonic `uptime_ms` `1215680 -> 1629260`, zero
+warm reboots): NTSC 4K 24p `6000×4000` (`dy=+624`, `100.0%` full sensor,
+`TrsSgc = 0x02d20fdc`), PAL 4K 25p `6000×3920` (`dy=+528`, `98.0%` full sensor,
+`TrsSgc = 0x02d20f7c`, 30 s dwell + 100M recording), `SELG` `0/0/0/0/0/0`,
+`rtmd` `0xe40a` `(5997,2848)` / `(5997,2916)`, `tkhd 3840×2560` 3:2 DAR, and
+zero-`/dev/mem` DAR toggle. Compile-time `_verify_ilce7c_tier_c_invariants()`
+enforces all 4 proven `L0`/`L1`/`L2`/blanking invariants (`mods/opengate_v3/README.md`,
+`docs/OPEN_GATE_RESEARCH_HANDOFF.md`).
+
+## Prism Link Promoted Full Mod (2026-12-23 / E2600008)
+
+[`mods/prism_link/README.md`](../mods/prism_link/README.md) promotes `PrismLink.mod`
+(`31,432 B`, `7395029dc7d47ea996f8f433a0f60adbb86df6092dfd3916a1414ddb7463439a`,
+SMOD name `"Prism Link (Dev)"` retained for binary/test compatibility) from a
+dev-only backplane to a full mod: **Verified on camera** on `ILCE-7C` FW 2.03
+([E2600003](evidence/2600003-prism-link-physical-a7c-203.md)–[E2600008](evidence/2600008-prism-link-audit-hardening-and-physical-a7c-verification.md):
+touchless `MSC <-> PC Remote`, `prism_check --backend usb --suite all` `18/18 PASS`,
+bidirectional `0x9203`/`0x9205`/`0x9207`/`0x9209`, silent `ui_drain`, active HUD,
+`prism_usb_debugd.elf`), **Emulator only** on `ILCE-6400` `8.2.5.7`
+([E2600002](evidence/2600002-prism-link-dev-backplane.md),
+[E2600004](evidence/2600004-prism-link-phase2-busv2-and-targets.md)), and
+not run on a camera yet for remaining `TGT1` targets (`docs/PRISM_LINK_QUICKREF.md`).
+
 ## ILCE-6700 CP unit-config stream and INIT1 progress (2026-11-30 / E9218)
 
 [E9218](evidence/9218-a6700-cp-unit-config-stream-and-init1-progress.md) corrects the

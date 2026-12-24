@@ -40,7 +40,10 @@ _Static_assert(sizeof(usb_stub_bytes) <= CAVE_CAP && (sizeof(usb_stub_bytes) % 4
 #define LIBOBJ_EV_PUSH          0x863f88u
 #define USBCTRL_GET_INSTANCE    0x11984u
 #define USBCTRL_SEND_JACK       0x12b40u
-#define MLV2_AUTO_BOOT_OFF      0x2960u
+#define MLV2_SHIM_OFF           0x2800u
+#define MLV2_SHIM_END           0x2d00u
+#define VIEW_HOOK_SET_ROOT      0x5828cau
+#define VIEW_SET_ROOT_PAD       2u
 
 static const unsigned char orig_action_open_usb[12] = {
     0x90, 0xb5, 0x83, 0xb0, 0x00, 0xaf, 0x04, 0x46, 0x38, 0x46, 0x00, 0x23
@@ -67,7 +70,10 @@ static const unsigned char orig_usbctrl_send_jack[8] = { 0x2d, 0xe9, 0xf0, 0x41,
 #define LIBOBJ_EV_PUSH          0x842598u
 #define USBCTRL_GET_INSTANCE    0x11968u
 #define USBCTRL_SEND_JACK       0x12b24u
-#define MLV2_AUTO_BOOT_OFF      0x2960u
+#define MLV2_SHIM_OFF           0x2800u
+#define MLV2_SHIM_END           0x2d00u
+#define VIEW_HOOK_SET_ROOT      0x5ab654u
+#define VIEW_SET_ROOT_PAD       0u
 
 static const unsigned char orig_action_open_usb[12] = {
     0x90, 0xb5, 0x85, 0xb0, 0x00, 0xaf, 0x04, 0x46, 0x38, 0x1d, 0x00, 0x23
@@ -94,7 +100,10 @@ static const unsigned char orig_usbctrl_send_jack[8] = { 0x2d, 0xe9, 0xf0, 0x41,
 #define LIBOBJ_EV_PUSH          0x8a1894u
 #define USBCTRL_GET_INSTANCE    0x11c20u
 #define USBCTRL_SEND_JACK       0x12f08u
-#define MLV2_AUTO_BOOT_OFF      0x2960u
+#define MLV2_SHIM_OFF           0x2800u
+#define MLV2_SHIM_END           0x2d00u
+#define VIEW_HOOK_SET_ROOT      0x800bc0u
+#define VIEW_SET_ROOT_PAD       0u
 
 static const unsigned char orig_action_open_usb[12] = {
     0xf0, 0xb5, 0x83, 0xb0, 0x00, 0xaf, 0x04, 0x46, 0x9b, 0xf5, 0x6a, 0xed
@@ -199,6 +208,8 @@ static int find_target(void) {
 
 static int maps_ok(void) {
     return mapped(testcmd_base + CAVE_OFF, CAVE_CAP, "/libtestcmd.so", "x") &&
+           mapped(testcmd_base + MLV2_SHIM_OFF, MLV2_SHIM_END - MLV2_SHIM_OFF, "/libtestcmd.so", "x") &&
+           mapped(view_base + VIEW_HOOK_SET_ROOT, 16u, "/viewUnified2.so", "x") &&
            mapped(view_base + VIEW_BKUP_READ_PLT, 16u, "/viewUnified2.so", "x") &&
            mapped(view_base + VIEW_ACTION_OPEN_USB, 12u, "/viewUnified2.so", "x") &&
            (!VIEW_START_REMOTE_USB || mapped(view_base + VIEW_START_REMOTE_USB, 12u, "/viewUnified2.so", "x")) &&
@@ -303,6 +314,42 @@ static void make_ev_push_branch(uint32_t target_va, unsigned char out[16]) {
     for (int i = 8; i < 16; i += 2) { out[i] = 0x00; out[i + 1] = 0xbf; }
 }
 
+/* Dynamically resolve ml_before_set_root from an installed MLV2 shim in libtestcmd.so.
+ * Returns (ml_before_set_root_va | 1u), or 0u if no valid shim is installed. */
+static uint32_t resolve_mlv2_auto_boot(int mem_fd) {
+    unsigned char cur_sr[16];
+    if (readmem(mem_fd, view_base + VIEW_HOOK_SET_ROOT, cur_sr, sizeof(cur_sr))) return 0u;
+    static const unsigned char ldr_pc[4] = { 0xdf, 0xf8, 0x00, 0xf0 };
+    if (memcmp(cur_sr + VIEW_SET_ROOT_PAD, ldr_pc, 4) != 0) return 0u;
+    uint32_t sr_va = 0;
+    memcpy(&sr_va, cur_sr + VIEW_SET_ROOT_PAD + 4u, 4);
+    uint32_t sr = sr_va & ~1u;
+    if (sr < testcmd_base + MLV2_SHIM_OFF || sr + 8u > testcmd_base + MLV2_SHIM_END) return 0u;
+    uint16_t hw[4];
+    if (readmem(mem_fd, sr, hw, sizeof(hw))) return 0u;
+    /* Verify ml_hook_set_root prologue: cbz r1, ...; push {r0, r1, r2, lr}; bl ml_before_set_root */
+    if ((hw[0] & 0xfd07u) != 0xb101u || hw[1] != 0xb507u) return 0u;
+    if ((hw[2] & 0xf800u) != 0xf000u || (hw[3] & 0xd000u) != 0xd000u) return 0u;
+    uint32_t s = (hw[2] >> 10) & 1u;
+    uint32_t j1 = (hw[3] >> 13) & 1u;
+    uint32_t j2 = (hw[3] >> 11) & 1u;
+    uint32_t i1 = (~(j1 ^ s)) & 1u;
+    uint32_t i2 = (~(j2 ^ s)) & 1u;
+    uint32_t imm = (s << 24) | (i1 << 23) | (i2 << 22) |
+                   ((uint32_t)(hw[2] & 0x3ffu) << 12) |
+                   ((uint32_t)(hw[3] & 0x7ffu) << 1);
+    if (s) imm |= 0xfe000000u;
+    uint32_t target = (sr + 8u) + imm; /* pc of BL at (sr+4) is sr+8 */
+    if (target < testcmd_base + MLV2_SHIM_OFF + 12u ||
+        target + 4u > testcmd_base + MLV2_SHIM_END ||
+        (target & 1u) != 0u) {
+        return 0u;
+    }
+    uint32_t first_word = 0;
+    if (readmem(mem_fd, target, &first_word, 4) || first_word == 0u) return 0u;
+    return target | 1u;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     int op = -1; /* 0=check, 1=install-a1, 2=install-a2, 3=restore */
@@ -401,10 +448,12 @@ int main(int argc, char **argv) {
     int cave_zero = !memcmp(cur_cave, zeros, sizeof(usb_stub_bytes));
     int cave_stub = !memcmp(cur_cave + 0x24, usb_stub_bytes + 0x24, sizeof(usb_stub_bytes) - 0x24);
 
-    printf("STATE a1=%d a2=%d got=%08x ev=%s cave=%s\n",
+    uint32_t ab = resolve_mlv2_auto_boot(fd);
+    printf("STATE a1=%d a2=%d got=%08x ev=%s cave=%s auto_boot=%08x\n",
            a1_active, a2_active, cur_got,
            ev_stock ? "stock" : (a2_active ? "hooked" : "other"),
-           cave_zero ? "zero" : (cave_stub ? "stub" : "other"));
+           cave_zero ? "zero" : (cave_stub ? "stub" : "other"),
+           ab);
 
     if (op == 0) goto done;
 
@@ -434,6 +483,17 @@ int main(int argc, char **argv) {
     if (!cave_zero && !cave_stub) { rc = -12; goto done; }
     if (!ev_stock && !a2_active) { rc = -13; goto done; }
     if ((op == 1 && a1_active) || (op == 2 && a1_active && a2_active)) {
+        if (op == 2 && cave_stub) {
+            uint32_t cur_ab = 0;
+            memcpy(&cur_ab, cur_cave + 0x1c, 4);
+            if (cur_ab != ab) {
+                if ((rc = pcs_clear())) goto done;
+                if (poke(cave_va + 0x1c, (unsigned char *)&ab, 4)) { rc = -15; goto done; }
+                changed = 1;
+                printf("UPDATED auto_boot=%08x -> %08x\n", cur_ab, ab);
+                goto done;
+            }
+        }
         printf("ALREADY_INSTALLED\n");
         goto done;
     }
@@ -450,11 +510,18 @@ int main(int argc, char **argv) {
         memcpy(patched + 0x04, &start_usb, 4);
         memcpy(patched + 0x08, &ev_cont, 4);
         memcpy(patched + 0x0c, &ug, 4);
-        uint32_t ab = MLV2_AUTO_BOOT_OFF ? (testcmd_base + MLV2_AUTO_BOOT_OFF + 1u) : 0u;
         memcpy(patched + 0x10, &us, 4);
         memcpy(patched + 0x1c, &ab, 4);
         memcpy(patched + 0x20, &orig_bkup_write, 4);
         if (poke(cave_va, patched, sizeof(patched))) { rc = -15; goto done; }
+    } else if (op == 2 && cave_stub) {
+        uint32_t cur_ab = 0;
+        memcpy(&cur_ab, cur_cave + 0x1c, 4);
+        if (cur_ab != ab) {
+            if (a2_active && (rc = pcs_clear())) goto done;
+            if (poke(cave_va + 0x1c, (unsigned char *)&ab, 4)) { rc = -15; goto done; }
+            changed = 1;
+        }
     }
 
     if (!a1_active) {

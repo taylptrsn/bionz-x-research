@@ -13,6 +13,7 @@
 #define O_WRONLY   00000001
 #define O_CREAT    00000100
 #define O_TRUNC    00001000
+#define O_APPEND   00002000
 #define O_NOFOLLOW 00400000
 
 #define SYS_exit      1
@@ -36,9 +37,12 @@
 #define PATH_STATUS   "/tmp_bt/prism/status.json"
 #define PATH_LOCK     "/tmp_bt/mlv2/prism_autoboot.lock"
 #define PATH_LOCK_PID "/tmp_bt/mlv2/prism_autoboot.lock/pid"
-#define PATH_LOG      "/tmp_bt/mlv2/prism_autoboot.log"
-#define PATH_SW_BIN   "/tmp_bt/mlv2/usb_pc_remote_bin"
-#define PATH_PC_REM   "/tmp_bt/mlv2/usb_pc_remote"
+#define PATH_LOG       "/tmp_bt/mlv2/prism_autoboot.log"
+#define PATH_GUARD_LOG "/tmp_bt/mlv2/prism_guard.log"
+#define PATH_SW_BIN    "/tmp_bt/mlv2/usb_pc_remote_bin"
+#define PATH_GUARD_BIN "/tmp_bt/mlv2/mlv2_guard_arm"
+#define PATH_MLV2_REQ  "/tmp_bt/mlv2/mlv2.req"
+#define PATH_PC_REM    "/tmp_bt/mlv2/usb_pc_remote"
 #define PATH_DISCON   "/tmp_bt/mlv2/usb_pc_remote_discon"
 #define PATH_GO       "/tmp_bt/mlv2/usb_pc_remote_go"
 #define PATH_AUTO     "/tmp_bt/mlv2/auto_boot"
@@ -175,22 +179,34 @@ static void write_lock_pid(void) {
     sc1(SYS_close, fd);
 }
 
-static int run_helper(const char *arg1) {
+static int run_cmd(const char *bin, const char *arg1, const char *arg2, int append_log) {
     long pid = sc0(SYS_fork);
     if (pid < 0) return -1;
     if (pid == 0) {
-        const char *argv[3];
+        long lflags = O_WRONLY | O_CREAT | O_NOFOLLOW | (append_log ? O_APPEND : O_TRUNC);
+        long lfd = sc3(SYS_open, (long)PATH_GUARD_LOG, lflags, 0600);
+        if (lfd >= 0) {
+            sc2(SYS_dup2, lfd, 1);
+            sc2(SYS_dup2, lfd, 2);
+            if (lfd > 2) sc1(SYS_close, lfd);
+        }
+        const char *argv[4];
         const char *envp[1];
-        argv[0] = PATH_SW_BIN;
+        argv[0] = bin;
         argv[1] = arg1;
-        argv[2] = 0;
+        argv[2] = arg2;
+        argv[3] = 0;
         envp[0] = 0;
-        sc3(SYS_execve, (long)PATH_SW_BIN, (long)argv, (long)envp);
+        sc3(SYS_execve, (long)bin, (long)argv, (long)envp);
         sc1(SYS_exit, 127);
     }
     int st = 0;
     while (sc4(SYS_wait4, pid, (long)&st, 0, 0) == -4 /* -EINTR */) {}
     return ((st & 0x7f) == 0) ? ((st >> 8) & 0xff) : -1;
+}
+
+static int run_helper(const char *arg1) {
+    return run_cmd(PATH_SW_BIN, arg1, 0, 1);
 }
 
 __attribute__((constructor)) static void prism_autoboot_launch(void) {
@@ -220,6 +236,15 @@ __attribute__((constructor)) static void prism_autoboot_launch(void) {
         release_lock();
         sc1(SYS_exit, 2);
     }
+    /* Let host close Senser (054C:0336) cleanly before freezing im.elf or tearing down USB. */
+    sleep_s(3);
+    if (file_exists(PATH_GUARD_BIN) && file_exists(PATH_MLV2_REQ)) {
+        sc2(SYS_chmod, (long)PATH_GUARD_BIN, 0700);
+        /* Best-effort: succeeds on fresh stock cameras; returns -12 (shim=other)
+         * when persistent boot already installed an older v2 shim, which
+         * usb_pc_remote_bin's dynamic resolve_mlv2_auto_boot() handles safely. */
+        (void)run_cmd(PATH_GUARD_BIN, "install", PATH_MLV2_REQ, 0);
+    }
     sc2(SYS_chmod, (long)PATH_SW_BIN, 0700);
 
     if (run_helper("install-a2") != 0) {
@@ -242,7 +267,6 @@ __attribute__((constructor)) static void prism_autoboot_launch(void) {
         if (file_exists(PATH_STATUS)) { status_ok = 1; break; }
         sleep_ms(200);
     }
-    sc1(SYS_unlink, (long)PATH_PC_REM);
     sc1(SYS_unlink, (long)PATH_DISCON);
     sc1(SYS_unlink, (long)PATH_GO);
     sc1(SYS_unlink, (long)PATH_RECONN);

@@ -260,5 +260,42 @@ class UsbPcRemoteStubUnicornTests(unittest.TestCase):
         self.assertTrue(fs["/tmp_bt/mlv2/usb_pc_remote"])
         self.assertEqual(struct.unpack("<II", uc.mem_read(DATA_BASE + 0x120, 8)), (0x01070001, in_ptr))
 
+    def test_a2_auto_boot_zero_is_safe_noop(self):
+        uc, stub = self._make_uc()
+        uc.mem_write(CAVE_BASE + 0x1C, b"\x00\x00\x00\x00")
+        ev_entry = CAVE_BASE + (struct.unpack_from("<I", stub, 0x18)[0] & ~1)
+        fs = {"/tmp_bt/mlv2/auto_boot": True}
+        rc, sc = self._run_thumb(uc, ev_entry, [0x1111, 0x2222, 1], fs)
+        self.assertEqual(rc, 0x42)
+        self.assertIn("/tmp_bt/mlv2/auto_boot", fs)
+        self.assertEqual(
+            [p for nr, p in sc if nr == 10],
+            ["/tmp_bt/mlv2/usb_pc_remote_discon", "/tmp_bt/mlv2/usb_pc_remote_go", "/tmp_bt/mlv2/usb_pc_remote_reconn"],
+        )
+
+    def test_a2_resolve_bl_decode_matches_a7c_shim_elf(self):
+        # Verify Thumb-2 BL decode formula on shim.bin ml_hook_set_root -> ml_before_set_root
+        shim_bin = ROOT / "artifacts/tests/prism-link-phase2/mlv2-a7c203/shim.bin"
+        if not shim_bin.is_file():
+            self.skipTest(f"Missing {shim_bin}")
+        raw = shim_bin.read_bytes()
+        sr = 0x05662CDC
+        off = sr - 0x05662800
+        hw = struct.unpack_from("<4H", raw, off)
+        self.assertEqual(hw[0] & 0xFD07, 0xB101)
+        self.assertEqual(hw[1], 0xB507)
+        self.assertEqual(hw[2] & 0xF800, 0xF000)
+        self.assertEqual(hw[3] & 0xD000, 0xD000)
+        s = (hw[2] >> 10) & 1
+        j1 = (hw[3] >> 13) & 1
+        j2 = (hw[3] >> 11) & 1
+        i1 = (~(j1 ^ s)) & 1
+        i2 = (~(j2 ^ s)) & 1
+        imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((hw[2] & 0x3FF) << 12) | ((hw[3] & 0x7FF) << 1)
+        if s:
+            imm |= 0xFE000000
+        target = ((sr + 8) + imm) & 0xFFFFFFFF
+        self.assertEqual(target | 1, 0x0566280D)
+
 if __name__ == "__main__":
     unittest.main()

@@ -222,3 +222,37 @@ def prepare_mod_bytes(
             struct.pack_into("<I", buf, 8, flags | SMOD_V2_FLAG_AUTO_ON)
             info = parse_smod(bytes(buf), filename=mod_path.name, require_align8=strict_align8)
     return bytes(buf), info
+
+
+def check_mod_preflight(
+    mod_path: Path,
+    *,
+    strict_align8: bool = True,
+    max_upload_bytes: int = 65536,
+) -> SmodInfo:
+    """Pre-flight validation for a ``.mod`` before uploading over Prism Link."""
+    check_mod_allowed(mod_path)
+    raw = mod_path.read_bytes()
+    if len(raw) > max_upload_bytes:
+        raise ValueError(
+            f"{mod_path.name} is {len(raw)} B, exceeding {max_upload_bytes} B PLU0 upload limit"
+        )
+    return parse_smod(raw, filename=mod_path.name, require_align8=strict_align8)
+
+
+def check_tmp_free_kb(
+    tmp_free_kb: int | None,
+    needed_bytes: int,
+    *,
+    reserve_kb: int = 96,
+) -> None:
+    """Fail fast before risking Senser ENOSPC (0x10000009) on 1 MiB /tmp_bt."""
+    if tmp_free_kb is None or tmp_free_kb <= 0:
+        return
+    need_kb = (max(0, int(needed_bytes)) + 1023) // 1024 + reserve_kb
+    if tmp_free_kb < need_kb:
+        raise RuntimeError(
+            f"/tmp_bt has {tmp_free_kb} KiB free, need ~{need_kb} KiB "
+            "(including reserve). Run `prism_link truncate /tmp_bt/mods/mod_loader.log` "
+            "or remove stale files in /tmp_bt/prism/ before retrying."
+        )

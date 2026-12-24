@@ -1,6 +1,6 @@
 # Prism Link Quick Reference
 
-One-page cheat-sheet for developers and AI agents using `tools/research/prism_link.py` and `tools/research/prism_check.py`.
+One-page cheat-sheet for developers and AI agents using `PrismLink.mod` ([mods/prism_link/README.md](../mods/prism_link/README.md), promoted full mod — verified on `ILCE-7C` FW 2.03 via `E2600003`–`E2600008`, emulator-only on `ILCE-6400` `8.2.5.7`), `tools/research/prism_link.py`, and `tools/research/prism_check.py`.
 
 ## Global Flags (`prism_link`)
 
@@ -13,6 +13,7 @@ One-page cheat-sheet for developers and AI agents using `tools/research/prism_li
 | `--qemu-socket <path>` | Connect to QEMU `cxd90045-dwc3` `AF_UNIX` socket |
 | `--dbg-host` / `--dbg-port` / `--dbg-socket` | Override `camera_debugger` TCP/QEMU transport for `logs --dmesg`, `usb-state`, `dbg-ping`, `phys-peek` |
 | `--no-auto-usb-switch` | Disable automatic `MSC ↔ PC Remote` transitions |
+| `--allow-usb-switch` | Explicitly permit switching `PC Remote ↔ MSC` when required (e.g. `phys-peek`) |
 | `--no-auto-menu` | Do not auto-pulse `MENU` (`0xD2F1`) for UI commands |
 | `--no-driver-swap` | Disable temporary Windows `USBSTOR -> WinUSB` swap for Senser operations |
 | `--reset-state` / `--state-file <path>` | Clear or override the `(body, pid, uptime_ms)` warm-reboot tracker file |
@@ -23,10 +24,10 @@ One-page cheat-sheet for developers and AI agents using `tools/research/prism_li
 
 | Group | Subcommands |
 | :--- | :--- |
-| Health & lifecycle | `doctor`, `status [--brief]`, `preflight`, `stage`, `prepare-off`, `teardown`, `selftest --mode unicorn\|qemu\|live`, `recover` |
-| Mod dev & reload | `push [--watch \| --wifi]`, `reload [mod\|all]`, `unload-all`, `mods`, `enable`, `disable`, `set`, `uxc-push` |
-| Inspect & capture | `maps [--filter\|--summary\|--out]`, `peek [--fmt\|--symbolicate\|--out]`, `diff [--symbolicate]`, `watch [--symbolicate]`, `read [--out]`, `logs [--loader\|--mod\|--dmesg]`, `phys-peek [--go-ahead]`, `shot [--buf\|--ram\|--half\|--ppm\|--out]`, `liveview`, `composite`, `shoot`, `pull-latest`, `snapshot-bundle`, `dump` |
-| Control & debug | `cmd`, `batch [--stdin\|--fail-fast\|--wait-s]`, `shell [--jsonl\|--wait-s]`, `key`, `wheel`, `props [--all]`, `prop-set`, `events`, `hud`, `keypad`, `breadcrumbs`, `gfx-off`, `widget`, `emit`, `tap`, `usb [--apply\|--debugger]`, `debugger`, `dbg-ping`, `usb-state` |
+| Health & lifecycle | `doctor`, `status [--brief]`, `preflight`, `stage [--extra-mod]`, `rebootstrap [--extra-mod]`, `prepare-off`, `teardown`, `selftest --mode unicorn\|qemu\|live`, `recover` |
+| Mod dev & reload | `push [--watch \| --wifi \| --if-changed \| --unload-first \| --no-reload]`, `reload [mod\|all]`, `unload-all`, `mods`, `enable`, `disable`, `set`, `uxc-push` |
+| Inspect & capture | `maps [--filter\|--summary\|--out]`, `peek [--fmt\|--symbolicate\|--out]`, `diff [--symbolicate]`, `watch [--symbolicate]`, `read [--out]`, `truncate <path>`, `logs [--loader\|--mod\|--dmesg\|--offset\|--since-bookmark]`, `phys-peek [--width 1\|2\|4] [--go-ahead]`, `phys-diff`, `phys-watch`, `reg-dump --profile`, `phys-ring`, `shot [--buf\|--ram\|--half\|--ppm\|--out]`, `liveview [--wait-s\|--retry\|--burst\|--check-seams]`, `record --duration S`, `composite`, `shoot`, `pull-latest`, `snapshot-bundle`, `dump` |
+| Control & debug | `cmd`, `batch [--stdin\|--fail-fast\|--wait-s]`, `shell [--jsonl\|--wait-s]`, `sweep <plan.json> [--out-dir]`, `key`, `wheel`, `props [--all\|--writable\|--diff\|--save]`, `prop-set`, `wait-dial-cycle`, `events`, `hud`, `keypad`, `breadcrumbs`, `gfx-off`, `widget`, `emit`, `tap`, `usb [--apply\|--debugger]`, `debugger`, `dbg-ping`, `usb-state` |
 | Wi-Fi LCC | `lcc-bank <ip[:port]> <2140B.bin>`, `lcc-bypass <ip[:port]> on`, `lcc-stat <ip[:port]>` |
 
 > **Caveats:** `shell`, `key`, `wheel`, `props`, `prop-set`, `liveview`, `composite`, `shoot`, `pull-latest`, and `snapshot-bundle` require PC Remote PTP (`--ptp` or `--qemu-socket`). `phys-peek` enforces `tools/devmem_policy.py` (`E0647`, `<= 256 B`, single 4 KiB page) and requires `--go-ahead` on `GO`-classified pages. `batch` supports channel reads over both PTP and Senser; `--symbolicate` works on both PTP and Senser `peek`/`diff`/`watch`.
@@ -104,6 +105,7 @@ python -m tools.research.prism_check --compare /tmp/sim.json /tmp/usb.json --sum
 ## Safety Boundaries
 
 - Routine tests are hermetic (`--backend sim`); never access live USB in CI.
-- `phys-peek` routes through `tools/ro_page.py` + `tools/devmem_policy.py` (`<= 256 B`, single 4 KiB page, 32-bit PA only, `E0647`).
+- `phys-peek` enforces `tools/devmem_policy.py` (`<= 256 B`, single 4 KiB page, 32-bit PA only, `E0647`). Under `--ptp`, it runs natively inside an isolated `fork()` child (`SIGBUS`-guarded `O_RDONLY | O_SYNC` mmap) and refuses silent MSC switches unless `--allow-usb-switch` is set.
+- `truncate` is strictly allowlisted to flat `/tmp_bt/mods/*.log` and `/tmp_bt/prism/*.log` files only.
 - `SubmenuTest.mod` is denylisted across all push/stage/reload paths (`E0846`).
 - Launch `prism_usb_debugd.elf` from PC Remote via `prism_link --ptp usb msc --apply --debugger`; bare `debugger on` over an active Senser (`054C:0336`) session is refused by default (exit `2`) to avoid `/dev/usb/usb_extcmd` contention (`E2600008`).

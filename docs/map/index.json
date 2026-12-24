@@ -22,7 +22,7 @@
     "avcam": {
       "title": "av-cam.bin (ORIL RTOS) static index, cross-build translation, and shard maturity",
       "doc": "docs/map/avcam.md",
-      "reviewed": "2026-12-14",
+      "reviewed": "2026-12-24",
       "evidence_span": "see record index"
     },
     "bionz-xr": {
@@ -619,7 +619,8 @@
         "AVC07",
         "AVC08",
         "C1300005",
-        "C1300006"
+        "C1300006",
+        "C1300007"
       ],
       "inactive_claims": []
     },
@@ -700,7 +701,8 @@
       "anchor": "avcam.md#avcam-a7c-203",
       "active_claims": [
         "C1300005",
-        "C1300006"
+        "C1300006",
+        "C1300007"
       ],
       "inactive_claims": []
     },
@@ -25490,6 +25492,15 @@
         "id": "C1300006",
         "file": "1300006-ilce-7c-203-imx410-tier-c-6k-spec.md",
         "status": "verified-offline"
+      }
+    ],
+    "E1300007": [
+      {
+        "area": "avcam",
+        "kind": "claim",
+        "id": "C1300007",
+        "file": "1300007-ilce-7c-203-tierc-6k-opengate-physical.md",
+        "status": "verified-physical"
       }
     ],
     "E1600001": [
@@ -67251,6 +67262,9 @@
       "avcam"
     ],
     "1300006-ilce-7c-203-imx410-tier-c-6k-spec.md": [
+      "avcam"
+    ],
+    "1300007-ilce-7c-203-tierc-6k-opengate-physical.md": [
       "avcam"
     ],
     "1600001-dmm-f03-rule0-headroom-and-dynamic-pool-resizing.md": [

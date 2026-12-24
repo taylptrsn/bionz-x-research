@@ -7,27 +7,31 @@ import struct
 import tempfile
 import unittest
 
-import numpy as np
-
-from tools.research.arw_linearity_check import (
-    TAG_BITS_PER_SAMPLE,
-    TAG_BLACK_LEVEL,
-    TAG_COMPRESSION,
-    TAG_EXIF_IFD,
-    TAG_EXPOSURE_TIME,
-    TAG_F_NUMBER,
-    TAG_HEIGHT,
-    TAG_ISO,
-    TAG_MODEL,
-    TAG_SONY_CURVE,
-    TAG_STRIP_BYTE_COUNTS,
-    TAG_STRIP_OFFSETS,
-    TAG_SUB_IFDS,
-    TAG_WHITE_LEVEL,
-    TAG_WIDTH,
-    analyze_series,
-    main,
-)
+try:
+    import numpy as np
+    from tools.research.arw_linearity_check import (
+        TAG_BITS_PER_SAMPLE,
+        TAG_BLACK_LEVEL,
+        TAG_COMPRESSION,
+        TAG_EXIF_IFD,
+        TAG_EXPOSURE_TIME,
+        TAG_F_NUMBER,
+        TAG_HEIGHT,
+        TAG_ISO,
+        TAG_MODEL,
+        TAG_SONY_CURVE,
+        TAG_STRIP_BYTE_COUNTS,
+        TAG_STRIP_OFFSETS,
+        TAG_SUB_IFDS,
+        TAG_WHITE_LEVEL,
+        TAG_WIDTH,
+        analyze_series,
+        main,
+    )
+    HAVE_NUMPY = True
+except ImportError:
+    np = None  # type: ignore[assignment]
+    HAVE_NUMPY = False
 
 
 def _pack_ifd(entries: list[tuple[int, int, int, bytes]], data_start: int) -> tuple[bytes, bytes, list[tuple[int, int]]]:
@@ -117,6 +121,7 @@ def _encode_arw2_flat_image(width: int, height: int, val_11bit: int) -> np.ndarr
     return np.frombuffer(blk * n_blocks, dtype=np.uint8).reshape((height, width))
 
 
+@unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
 class TestArwLinearityCheck(unittest.TestCase):
     def test_linear_series_passes_to_1_16000(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

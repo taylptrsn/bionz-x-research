@@ -6,20 +6,27 @@ import pathlib
 import tempfile
 import unittest
 
-import numpy as np
-
-from tests.test_arw_linearity_check import _write_synthetic_arw
-from tools.research.eshutter_auto_eval import (
-    SONY_PROP_EXPOSURE_MODE,
-    SONY_PROP_FOCUS_MODE,
-    SONY_PROP_SHUTTER,
-    format_shutter_raw,
-    main,
-    parse_shutter_spec,
-    probe_shutter_ceiling,
-    run_sweep,
-    shutter_to_seconds,
-)
+try:
+    import numpy as np
+    from tests.test_arw_linearity_check import _write_synthetic_arw
+    from tools.research.eshutter_auto_eval import (
+        SONY_PROP_EXPOSURE_MODE,
+        SONY_PROP_FOCUS_MODE,
+        SONY_PROP_SHUTTER,
+        format_shutter_raw,
+        main,
+        parse_shutter_spec,
+        probe_shutter_ceiling,
+        run_sweep,
+        shutter_to_seconds,
+    )
+    HAVE_NUMPY = True
+except ImportError:
+    np = None  # type: ignore[assignment]
+    HAVE_NUMPY = False
+    SONY_PROP_EXPOSURE_MODE = 0x500E
+    SONY_PROP_FOCUS_MODE = 0x500A
+    SONY_PROP_SHUTTER = 0xD20D
 
 
 class _FakeDriver:
@@ -77,6 +84,7 @@ def _make_step_fn(settings: _FakeSettings):
     return _step
 
 
+@unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
 class TestEShutterAutoEval(unittest.TestCase):
     def test_full_hands_free_sweep_passes_to_1_16000(self) -> None:
         speeds = ["1/1000", "1/2000", "1/4000", "1/8000", "1/16000"]

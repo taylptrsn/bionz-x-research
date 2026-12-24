@@ -1,7 +1,9 @@
 """Unit tests for Pillar 1B BUS1 capability gates and P1-4 excl_capable separation."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import struct
@@ -170,18 +172,18 @@ class TestInstallMlv2Gates(unittest.TestCase):
             excl_mod.write_bytes(_make_smod_v2("ExclMod", flags=smod.SMOD_V2_FLAG_EXCL, excl_group=1))
 
             b5_dir = _make_mlv2_build_dir(root / "b5", CORE_BUILD5)
-            with self.assertRaises(SystemExit) as cm5:
+            with self.assertRaises((SystemExit, RuntimeError)) as cm5:
                 install_mlv2.install_over_debugger(None, b5_dir, mods=[bus_mod])
             self.assertIn("BUS1", str(cm5.exception))
 
             b6_dir = _make_mlv2_build_dir(root / "b6", CORE_BUILD6)
-            with self.assertRaises(SystemExit) as cm6:
+            with self.assertRaises((SystemExit, RuntimeError)) as cm6:
                 install_mlv2.install_over_debugger(None, b6_dir, mods=[bus_mod])
             self.assertIn("BUS1", str(cm6.exception))
 
             # P1-4: oril_id-only core must refuse EXC1 mod
             t1_dir = _make_mlv2_build_dir(root / "t1", CORE_TGT1_ONLY)
-            with self.assertRaises(SystemExit) as cm_ex:
+            with self.assertRaises((SystemExit, RuntimeError)) as cm_ex:
                 install_mlv2.install_over_debugger(None, t1_dir, mods=[excl_mod])
             self.assertIn("EXC1", str(cm_ex.exception))
 
@@ -207,7 +209,15 @@ class TestFlashRamFastGates(unittest.TestCase):
 
             self.assertEqual(
                 flash_ram_fast.core_capability(None),
-                {"present": False, "tgt1": False, "aux": False, "excl": False, "bus": False},
+                {
+                    "present": False,
+                    "tgt1": False,
+                    "aux": False,
+                    "excl": False,
+                    "bus": False,
+                    "bus_v2": False,
+                    "ui_dispatch": False,
+                },
             )
             self.assertFalse(flash_ram_fast.core_capability(CORE_TGT1_ONLY)["excl"])
             self.assertTrue(flash_ram_fast.core_capability(CORE_EXC1_ONLY)["excl"])
@@ -279,13 +289,15 @@ class TestReloadModGates(unittest.TestCase):
             bus_mod.write_bytes(_make_smod_v2("BusMod", flags=smod.SMOD_V2_FLAG_BUS))
             core_b6 = root / "core.bin"
             core_b6.write_bytes(CORE_BUILD6)
+            err = io.StringIO()
             with (
                 mock.patch("sys.argv", ["reload_mod.py", "--mod", str(bus_mod), "--core", str(core_b6)]),
                 mock.patch("tools.camera_debugger.connect") as mock_conn,
+                contextlib.redirect_stderr(err),
             ):
-                with self.assertRaises(SystemExit) as cm:
-                    reload_mod.main()
-                self.assertIn("BUS1", str(cm.exception))
+                rc = reload_mod.main()
+                self.assertEqual(rc, 2)
+                self.assertIn("BUS1", err.getvalue())
                 mock_conn.assert_not_called()
 
 

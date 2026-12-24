@@ -99,6 +99,26 @@ pl_get_bkup_write_wrap:
     .balign 4
 1:  .word   pl_bkup_write_wrap - (2b + 4)
 
+@ Helper: return Thumb entry pointer to isolated-child SIGBUS exit(7) handler (PIC, zero relocs).
+    .type pl_sigbus_exit, %function
+    .thumb_func
+pl_sigbus_exit:
+    movs    r0, #7                  @ PL_SIGBUS
+    movs    r7, #1                  @ __NR_exit
+    svc     #0
+
+    .global pl_get_sigbus_handler
+    .type pl_get_sigbus_handler, %function
+    .thumb_func
+pl_get_sigbus_handler:
+    ldr     r0, 1f
+    .balign 4
+2:  add     r0, pc
+    orrs    r0, r0, #1
+    bx      lr
+    .balign 4
+1:  .word   pl_sigbus_exit - (2b + 4)
+
 @ ---- pl_clone_thread(uint32_t stack_top, void (*fn)(void *), void *arg) ----
 @ Spawns a Linux thread sharing VM/FS/FILES/SIGHAND/THREAD/SYSVSEM (no libc, no TLS).
     .global pl_clone_thread
@@ -426,12 +446,17 @@ a7c_adv_term:
     .balign 4
 95: .word   __smod_bss - (94b + 4)
 
-@ ---- ILCE-6400 FW 2.00: CtrlCode2InputKey (0xb522) ----
-@ Entry via 10B absolute Thumb jump at 0xb522 (r0 = ushort code, r1 = schar value).
+@ ---- ILCE-6400 FW 2.00 & ILCE-7M3 FW 4.04: CtrlCode2InputKey ----
+@ Entry via 10B absolute Thumb jump (r0 = ushort code, r1 = schar value).
+@ Identical except 0xD2D9 returns 0 on ILCE-7M3 4.04 (tgt_idx == 3).
     .global pl_a64_c2k
+    .global pl_a7m3_c2k
     .type pl_a64_c2k, %function
+    .type pl_a7m3_c2k, %function
     .thumb_func
 pl_a64_c2k:
+    .thumb_func
+pl_a7m3_c2k:
     uxth    r0, r0
     sub     r2, r0, #0xD200
     subs    r2, #0xF1               @ r2 = code - 0xD2F1
@@ -454,7 +479,16 @@ a64_stock:
     subs    r3, r2, #(0xC0 - 0xF1)  @ r3 = code - 0xD2C0
     cmp     r3, #0x19
     bhi     a64_rows
-    adr     r2, a64_bytetab
+    bne     3f
+    ldr     r2, 89f
+    .balign 4
+88: add     r2, pc
+    ldr     r2, [r2, #PL_OFF_TGT_IDX]
+    cmp     r2, #3                  @ PL_TGT_A7M3_404 stops at 0xD2D3 (0xD2D9 -> 0)
+    bne     3f
+    movs    r0, #0
+    bx      lr
+3:  adr     r2, a64_bytetab
     ldrb    r0, [r2, r3]
     bx      lr
 a64_rows:
@@ -472,39 +506,6 @@ a64_rows:
     bx      lr
     .balign 4
 93: .word   __smod_bss - (92b + 4)
-
-@ ---- ILCE-7M3 FW 4.04: CtrlCode2InputKey (0xb4fe) ----
-@ Identical to pl_a64_c2k except stock bytetab stops at 0xD2D3 (0xD2D9 returns 0).
-    .global pl_a7m3_c2k
-    .type pl_a7m3_c2k, %function
-    .thumb_func
-pl_a7m3_c2k:
-    uxth    r0, r0
-    sub     r2, r0, #0xD200
-    subs    r2, #0xF1
-    cmp     r2, #(NKP_ALL - 1)
-    bhi     a7m3_stock
-    push    {r0, r1, r2, lr}
-    ldr     r3, 89f
-    .balign 4
-88: add     r3, pc
-    ldr     r3, [r3, #PL_OFF_KEYPAD_EN]
-    cmp     r3, #0
-    pop     {r0, r1, r2, lr}
-    beq     a7m3_stock
-    mov     r0, r2
-    uxtb    r1, r1
-    push    {lr}
-    bl      pl_handle_kp_or_cmd
-    pop     {pc}
-a7m3_stock:
-    subs    r3, r2, #(0xC0 - 0xF1)
-    cmp     r3, #0x13
-    bhi     a64_rows
-    adr     r2, a64_bytetab
-    ldrb    r0, [r2, r3]
-    bx      lr
-    .balign 4
 89: .word   __smod_bss - (88b + 4)
 
 @ ---- ILCE-6400 FW 2.00: MakeSupportedCodeList (0xd28c) ----

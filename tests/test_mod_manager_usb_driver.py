@@ -295,6 +295,7 @@ class ApiTests(unittest.TestCase):
 class TestFlashRamFastDriverSwap(unittest.TestCase):
     def _fake_usb_driver(self, records, *, verified=True):
         ud = mock.Mock()
+        ud.SENSER_PIDS = usb_driver.SENSER_PIDS
         ud.scan_sony_usb.return_value = records
         ud.classify_device.side_effect = usb_driver.classify_device
         ud.helper_status.return_value = (
