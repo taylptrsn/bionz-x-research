@@ -1,0 +1,56 @@
+name: Fork Attribution Guard
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: fork-attribution-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  attribution-guard:
+    name: Check Contributor Attribution (Fork Guard)
+    if: github.repository == 'taylptrsn/bionz-x-research'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Fetch branch diff and verify attribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          rm -rf work && mkdir -p work && cd work
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO_FULL}.git"
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            TARGET_SHA="$PR_HEAD_SHA"
+            BASE_REF="origin/$PR_BASE_REF"
+            git fetch -q --filter=blob:none --depth=200 origin "$PR_BASE_REF" "$TARGET_SHA" || git fetch -q --filter=blob:none origin "$PR_BASE_REF" "$TARGET_SHA"
+          else
+            TARGET_SHA="$HEAD_SHA"
+            git fetch -q --filter=blob:none --depth=200 origin main "$TARGET_SHA" || git fetch -q --filter=blob:none origin main "$TARGET_SHA"
+            if [[ -n "${BEFORE_SHA:-}" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+              git fetch -q --filter=blob:none --depth=200 origin "$BEFORE_SHA" || true
+              BASE_REF="$BEFORE_SHA"
+            else
+              BASE_REF="origin/main"
+            fi
+          fi
+
+          if ! git merge-base "$BASE_REF" "$TARGET_SHA" >/dev/null 2>&1; then
+            git fetch -q --filter=blob:none --unshallow || true
+          fi
+
+          git checkout -q --detach "$TARGET_SHA"
+          python3 .github/scripts/check_attribution.py --base "$BASE_REF" --head HEAD
