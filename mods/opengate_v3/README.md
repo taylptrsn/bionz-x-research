@@ -3,10 +3,10 @@
 | | |
 | :--- | :--- |
 | **Authors** | [ivica00](https://github.com/ivica00) (`ILCE-6400` v3), [taylptrsn](https://github.com/taylptrsn) (`ILCE-7C` FW 2.03 Tier A & 6K Tier C port / refactor) |
-| **Status** | **Verified on camera** (`ILCE-6400` 2.00 `8.2.6.0` [E0895](../../docs/evidence/0895-a6400-opengate-v3-4k-wrap-and-5k1-fixes.md), [E0898](../../docs/evidence/0898-a6400-opengate-4k-camcore-smooth-24p.md); `ILCE-7C` 2.03 Tier C 6K [E1300007](../../docs/evidence/1300007-ilce-7c-203-tierc-6k-opengate-physical.md)); **Emulator only** (`ILCE-6400` 2.00 `8.2.5.7` [E0894](../../docs/evidence/0894-a6400-opengate-v3-unified-smod-qemu-e2e.md), [E0898](../../docs/evidence/0898-a6400-opengate-4k-camcore-smooth-24p.md)) |
-| **Tested on** | `ILCE-6400` FW 2.00 (`8.2.6.0`, 2026-12); `ILCE-7C` FW 2.03 (`8.2.7.6` Tier C `Open Gate (6K)`, 2026-12-24) |
+| **Status** | **Verified on camera** (`ILCE-6400` 2.00 `8.2.6.0` [E0895](../../docs/evidence/0895-a6400-opengate-v3-4k-wrap-and-5k1-fixes.md), [E0898](../../docs/evidence/0898-a6400-opengate-4k-camcore-smooth-24p.md); `ILCE-7C` 2.03 Tier C 6K [E1300007](../../docs/evidence/1300007-ilce-7c-203-tierc-6k-opengate-physical.md), [E2600012](../../docs/evidence/2600012-ilce-7c-203-opengate-endurance-and-hd-50p-60p.md)); **Emulator only** (`ILCE-6400` 2.00 `8.2.5.7` [E0894](../../docs/evidence/0894-a6400-opengate-v3-unified-smod-qemu-e2e.md), [E0898](../../docs/evidence/0898-a6400-opengate-4k-camcore-smooth-24p.md)) |
+| **Tested on** | `ILCE-6400` FW 2.00 (`8.2.6.0`, 2026-12); `ILCE-7C` FW 2.03 (`8.2.7.6` Tier C `Open Gate (6K)` + `50p`/`60p` HD pass-through, 2026-12-24) |
 | **Known issues** | None reported for shipping `5.1K OpenGate` or `ILCE-7C` Tier C `6K 24p` (`6000×4000`, `dy=+624`) / `6K 25p` (`6000×3920`, `dy=+528`); `ILCE-7C` PAL `6K 25p` uses `98.0%` sensor height (`3920` of `4000` lines) to preserve `L0` frame-budget headroom |
-| **Not tested yet** | Physical `ILCE-6400` `8.2.5.7` hardware; `ILCE-6400` `6K Full-Gate` `Patch B v4` motion test; `ILCE-7C` `50p`/`60p` HD modes |
+| **Not tested yet** | Physical `ILCE-6400` `8.2.5.7` hardware; `ILCE-6400` `6K Full-Gate` `Patch B v4` motion test |
 | **How to revert** | Set `4K Gate` (and `HD Gate` on `ILCE-6400`) to `OFF` in `MENU -> Mods -> Open Gate >` (restores all patched `/dev/mem` sites to stock), or power-cycle the camera |
 | **What to send back** | `/tmp_bt/mods/opengate_v3.log`, `ffprobe` / clip details (`tkhd`, resolution, fps), via a [physical test report](../../.github/ISSUE_TEMPLATE/physical-test-report.yml) |
 

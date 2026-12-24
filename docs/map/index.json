@@ -5930,7 +5930,8 @@
         "C2600008",
         "C2600009",
         "C2600010",
-        "C2600011"
+        "C2600011",
+        "C2600012"
       ],
       "inactive_claims": [
         "C18",
@@ -6052,7 +6053,8 @@
         "C9107",
         "C9108",
         "C9109",
-        "C9120"
+        "C9120",
+        "C2600012"
       ],
       "inactive_claims": [
         "C18"
@@ -37871,6 +37873,15 @@
         "kind": "claim",
         "id": "C2600011",
         "file": "2600011-ilce-7c-203-arrivederci-modsui-wifisync-physical.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600012": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600012",
+        "file": "2600012-ilce-7c-203-opengate-endurance-and-hd-50p-60p.md",
         "status": "verified-physical"
       }
     ],
@@ -70396,6 +70407,9 @@
       "mods"
     ],
     "2600011-ilce-7c-203-arrivederci-modsui-wifisync-physical.md": [
+      "mods"
+    ],
+    "2600012-ilce-7c-203-opengate-endurance-and-hd-50p-60p.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [
