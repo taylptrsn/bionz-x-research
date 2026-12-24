@@ -150,7 +150,7 @@
 #define ES_SCAN_SLOW_MIN_Q12    160u
 #define ES_SCAN_REF_CLEAN_Q12   96u
 #define ES_SCAN_DRIFT_MIN_Q12   160u
-#define ES_SCAN_TLV_MIN_US      10000u
+#define ES_SCAN_TLV_MIN_US      7500u
 #define ES_SCAN_TLV_MAX_US      50000u
 #define ES_SCAN_FAST_N          7u
 #define ES_SCAN_FAST_START      3u
@@ -516,10 +516,12 @@ static void es_step_var(volatile struct es_state *st, int dir) {
     uint32_t cand_us = es_clamp_us_q8((uint32_t)es_var_us_q8_for_denom(cand_d), cfg0);
     uint32_t diff_us = (cand_us > cur_us) ? (cand_us - cur_us) : (cur_us - cand_us);
     if (cand_d != d && diff_us < (ES_VAR_1H_Q8_IMX410 >> 1)) {
-        /* 0.5H floor prevents dead clicks at fast shutters while preserving 0.1 steps near 1/100 s. */
+        /* 0.5H floor prevents dead clicks at fast shutters while preserving 0.1 steps near 1/100 s.
+         * Medium mode steps by 5H so it stays faster than Fine at high shutter speeds. */
+        uint32_t h_step = (step_mode == 1u) ? (5u * ES_VAR_1H_Q8_IMX410) : ES_VAR_1H_Q8_IMX410;
         uint32_t new_us = (dir > 0)
-                              ? ((cur_us > ES_VAR_1H_Q8_IMX410) ? (cur_us - ES_VAR_1H_Q8_IMX410) : 0u)
-                              : (cur_us + ES_VAR_1H_Q8_IMX410);
+                              ? ((cur_us > h_step) ? (cur_us - h_step) : 0u)
+                              : (cur_us + h_step);
         es_set_var_us_q8(st, new_us, 1);
     } else {
         es_set_var_denom(st, cand_d, 1);
@@ -1431,8 +1433,9 @@ static uint32_t es_ae_read_u32(const es_ae_ring_t *ring, uint32_t pa) {
 
 static int es_sample_ae_rows(const es_ae_ring_t *ring, uint32_t raw_out[ES_SCAN_ROWS]) {
     uint32_t idx_off = (AE_RING_IDX_PA & 4095u) >> 2;
-    for (uint32_t attempt = 0u; attempt < 2u; attempt++) {
+    for (uint32_t attempt = 0u; attempt < 3u; attempt++) {
         uint32_t idx = ring->pg_idx[idx_off];
+        __asm__ volatile("dmb" ::: "memory");
         if (idx > 1u) {
             write_log("es_ae_ix", idx, 0u, 1u);
             return -1;
@@ -1448,11 +1451,12 @@ static int es_sample_ae_rows(const es_ae_ring_t *ring, uint32_t raw_out[ES_SCAN_
             }
             raw_out[r] = sum;
         }
+        __asm__ volatile("dmb" ::: "memory");
         if (ring->pg_idx[idx_off] == idx) {
             return 0;
         }
     }
-    return 0;
+    return -1;
 }
 
 static int es_rows_to_log_q8(
@@ -1897,11 +1901,11 @@ static void es_run_auto_scan(
         aborted = 1;
     } else {
         /* Step 0: Measure live sensor frame period T_lv from 4 consecutive AE-ring VD flips
-         * (2 ms poll => +-0.25 ms precision) and capture one 360-deg reference profile at
+         * (1 ms poll => +-0.25 ms worst-case per frame) and capture one 360-deg reference profile at
          * T_ref = T_lv (exact sinc(k)=0 null for every stationary flicker harmonic f_L = k * f_lv). */
-        if (es_wait_ae_flips(st, liro, &ring, usleep_fn, 1u, 1u, 2000u, &aborted) == 0) {
+        if (es_wait_ae_flips(st, liro, &ring, usleep_fn, 1u, 1u, 1000u, &aborted) == 0) {
             uint64_t t0 = es_now_us();
-            if (es_wait_ae_flips(st, liro, &ring, usleep_fn, 4u, 1u, 2000u, &aborted) == 0) {
+            if (es_wait_ae_flips(st, liro, &ring, usleep_fn, 4u, 1u, 1000u, &aborted) == 0) {
                 uint64_t t1 = es_now_us();
                 uint32_t t_lv_us = (t1 > t0) ? (uint32_t)es_udiv64_32(t1 - t0 + 2ULL, 4u) : 16683u;
                 if (t_lv_us < ES_SCAN_TLV_MIN_US) t_lv_us = ES_SCAN_TLV_MIN_US;
@@ -1950,11 +1954,15 @@ static void es_run_auto_scan(
 
         if (!aborted && valid_cnt >= 3u && valid[s1_start]) {
             /* Select unified scoring mode cleanly from physics:
-             *  - Mode 0 (drifting): strong temporal signal (max_et >= 160 Q12) -> pure E_temp
-             *    (100% scene-invariant and immune to T_lv highlight clipping)
+             *  - Mode 0 (drifting): >= 2 candidates with strong temporal signal (etemp >= 160 Q12)
+             *    -> pure E_temp (immune to both a single jolted candidate and T_lv highlight clipping)
              *  - Mode 1 (stationary / low-drift): clean unclipped T_lv ref -> E_temp + E_stat(ref)
              *  - Mode 2 (clipped/noisy T_lv fallback): E_temp + compact normalized multi-lag d2 */
-            if (max_et >= ES_SCAN_DRIFT_MIN_Q12) {
+            uint32_t high_et_cnt = 0u;
+            for (uint32_t i = 0u; i < s1_n; i++) {
+                if (valid[i] && etemps[i] >= ES_SCAN_DRIFT_MIN_Q12) high_et_cnt++;
+            }
+            if (high_et_cnt >= 2u) {
                 score_mode = 0u;
             } else if (ref_ok && ref_et <= ES_SCAN_REF_CLEAN_Q12) {
                 score_mode = 1u;
@@ -2000,7 +2008,11 @@ static void es_run_auto_scan(
                     if (aborted) break;
                 }
                 if (!aborted) {
-                    if (max_et >= ES_SCAN_DRIFT_MIN_Q12) {
+                    uint32_t high_et_cnt_ext = 0u;
+                    for (uint32_t i = 0u; i < s1_n; i++) {
+                        if (valid[i] && etemps[i] >= ES_SCAN_DRIFT_MIN_Q12) high_et_cnt_ext++;
+                    }
+                    if (high_et_cnt_ext >= 2u) {
                         score_mode = 0u;
                     } else if (ref_ok && ref_et <= ES_SCAN_REF_CLEAN_Q12) {
                         score_mode = 1u;
@@ -2022,13 +2034,31 @@ static void es_run_auto_scan(
                 best_score = scores[best_i];
 
                 if (found_valley) {
-                    /* Stage 2: tight fine T-steps around Stage 1 valley bottom in pure us_q8 */
+                    /* Stage 2: tight fine T-steps around Stage 1 valley bottom in pure us_q8.
+                     * When the valley came from the wider extended sweep (best_i >= 15),
+                     * span Stage 2 dynamically across [cands_us[best_i - 1], cands_us[best_i + 1]]. */
                     uint32_t fine_cands[8];
                     uint32_t c1_us = best_us;
-                    for (uint32_t i = 0u; i < s2_n; i++) {
-                        fine_cands[i] = es_clamp_us_q8(
-                            (uint32_t)es_udiv64_32((uint64_t)c1_us * (uint64_t)stage2_t_pm[i] + 500ULL, 1000u),
-                            st->cfg[0]);
+                    if (best_i >= ES_SCAN_STAGE1_N) {
+                        uint32_t lo_us = cands_us[best_i - 1u];
+                        uint32_t hi_us = (best_i + 1u < s1_n)
+                                             ? cands_us[best_i + 1u]
+                                             : es_clamp_us_q8(
+                                                   (uint32_t)es_udiv64_32((uint64_t)c1_us * 109ULL + 50ULL, 100u),
+                                                   st->cfg[0]);
+                        uint32_t span = (hi_us > lo_us) ? (hi_us - lo_us) : 0u;
+                        for (uint32_t i = 0u; i < s2_n; i++) {
+                            uint32_t cu = lo_us + (uint32_t)es_udiv64_32(
+                                                      (uint64_t)span * (uint64_t)(i + 1u),
+                                                      s2_n + 1u);
+                            fine_cands[i] = es_clamp_us_q8(cu, st->cfg[0]);
+                        }
+                    } else {
+                        for (uint32_t i = 0u; i < s2_n; i++) {
+                            fine_cands[i] = es_clamp_us_q8(
+                                (uint32_t)es_udiv64_32((uint64_t)c1_us * (uint64_t)stage2_t_pm[i] + 500ULL, 1000u),
+                                st->cfg[0]);
+                        }
                     }
                     es_eval_fine_cands(st, liro, &ring, usleep_fn, fine_cands, s2_n,
                                        score_mode, ref_prof, ref_mask,
@@ -2058,11 +2088,6 @@ static void es_run_auto_scan(
         es_ae_ring_close(&ring);
     }
 
-    if (!aborted && valid_cnt > 0u) {
-        es_dump_scan_esd2(s1_n, start_us, best_us, ref_us, ref_et, score_mode, ref_prof,
-                          cands_us, etemps, estats, valid, t_pms, profs);
-    }
-
     /* Noise-calibrated lock gate: require >= 30% drop AND drop >= max(48 Q12, noise floor). */
     uint32_t noise_q12 = (ref_ok && ref_et < min_et) ? ref_et : min_et;
     if (noise_q12 == 0xFFFFFFFFu) noise_q12 = 0u;
@@ -2087,7 +2112,8 @@ static void es_run_auto_scan(
         (void)es_commit_cave_params(st);
         write_log("es_scan_ok", st->var_denom_x1000, 0u, st->active);
     } else if ((min_et >= ES_SCAN_SLOW_MIN_Q12 && min_et != 0xFFFFFFFFu) ||
-               (!found_valley && start_score >= ES_SCAN_SLOW_MIN_Q12)) {
+               (!found_valley && start_score >= ES_SCAN_SLOW_MIN_Q12) ||
+               (start_score >= ES_SCAN_SLOW_MIN_Q12 && best_score >= ES_SCAN_SLOW_MIN_Q12)) {
         es_set_var_us_q8(st, start_us, 1);
         st->scan_best_denom = st->var_denom_x1000;
         st->scan_best_score = best_score;
@@ -2101,8 +2127,12 @@ static void es_run_auto_scan(
         st->scan_best_denom = st->var_denom_x1000;
         st->scan_best_score = best_score;
         st->scan_start_score = start_score;
-        st->scan_result_kind = 2u; /* slate OK flash */
-        st->scan_result_until_ms = es_now_ms() + ES_SCAN_OK_MS;
+        if (start_score < ES_SCAN_SLOW_MIN_Q12) {
+            st->scan_result_kind = 2u; /* slate OK flash only when genuinely clean */
+            st->scan_result_until_ms = es_now_ms() + ES_SCAN_OK_MS;
+        } else {
+            st->scan_result_kind = 0u;
+        }
         st->scan_count++;
         (void)es_commit_cave_params(st);
         write_log("es_scan_keep", st->var_denom_x1000, 0u, st->active);
@@ -2117,6 +2147,11 @@ static void es_run_auto_scan(
     st->var_armed = 0u;
     st->hud_dirty = 1u;
     es_render_hud_all(st);
+
+    if (!aborted && valid_cnt > 0u) {
+        es_dump_scan_esd2(s1_n, start_us, best_us, ref_us, ref_et, score_mode, ref_prof,
+                          cands_us, etemps, estats, valid, t_pms, profs);
+    }
 }
 
 static void *es_hybrid_worker(void *arg) {

@@ -248,6 +248,9 @@ class _ModHostSim:
         self.ae_rng: random.Random = random.Random(42)
         self.ae_jolt_at_denom: float | None = None
         self.ae_jolt_done: bool = False
+        self.ae_bump2_at_denom: float | None = None
+        self.ae_bump2_done: bool = False
+        self._ae_bump2_hits: int = 0
         self.ae_waveform: str = "pulse"
         self.ae_pipe_lag: int = 0
         self.ae_freeze_idx: bool = False
@@ -493,6 +496,18 @@ class _ModHostSim:
         ):
             jolt_rows = 1
             self.ae_jolt_done = True
+        if (
+            self.ae_bump2_at_denom is not None
+            and not self.ae_bump2_done
+            and abs(denom - self.ae_bump2_at_denom) / max(self.ae_bump2_at_denom, 1.0) < 0.02
+        ):
+            self._ae_bump2_hits += 1
+            if self._ae_bump2_hits == 5:
+                jolt_rows = 2
+            if self._ae_bump2_hits >= 7:
+                self.ae_bump2_done = True
+        elif self.ae_bump2_at_denom is not None and not self.ae_bump2_done:
+            self._ae_bump2_hits = 0
 
         # Linear exposure scale matching physical ILCE-7C AE OPD w2 sums (~3000..8000 per cell)
         base_scale = 800_000.0 * T
@@ -1395,6 +1410,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         noise_sd: float = 0.008,
         mod_depth: float = 1.0,
         jolt_at_denom: float | None = None,
+        bump2_at_denom: float | None = None,
         seed: int = 42,
         waveform: str = "pulse",
         pipe_lag: int = 0,
@@ -1414,6 +1430,9 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim.ae_rng = random.Random(seed)
         sim.ae_jolt_at_denom = jolt_at_denom
         sim.ae_jolt_done = False
+        sim.ae_bump2_at_denom = bump2_at_denom
+        sim.ae_bump2_done = False
+        sim._ae_bump2_hits = 0
         sim.ae_waveform = waveform
         sim.ae_pipe_lag = pipe_lag
         if t_lv_us is not None:
@@ -1918,7 +1937,37 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim_v3.run_worker(drive_iauto)
         self.assertEqual(len(sim_v3.silent_ui_calls), 3)
         self.assertEqual(sim_v3.read_state_u32(OFF_HYB_FAIL_COUNT), 3)
+
+        # MEDIUM (cfg[3]=1) 5H floor at 1/4000 s stays 5x faster than Fine mode
+        sim_v3.set_shutter(1, 4000, valid=1)
+        self.assertEqual(sim_v3.call_cfg(0, 4, 0, 1, 0, 0, 0, 0), 0)
+        self.assertEqual(sim_v3.call_cfg(0, 1, 0, 1, 0, 0, 0, 0), 0)
+        us_4000_med = sim_v3.read_state_u32(OFF_VAR_US_LO)
+        self.assertEqual(sim_v3.send_bus_event(KEY_LEFT_PRESS), 1)
+        self.assertGreaterEqual(sim_v3.read_state_u32(OFF_VAR_US_LO) - us_4000_med, 5 * 4530)
         self.assertEqual(sim_v3.call_off(), 0)
+
+        # G7 (audit regression): Stationary 120 Hz + single 2-frame handheld bump must NOT
+        # invert score_mode to 0 (temporal-only); must stay in mode 1 and lock 1/120 Hz.
+        sim_bump = self._run_pulse_scan(
+            100, f_pwm=120.0, duty=0.5, cycles=2.0, drift=0.0,
+            scene="horizon", bump2_at_denom=100.0,
+        )
+        got_bump = sim_bump.read_state_u32(OFF_VAR_DENOM_X1000)
+        self.assertEqual(sim_bump.scan_dump[:4], b"ESD2")
+        _m, bump_n, _bs, _bb, _br, _ret, bump_mode, _brows = struct.unpack_from("<8I", sim_bump.scan_dump, 0)
+        bump_ets = [struct.unpack_from("<I", sim_bump.scan_dump, 52 + i * 36 + 4)[0] for i in range(bump_n)]
+        self.assertTrue(any(et >= 160 for et in bump_ets), f"Expected bumped candidate et >= 160, got {bump_ets}")
+        self.assertEqual(bump_mode, 1, f"Single bump inverted mode to {bump_mode}, ets={bump_ets}")
+        self.assertGreaterEqual(got_bump, 118000, f"G7 bump got={got_bump}")
+        self.assertLessEqual(got_bump, 122000, f"G7 bump got={got_bump}")
+        self.assertEqual(sim_bump.call_off(), 0)
+
+        # G8 (audit regression): Unsolvable high-start_score scan must never flash slate OK (kind=2).
+        sim_no_ok = self._run_pulse_scan(1000, f_pwm=120.3, duty=0.5, cycles=2.0, drift=0.17)
+        self.assertNotEqual(sim_no_ok.read_state_u32(OFF_SCAN_RESULT_KIND), 2)
+        self.assertGreater(sim_no_ok.read_state_u32(OFF_SCAN_SLOW_UNTIL_MS), 0)
+        self.assertEqual(sim_no_ok.call_off(), 0)
 
 
 if __name__ == "__main__":
