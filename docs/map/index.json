@@ -5928,7 +5928,8 @@
         "C2600006",
         "C2600007",
         "C2600008",
-        "C2600009"
+        "C2600009",
+        "C2600010"
       ],
       "inactive_claims": [
         "C18",
@@ -37851,6 +37852,15 @@
         "kind": "claim",
         "id": "C2600009",
         "file": "2600009-ilce-7c-203-mrpw-remote-keypad.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600010": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600010",
+        "file": "2600010-ilce-7c-203-seven-mod-effect-verification.md",
         "status": "verified-physical"
       }
     ],
@@ -70370,6 +70380,9 @@
       "mods"
     ],
     "2600009-ilce-7c-203-mrpw-remote-keypad.md": [
+      "mods"
+    ],
+    "2600010-ilce-7c-203-seven-mod-effect-verification.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

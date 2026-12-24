@@ -92,6 +92,7 @@ records = [
   "E0903:ilce-7rm4a",
   "E0904:ilce-7rm4a",
   "0904-filmsim-hardware/*",
+  "E2600010",
 ]
 
 [[entity]]
@@ -989,3 +990,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Ported remote_keypad/kpguard to ILCE-7C FW 2.03's MrpwDeviceManager architecture (libInfraRemote.so 8,692,096 B, sha256 86f9ef5109233102b5e574412007b04aebfdad6e3e0e6cf9f256bc04a2bad858) via a 210 B Thumb-2 cave payload (mrpw_c2k.S at RX tail 0x81ae68..0x81afff; hooks 0x691d8c ControlDevice and 0x6930be MakeSupportedCodeListFromBoard, 8 B stock .text modified; InfraInput queue 0x7A0020 / msg 0x016A8471; kpguard_mrpw 12,724 B). Verified in Unicorn (build_mrpw_macos.sh VERDICT PASS, 15/15 unit tests OK with 1 skip), sony-a7c QEMU (ALL_PASS 168.4 s: 0x9202 props 65->78/controls 15, all 0xD2F1..0xD2FD, 0x9207 MENU/wheel/Fn LCD diffs, clean remove rollback to 65/15), and physical ILCE-7C FW 2.03 hardware over volatile /tmp_bt (pid=162 base=0x2070d000, FREEZE threads=192, INSTALLED mrpw-v1, 054C:0D2B 0x9202 props=78 controls=15 keypad_present=13/13, 0x9207 all rc=0x2001 with LCD opening Menu to Playback1 first entry, REMOVED mrpw-v1 -> STATE stock, monotonic /proc/uptime 1877.49->1878.01->2449.49->2449.75 s)."
 evidence = ["E2600009"]
+
+[[claim]]
+id = "C2600010"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Follow-up to E0846 on physical ILCE-7C FW 2.03 (pid=162, PrismLink.mod bus_caps=127, PC Remote 054C:0D2B, zero warm reboots): all 7 previously toggle-only mods pass live RAM/hook/mount/log effect and exact OFF revert verification — BitrateBoost (row10 50M L4.2 -> 100M L5.1, row0 100M -> 200M, byte-exact revert), Cine422 (row0 High 10 L5.1/EbcMode=(4,6)/200M, ch4k0, 3 dcv_psf_table_movie*.bin tmpfs bind-mounts, clean unmount & revert), MovieNR (all 6 CAMNRMOV switches cleared, CamShadow -> 0x62eccd14, exact revert to 0x643ec99c), SLog3Ext (8 tail knots 0x0000c8c0 -> 0x0000dc80, exact revert), SilentShutterUnlock (libObj.so hook 0x07048d80 + revert, inh=0x155 341 bits cleared, gate=w, 15/2943 ExcMgr bypasses), RearLcd60fps (libbackup.so hook 0x0406c204 + byte-exact revert), and ModsTabLook (libObj.so 0x06c10220 f000f8df live). Encoded SD-card .MP4 SPS/container checks prove C0019 stock (High L5.1 8-bit 4:2:0, gop=24, 104.87 Mbps), C0020 BitrateBoost (198.08 Mbps, 1.89x), C0021 Cine422 4K 10b 420 (High 10 L5.1 10-bit 4:2:0, gop=12, 198.08 Mbps), and C0022 Cine422 4K 10b 422 I (High 4:2:2 L5.1 10-bit 4:2:2, All-Intra no stss, 104.87 Mbps). Manual checks remain for ModsTabLook icon visual, RearLcd60fps 59.94 fps LCD motion, and SilentShutterUnlock strobe sync."
+evidence = ["E2600010"]
