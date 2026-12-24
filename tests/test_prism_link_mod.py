@@ -1414,6 +1414,96 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         self.assertFalse(res_to["ok"])
         self.assertEqual(res_to["error"], "disconnect_timeout")
 
+    def test_stage_pre_senser_core_check_and_msc_reload_deferral(self) -> None:
+        from unittest import mock
+        from tools.research import prism_link
+
+        # 1. Missing core.bin fails BEFORE opening Senser (never drops camera into 054C:0336)
+        open_senser = mock.Mock()
+        with (
+            mock.patch.object(prism_link, "_detect_sony_usb", return_value=("msc", 0x0D29)),
+            mock.patch.object(prism_link, "_open_senser", open_senser),
+        ):
+            rc = prism_link.main(["stage", "--core", "/nonexistent/core.bin", "--no-auto-usb-switch"])
+        self.assertEqual(rc, 2)
+        open_senser.assert_not_called()
+
+        # 2. Warm MSC stage with reload_timeout_stale defers reload until after PC Remote hop
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            core_p = td_p / "core.bin"
+            mod_p = td_p / "PrismLink.mod"
+            core_p.write_bytes(b"BUS1" + b"\x00" * 60)
+            from src.a6400.mod_manager.smod import SMOD_MAGIC, fnv1a_32
+
+            code = b"\x70\x47\x00\x00\x00\x00\x00\x00"
+            hdr = struct.pack(
+                "<III32s6I",
+                SMOD_MAGIC, 2, 0, b"PrismLink".ljust(32, b"\x00"),
+                len(code), fnv1a_32(code), 0, 0, 0, 0,
+            )
+            mod_p.write_bytes(hdr + code)
+
+            files = {
+                prism_link.PL_STATUS: json.dumps({"pid": 162, "uptime_ms": 5000, "bus_caps": 127}).encode(),
+                "/tmp_bt/mlv2/core.bin": core_p.read_bytes(),
+                "/tmp_bt/mods/PrismLink.mod": b"old_mod_bytes",
+            }
+            senser_cmds: list[str] = []
+
+            class FakeSenserMsc:
+                def j_write(self, path: str, data: bytes) -> None:
+                    norm = path.replace("/tmp/jiritsu/../../", "/")
+                    files[norm] = bytes(data)
+                    if norm == prism_link.PL_CMD:
+                        txt = bytes(data).decode("utf-8", errors="replace")
+                        senser_cmds.append(txt.strip())
+                        seq_tok = txt.splitlines()[0].split()[0].lstrip("@")
+                        files[prism_link.PL_RESULTS] = f"{seq_tok} OK\n".encode()
+
+                def j_read(self, path: str) -> tuple[int, bytes]:
+                    norm = path.replace("/tmp/jiritsu/../../", "/")
+                    return (0, files[norm]) if norm in files else (0x10000006, b"")
+
+                def j_delete(self, path: str) -> int:
+                    files.pop(path.replace("/tmp/jiritsu/../../", "/"), None)
+                    return 0
+
+                def close(self) -> None:
+                    pass
+
+            ptp_ui_cmds: list[str] = []
+
+            class FakePtpHop:
+                def __init__(self, pid=None, wire=None):
+                    pass
+                def close(self):
+                    pass
+                def cmd(self, lines, wait_s=1.0):
+                    return "1 OK\n"
+                def ui_cmd(self, line, auto_menu=True, wait_s=1.0):
+                    ptp_ui_cmds.append(line)
+                    return "2 OK\n"
+                def read_channel(self, chan):
+                    return json.dumps({"pid": 162, "uptime_ms": 6000, "bus_caps": 127}).encode()
+
+            with (
+                mock.patch.object(prism_link, "_detect_sony_usb", return_value=("msc", 0x0D29)),
+                mock.patch.object(prism_link, "_open_senser", return_value=FakeSenserMsc()),
+                mock.patch.object(prism_link, "_poll_reload_result_senser", return_value=(False, "reload_timeout_stale (reload_scan 00000001)")),
+                mock.patch.object(prism_link, "_wait_for_usb_mode", return_value=0x0D2B),
+                mock.patch.object(prism_link, "PtpLinkSession", FakePtpHop),
+                mock.patch.object(prism_link, "check_core_gate", lambda *_a, **_kw: None),
+                mock.patch.object(prism_link, "check_warm_reboot", return_value=False),
+            ):
+                rc2 = prism_link.main([
+                    "stage", "--core", str(core_p), "--mod", str(mod_p),
+                    "--no-stage-debugger", "--no-auto-usb-switch",
+                ])
+            self.assertEqual(rc2, 0)
+            self.assertTrue(any("usb pcremote apply" in c for c in senser_cmds))
+            self.assertEqual(ptp_ui_cmds, ["reload PrismLink.mod"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -3883,6 +3883,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "push" and args.watch:
         print("Use --ptp or flash_ram_fast --watch for watch loops.", file=sys.stderr)
         return 2
+    if args.command == "stage":
+        pre_core_path = args.core or _default_core_for_msc_pid(msc_pid)
+        if pre_core_path is None or not pre_core_path.is_file():
+            body_name = _default_target_for_msc_pid(msc_pid)
+            print(
+                f"Missing core.bin for {body_name}; pass --core <path> "
+                f"(build via `tools/native_camera/mlv2/build_macos.sh` or `build_wsl.sh`).",
+                file=sys.stderr,
+            )
+            return 2
 
     with _host_lock(), _temporary_msc_winusb_swap(msc_pid, enabled=not args.no_driver_swap):
         sess = _open_senser(msc_pid)
@@ -4537,6 +4547,7 @@ def main(argv: list[str] | None = None) -> int:
                             print("WARM_REBOOT_DETECTED", file=sys.stderr)
                     except Exception:
                         pass
+                defer_ptp_reload = False
                 if st_pre != 0:
                     try:
                         st_rec, raw_rec = _senser_read_bytes(sess, "/tmp_bt/mlv2/receipt")
@@ -4757,20 +4768,33 @@ def main(argv: list[str] | None = None) -> int:
                         print("Timed out waiting for PrismLink status.json.", file=sys.stderr)
                         return 1
                 else:
-                    try:
-                        sess.j_delete(senser_path("/tmp_bt/mlv2/reload.result"))
-                    except Exception:
-                        pass
-                    r_wrl = _senser_cmd(sess, [f"reload {args.mod.name}"], wait_s=1.2)
-                    if not parse_cmd_reply(r_wrl)[0]:
-                        return _emit_reply_or_err(r_wrl, json_mode=args.json, quiet=args.quiet)
-                    rr_ok_s, rr_txt_s = _poll_reload_result_senser(sess, [args.mod.name], wait_s=3.0)
-                    if not rr_ok_s:
-                        if args.json:
-                            print(json.dumps({"ok": False, "error": "warm_reload_failed", "reload_result": rr_txt_s}, indent=2))
-                        else:
-                            print(f"Warm stage reload failed: {rr_txt_s}", file=sys.stderr)
-                        return 1
+                    need_warm_reload = (args.mod.name not in skipped) or any(
+                        p.name not in skipped for p in (args.extra_mod or [])
+                    )
+                    if need_warm_reload:
+                        try:
+                            sess.j_delete(senser_path("/tmp_bt/mlv2/reload.result"))
+                        except Exception:
+                            pass
+                        r_wrl = _senser_cmd(sess, [f"reload {args.mod.name}"], wait_s=1.2)
+                        if not parse_cmd_reply(r_wrl)[0]:
+                            return _emit_reply_or_err(r_wrl, json_mode=args.json, quiet=args.quiet)
+                        rr_ok_s, rr_txt_s = _poll_reload_result_senser(sess, [args.mod.name], wait_s=3.0)
+                        if not rr_ok_s:
+                            if "reload_timeout" in rr_txt_s:
+                                # Sony MSC media view parks the im.elf UI loop; hop to PC Remote first and reload there.
+                                defer_ptp_reload = True
+                                if not args.json and not args.quiet:
+                                    print(
+                                        f"Note: MSC UI loop parked ({rr_txt_s}); deferring reload until after PC Remote hop.",
+                                        file=sys.stderr,
+                                    )
+                            else:
+                                if args.json:
+                                    print(json.dumps({"ok": False, "error": "warm_reload_failed", "reload_result": rr_txt_s}, indent=2))
+                                else:
+                                    print(f"Warm stage reload failed: {rr_txt_s}", file=sys.stderr)
+                                return 1
                 try:
                     rep_sw = _senser_cmd(sess, ["usb pcremote apply"], wait_s=1.5)
                     if not args.json and not args.quiet:
@@ -4797,7 +4821,12 @@ def main(argv: list[str] | None = None) -> int:
                             time.sleep(0.35)
                             continue
                         st_hop = json.loads(sess_hop.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace"))
-                        if st_pre == 0 and (core_changed or not (int(st_hop.get("bus_caps", 0)) & 0x40)):
+                        if defer_ptp_reload:
+                            sess_hop.ui_cmd(f"reload {args.mod.name}", auto_menu=True, wait_s=2.0)
+                            r_hop_rl = sess_hop.cmd(["status"], wait_s=1.0)
+                            if parse_cmd_reply(r_hop_rl)[0]:
+                                st_hop = json.loads(sess_hop.read_channel(PL_CH_STATUS).decode("utf-8", errors="replace"))
+                        elif st_pre == 0 and (core_changed or not (int(st_hop.get("bus_caps", 0)) & 0x40)):
                             sess_hop.pulse_menu()
                             time.sleep(0.5)
                             r_hop2 = sess_hop.cmd(["status"], wait_s=1.0)
