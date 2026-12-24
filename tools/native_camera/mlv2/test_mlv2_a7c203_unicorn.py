@@ -112,7 +112,7 @@ class Cam:
             m.mem_map(base, size)
         m.mem_write(TARGETS + 0x100, ORIG12)
         m.mem_write(STUBS, b'\x00\x20\x70\x47' * 0x100)
-        for page in sorted({(OB + a) & ~0xFFF for a in (EV_NEW, EV_CTOR, EV_PUSH, EV_MGR)}):
+        for page in sorted({(OB + a) & ~0xFFF for a in (EV_NEW, EV_CTOR, EV_PUSH, EV_MGR, 0x0085321E)}):
             m.mem_map(page, 0x1000)
         m.mem_write(OB + EV_MGR, struct.pack('<I', 0x3E000100))
         vt = NODES + 0x1000

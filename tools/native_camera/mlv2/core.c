@@ -99,7 +99,7 @@ typedef struct {
     uint8_t  in_folder;
     void **original_children;
     int32_t original_child_count;
-    uint8_t  oril_checked, oril_ok, oril_pad[2];
+    uint8_t  oril_checked, oril_ok, fsys_synced, oril_pad;
     uint32_t oril_b8, oril_bc;
     uint32_t oril_aux48;   /* ORIL header word at +0x48 (TGT1 aux disambiguator, E9106) */
 } Ctx;
@@ -303,9 +303,14 @@ static int node_int_prop(Node *n, int32_t prop, int32_t *out) {
  * uses the sixth tab's icon instead. The hook is looked up at the live libObj.so base; on the
  * ILCE-6400 2.00 public updater build 8.2.5.7 the lookup sits 0x70 later (MTL_HOOK_ADDR_FW200). */
 static int mtl_present(void) {
-#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || defined(MLV2_TARGET_A7C_203) || \
+#if defined(MLV2_TARGET_A6100) || defined(MLV2_TARGET_A7C) || \
     defined(MLV2_TARGET_ILCE7RM3A) || defined(MLV2_TARGET_ZVE10)
     return 0;   /* a6100/a7c have no v1 ModsTabLook hook; always use the sixth tab's icon */
+#elif defined(MLV2_TARGET_A7C_203)   /* ModsTabLook */
+    /* ILCE-7C 2.03: alcor index lookup at libObj.so + 0x0085321e (REF_LIBOBJ_BASE 0x05d18000 -> 0x0656b21e).
+     * The SMOD v2 hook writes ldr.w pc, [pc] (0xf000f8df) at +2. */
+    if (!core_libobj_ok) return 0;
+    return *(volatile uint32_t *)(REF_LIBOBJ_BASE + 0x0085321eu + 2u + core_libobj_bias) == 0xf000f8dfu;
 #elif defined(MLV2_TARGET_ILCE7RM4A)   /* ModsTabLook */
     /* ILCE-7RM4A 1.13: the 8.2.5.7 lookup at libObj.so + 0x85fbde (ModsTabLook --target ilce_7rm4a, E0829).
      * The SMOD v2 hook writes ldr.w pc, [pc] there. */
@@ -902,7 +907,160 @@ static void scan_dir(Ctx *c, const char *dir) { scan_mods_in(c, dir, 0); }
 /* Rescan every folder and merge: enabled mods always stay; disabled ones follow the files. */
 static void preserve_sub_vals(const Mod *old, Mod *nm);
 
+#ifdef MLV2_TARGET_A7C_203
+/* Path B: copy .mod files from UHS-II SD card <drv>:/MODS/ into /tmp_bt/mods/ via Sony libInfraFsys.so.
+ * Offsets & 6-byte FNV-1a prologues pinned to ILCE-7C FW 2.03 (ilce7c-fw203-8276.json).
+ * Fail-closed: if libInfraFsys.so is absent or prologues do not match, returns immediately. */
+typedef int (*fsys_open_t)(const char *path, uint32_t *handle, int flags);
+typedef int (*fsys_read_t)(int handle, void *buf, int32_t len);
+typedef int (*fsys_close_t)(int handle);
+typedef int (*fsys_findfirst_t)(const char *pattern, uint32_t attr_mask, void *fi);
+typedef int (*fsys_findnext_t)(void *fi);
+
+static void sync_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb, uint8_t *fsys_io, uint32_t fsys_io_sz) {
+    SmodRelocLib lib;
+    ml_memset(&lib, 0, sizeof(lib));
+    const char *ln = "libInfraFsys.so";
+    for (uint32_t i = 0; ln[i]; i++) lib.name[i] = ln[i];
+    uint32_t base = 0u;
+    if (!maps_bases(&lib, 1u, &base) || !base) return;
+
+    /* Verify exact ILCE-7C FW 2.03 prologues before calling any function pointer. */
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001e57cu), 6u) != 0xff2623ddu) return;
+    if (ml_fnv1a((const uint8_t *)(base + 0x00019088u), 6u) != 0x99be8b36u) return;
+    if (ml_fnv1a((const uint8_t *)(base + 0x00018fc0u), 8u) != 0xa0fd0e8cu) return;
+    if (ml_fnv1a((const uint8_t *)(base + 0x00019e88u), 6u) != 0xebef8eccu) return;
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001a074u), 6u) != 0x44f97f31u) return;
+
+    fsys_open_t      f_open  = (fsys_open_t)((base + 0x0001e57cu) | 1u);
+    fsys_read_t      f_read  = (fsys_read_t)((base + 0x00019088u) | 1u);
+    fsys_close_t     f_close = (fsys_close_t)((base + 0x00018fc0u) | 1u);
+    fsys_findfirst_t f_first = (fsys_findfirst_t)((base + 0x00019e88u) | 1u);
+    fsys_findnext_t  f_next  = (fsys_findnext_t)((base + 0x0001a074u) | 1u);
+
+    ml_sc3(39 /* SYS_mkdir */, (int)"/tmp_bt/mods", 0700, 0);
+
+    /* Scan drives A:..Z: (on ILCE-7C, A: is PMHOME INFO/LICENSE; SD card gets another letter!). */
+    char sd_dir[16];
+    char pat[16];
+    char off_p[16];
+    int found_drv = 0;
+    for (char drv = 'A'; drv <= 'Z'; drv++) {
+        off_p[0] = drv; off_p[1] = ':'; off_p[2] = '/';
+        off_p[3] = 'M'; off_p[4] = 'L'; off_p[5] = 'V'; off_p[6] = '2';
+        off_p[7] = '.'; off_p[8] = 'O'; off_p[9] = 'F'; off_p[10] = 'F'; off_p[11] = 0;
+        uint32_t oh = 0u;
+        if (f_open(off_p, &oh, 1) == 0) {
+            f_close((int)oh);
+            c->fsys_synced = 1u;
+            ml_log("fsys_mlv2_off", (uint32_t)(uint8_t)drv);
+            return;
+        }
+        pat[0] = drv; pat[1] = ':'; pat[2] = '/';
+        pat[3] = 'M'; pat[4] = 'O'; pat[5] = 'D'; pat[6] = 'S';
+        pat[7] = '/'; pat[8] = '*'; pat[9] = 0;
+        int rc = f_first(pat, 0x80u, fsys_fb);
+        if (rc == 2) {
+            pat[9] = '.'; pat[10] = '*'; pat[11] = 0;
+            rc = f_first(pat, 0x80u, fsys_fb);
+        }
+        if (rc == 0) {
+            sd_dir[0] = drv; sd_dir[1] = ':'; sd_dir[2] = '/';
+            sd_dir[3] = 'M'; sd_dir[4] = 'O'; sd_dir[5] = 'D'; sd_dir[6] = 'S';
+            sd_dir[7] = '/'; sd_dir[8] = 0;
+            found_drv = (int)(uint8_t)drv;
+            ml_log("fsys_drv", (uint32_t)found_drv);
+            break;
+        }
+    }
+    if (!found_drv) {
+        /* Log which drives mounted at all (for diagnostics), then retry on next MENU open. */
+        uint32_t mask = 0u;
+        for (char drv = 'A'; drv <= 'Z'; drv++) {
+            pat[0] = drv; pat[1] = ':'; pat[2] = '/'; pat[3] = '*'; pat[4] = 0;
+            if (f_first(pat, 0x80u, fsys_fb) == 0) mask |= (1u << (uint32_t)(drv - 'A'));
+        }
+        ml_log("fsys_drvmask", mask);
+        return;
+    }
+
+    uint32_t copied = 0u;
+    for (uint32_t step = 0u; step < 64u; step++) {
+        const char *name = *(const char * const *)fsys_fb;
+        if (name && name[0]) {
+            uint32_t nlen = 0u;
+            int bad = 0;
+            while (name[nlen] && nlen < 44u) {
+                if (name[nlen] == '/' || name[nlen] == '\\') bad = 1;
+                if (name[nlen] == '.' && name[nlen + 1u] == '.') bad = 1;
+                nlen++;
+            }
+            if (!bad && nlen >= 5u && nlen < 40u &&
+                name[nlen - 4u] == '.' &&
+                (name[nlen - 3u] == 'm' || name[nlen - 3u] == 'M') &&
+                (name[nlen - 2u] == 'o' || name[nlen - 2u] == 'O') &&
+                (name[nlen - 1u] == 'd' || name[nlen - 1u] == 'D')) {
+                char src_p[64], tmp_p[64], dst_p[64];
+                const char *spfx = sd_dir;
+                const char *dpfx = "/tmp_bt/mods/";
+                uint32_t i = 0u, j = 0u;
+                while (spfx[i]) { src_p[i] = spfx[i]; i++; }
+                for (uint32_t k = 0u; k < nlen; k++) src_p[i++] = name[k];
+                src_p[i] = 0;
+
+                while (dpfx[j]) { dst_p[j] = dpfx[j]; tmp_p[j] = dpfx[j]; j++; }
+                for (uint32_t k = 0u; k < nlen - 3u; k++) { dst_p[j] = name[k]; tmp_p[j] = name[k]; j++; }
+                /* Normalize .MOD -> .mod so core.c ends_with_mod() always matches! */
+                dst_p[j] = 'm'; tmp_p[j] = 'm'; j++;
+                dst_p[j] = 'o'; tmp_p[j] = 'o'; j++;
+                dst_p[j] = 'd'; tmp_p[j] = 'd'; j++;
+                dst_p[j] = 0;
+                tmp_p[j] = '.'; tmp_p[j + 1u] = 't'; tmp_p[j + 2u] = 'm'; tmp_p[j + 3u] = 'p'; tmp_p[j + 4u] = 0;
+
+                uint32_t h = 0u;
+                if (f_open(src_p, &h, 1) == 0) {
+                    int out = ml_open(tmp_p, 01 | 0100 | 01000 /* O_WRONLY|O_CREAT|O_TRUNC */);
+                    if (out >= 0) {
+                        uint32_t total = 0u;
+                        int ok = 1;
+                        while (total < 524288u) {
+                            int nr = f_read((int)h, fsys_io, (int32_t)fsys_io_sz);
+                            if (nr <= 0) break;
+                            if (ml_write(out, fsys_io, (uint32_t)nr) != nr) { ok = 0; break; }
+                            total += (uint32_t)nr;
+                        }
+                        ml_close(out);
+                        if (ok && total >= 64u) {
+                            ml_sc3(38 /* SYS_rename */, (int)tmp_p, (int)dst_p, 0);
+                            copied++;
+                        } else {
+                            ml_unlink(tmp_p);
+                        }
+                    }
+                    f_close((int)h);
+                }
+            }
+        }
+        if (f_next(fsys_fb) != 0) break;
+    }
+    c->fsys_synced = 1u;
+    ml_log("fsys_synced", copied);
+}
+
+static void sync_sd_mods_via_fsys(Ctx *c) {
+    if (c->fsys_synced) return;
+    uint32_t scratch = ml_mmap_rwx(8192u);
+    if (!scratch) return;
+    ml_memset((void *)scratch, 0, 2112u);
+    sync_sd_mods_via_fsys_buf(c, (uint8_t *)scratch, (uint8_t *)(scratch + 4096u), 4096u);
+    ml_munmap(scratch, 8192u);
+}
+#endif
+
 static void rescan(Ctx *c) {
+#ifdef MLV2_TARGET_A7C_203
+    sync_sd_mods_via_fsys(c);
+#endif
     /* Folders in priority order, NUL-separated (built at run time; no pointer table). */
     const char *dirs = "/mnt/mmca1/mods\0/media/mmca1/mods\0/mnt/sd/mods\0/tmp_bt/mods\0";
     int managed = ml_open(MLV2_SD_MANAGED, ML_O_RDONLY);
