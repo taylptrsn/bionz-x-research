@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
 import re
 import struct
 import sys
@@ -119,7 +120,7 @@ FIRMWARE_ERROR_HINTS: dict[str, str] = {
     "read_open": "Remote file could not be opened (missing or permission denied).",
     "dbg_unqualified": "prism_usb_debugd is unqualified on this body/firmware.",
     "dbg_no_bin": "Stage prism_usb_debugd.elf with `prism_link stage` or `debugger on --bin`.",
-    "shot_no_osd": "No OSD framebuffer mapping discovered; try entering Live View or `gfx-off`.",
+    "shot_no_osd": "No OSD framebuffer mapping discovered; try entering Live View.",
     "shot_busy": "Previous OSD shot is still pending; wait briefly and retry.",
     "shot_mmap": "Failed to mmap OSD framebuffer.",
     "bad_sub": "Submenu index out of range; inspect `prism_link mods` for valid items.",
@@ -1090,15 +1091,52 @@ def _default_guard_pair(msc_pid: int | None) -> tuple[Path, Path] | None:
     return None
 
 
+def _ptp_cooldown_path(path: Path | None = None) -> Path:
+    return path if path is not None else (DEFAULT_STATE_FILE.parent / ".ptp_last_close")
+
+
+def _record_ptp_close_ts(path: Path | None = None, now: float | None = None) -> None:
+    p = _ptp_cooldown_path(path)
+    ts = time.time() if now is None else float(now)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{ts:.6f}\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _wait_ptp_cooldown(cooldown_s: float | None = None, path: Path | None = None) -> float:
+    if cooldown_s is None:
+        raw = os.environ.get("PRISM_PTP_COOLDOWN_S", "0.50")
+        try:
+            cooldown_s = float(raw)
+        except ValueError:
+            cooldown_s = 0.50
+    if cooldown_s <= 0.0:
+        return 0.0
+    p = _ptp_cooldown_path(path)
+    try:
+        last_ts = float(p.read_text(encoding="utf-8").strip())
+    except Exception:
+        return 0.0
+    rem = cooldown_s - (time.time() - last_ts)
+    if 0.0 < rem <= cooldown_s:
+        time.sleep(rem)
+        return rem
+    return 0.0
+
+
 def _ptp_open_with_reclaim(pid: int | None = None):
     from tools.research.filmsim_auto_eval import _reopen_ptp_no_close
 
+    _wait_ptp_cooldown()
+    allow_port_reset = os.environ.get("PRISM_PTP_ALLOW_PORT_RESET") == "1"
     if sys.platform == "darwin":
         _reclaim_macos_ptp()
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
-            client, _ = _reopen_ptp_no_close(None, pid=pid)
+            client, _ = _reopen_ptp_no_close(None, pid=pid, allow_port_reset=allow_port_reset)
             return client
         except Exception as exc:
             last_exc = exc
@@ -1858,10 +1896,18 @@ class PtpLinkSession:
         import threading
 
         def _safe_close() -> None:
+            drain = getattr(self.wire, "drain_events", None)
+            if callable(drain):
+                try:
+                    drain()
+                except Exception:
+                    pass
             try:
                 self.wire.close()
             except Exception:
                 pass
+            if self.client is not None:
+                _record_ptp_close_ts()
 
         t = threading.Thread(target=_safe_close, daemon=True)
         t.start()
@@ -2723,8 +2769,6 @@ def main(argv: list[str] | None = None) -> int:
     p_batch.add_argument("--stdin", action="store_true", help="Read one command per line from stdin")
     p_batch.add_argument("--fail-fast", action="store_true", help="Stop on first non-OK command")
     p_batch.add_argument("--wait-s", type=float, default=1.5, help="Per-command reply wait seconds (default: 1.5)")
-    p_gfx = _add_sub("gfx-off", help="Override gfx_ctx_off for OSD discovery")
-    p_gfx.add_argument("offset_hex")
     _add_sub("dump", help="Write diagnostic dump to SD card prism_diag/")
     _add_sub("prepare-off", help="Safely disable other mods and debugger before teardown")
     p_maps = _add_sub("maps", help="Read /proc/self/maps with optional filtering and summary")
@@ -3978,8 +4022,6 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_reply_or_err(sess_p.ui_cmd(f"emit {args.event_hex} {args.type} {args.flag}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
                 if args.command == "tap":
                     return _emit_reply_or_err(sess_p.ui_cmd(f"tap {args.x} {args.y}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
-                if args.command == "gfx-off":
-                    return _emit_reply_or_err(sess_p.cmd([f"gfx-off {args.offset_hex}"]), json_mode=args.json, quiet=args.quiet)
                 if args.command == "dump":
                     return _emit_reply_or_err(sess_p.cmd(["dump"], wait_s=3.0), json_mode=args.json, quiet=args.quiet)
                 if args.command == "prepare-off":
@@ -4520,12 +4562,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "shot":
                 if args.buf:
                     return _emit_reply_or_err(_senser_cmd(sess, ["shot buf"], wait_s=1.2), json_mode=args.json, quiet=args.quiet)
-                if args.half:
-                    cmd_txt = "shot ram half"
-                    remote_shot = PL_SHOT
-                elif args.ram:
-                    cmd_txt = "shot ram ppm" if args.ppm else "shot ram"
-                    remote_shot = PL_SHOT if args.ppm else PL_SHOT_RAW
+                if args.half or args.ram:
+                    cmd_txt = "shot ram"
+                    remote_shot = PL_SHOT_RAW
                 else:
                     cmd_txt = "shot"
                     remote_shot = ""
@@ -4557,8 +4596,6 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"SAVED {args.out} ({len(payload)} B, {fmt})")
                     return 0
                 return _emit_binary_or_save(payload, None, fmt, json_mode=args.json)
-            if args.command == "gfx-off":
-                return _emit_reply_or_err(_senser_cmd(sess, [f"gfx-off {args.offset_hex}"]), json_mode=args.json, quiet=args.quiet)
             if args.command == "dump":
                 return _emit_reply_or_err(_senser_cmd(sess, ["dump"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
             if args.command == "maps":

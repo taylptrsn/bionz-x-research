@@ -536,6 +536,7 @@ def _reopen_ptp_no_close(
     backend: str = "libusb",
     pid: int | None = None,
     target: str | None = None,
+    allow_port_reset: bool = True,
 ) -> tuple[Any, Any]:
     """Reset stalled PTP USB pipes via class request 0x66 WITHOUT CloseSession (preserves 0xFFFFC001)."""
     if old_client is not None and getattr(old_client, "udev", None) is not None:
@@ -573,6 +574,7 @@ def _reopen_ptp_no_close(
                 preserve_objects=preserve,
                 target=target,
                 pid=pid,
+                allow_port_reset=allow_port_reset,
             )
         except Exception:
             if attempt == 4:

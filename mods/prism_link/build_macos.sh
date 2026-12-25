@@ -44,6 +44,7 @@ CFLAGS=(
     -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector
     -fomit-frame-pointer -Wall -Wextra -Werror -Wno-unused-parameter
     -fno-jump-tables -fpie -fvisibility=hidden
+    -mllvm -enable-machine-outliner
     -DPL_ENABLE_ML_CTRL="$PL_ENABLE_ML_CTRL"
     -Imods/prism_link
 )

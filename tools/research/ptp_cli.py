@@ -48,11 +48,17 @@ def _connect_ptp_client(
     preserve_objects: bool = False,
     target: str | None = None,
     pid: int | None = None,
+    allow_port_reset: bool = True,
 ) -> SonyWpdPTPLiveView | SonyLibusbPTPLiveView:
     if backend == "libusb":
         client = SonyLibusbPTPLiveView(pid=pid, target=target)
         with contextlib.redirect_stdout(sys.stderr):
-            client.connect(device_index=device_index, device_id=device_id, preserve_objects=preserve_objects)
+            client.connect(
+                device_index=device_index,
+                device_id=device_id,
+                preserve_objects=preserve_objects,
+                allow_port_reset=allow_port_reset,
+            )
         return client
     if backend == "wpd":
         client = SonyWpdPTPLiveView()
@@ -67,7 +73,12 @@ def _connect_ptp_client(
     except Exception:
         client = SonyLibusbPTPLiveView(pid=pid, target=target)
         with contextlib.redirect_stdout(sys.stderr):
-            client.connect(device_index=device_index, device_id=device_id, preserve_objects=preserve_objects)
+            client.connect(
+                device_index=device_index,
+                device_id=device_id,
+                preserve_objects=preserve_objects,
+                allow_port_reset=allow_port_reset,
+            )
         return client
 
 
@@ -94,6 +105,7 @@ def _open_ptp(
     preserve_objects: bool = False,
     target: str | None = None,
     pid: int | None = None,
+    allow_port_reset: bool = True,
 ) -> tuple[SonyWpdPTPLiveView | SonyLibusbPTPLiveView, SonySettings]:
     client = _connect_ptp_client(
         device_index=device_index,
@@ -102,6 +114,7 @@ def _open_ptp(
         preserve_objects=preserve_objects,
         target=target,
         pid=pid,
+        allow_port_reset=allow_port_reset,
     )
     for attempt in range(2):
         try:
@@ -129,6 +142,7 @@ def _open_ptp(
                 preserve_objects=preserve_objects,
                 target=target,
                 pid=pid,
+                allow_port_reset=allow_port_reset,
             )
     raise RuntimeError("unreachable")
 

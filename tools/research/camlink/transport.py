@@ -66,8 +66,25 @@ class PmcaPtpWire:
 
     def __init__(self, client: Any) -> None:
         self.client = client
+        self._op_count = 0
+        self.drain_events()
+
+    def drain_events(self, max_packets: int = 16) -> int:
+        fn = getattr(self.client, "drain_events", None)
+        if not callable(fn):
+            return 0
+        try:
+            return int(fn(max_packets))
+        except Exception:
+            return 0
+
+    def _maybe_drain(self) -> None:
+        self._op_count += 1
+        if (self._op_count & 7) == 0:
+            self.drain_events()
 
     def send_write(self, op: int, params: Sequence[int], data: bytes) -> int:
+        self._maybe_drain()
         drv = getattr(self.client, "drv", None)
         if drv is not None and hasattr(drv, "sendWriteCommand"):
             return int(drv.sendWriteCommand(op, list(params), data))
@@ -75,6 +92,7 @@ class PmcaPtpWire:
         return int(resp[0]) if isinstance(resp, tuple) else int(resp)
 
     def send_read(self, op: int, params: Sequence[int]) -> tuple[int, bytes]:
+        self._maybe_drain()
         drv = getattr(self.client, "drv", None)
         if drv is not None and hasattr(drv, "sendReadCommand"):
             rc, data = drv.sendReadCommand(op, list(params))
@@ -85,6 +103,7 @@ class PmcaPtpWire:
         raise RuntimeError(f"PmcaPtpWire.send_read expected (rc, bytes) tuple, got {type(resp).__name__}")
 
     def close(self) -> None:
+        self.drain_events()
         close = getattr(self.client, "close", None)
         if callable(close):
             try:
@@ -380,6 +399,15 @@ class ResilientPtpWire:
                 self.ro_retries += 1
                 self._reconnect()
         raise RuntimeError("unreachable")
+
+    def drain_events(self, max_packets: int = 16) -> int:
+        fn = getattr(self._wire, "drain_events", None)
+        if not callable(fn):
+            return 0
+        try:
+            return int(fn(max_packets))
+        except Exception:
+            return 0
 
     def close(self) -> None:
         self._wire.close()

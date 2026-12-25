@@ -84,6 +84,9 @@
 #define PL_UI_WIDGET         10u
 #define PL_UI_USB_START_REMOTE 11u
 #define PL_UI_USB_STOP_REMOTE  12u
+#define PL_UI_USB_SEND_JACK    13u
+#define PL_UI_BOOT_CHECK_PC    14u
+#define PL_UI_FLAG_SILENT      0x80000000u
 
 /* Feature flags reported in status.json */
 #define PL_DBG_OFF           0u
@@ -322,6 +325,13 @@ typedef struct {
     uint32_t last_tmp_free_kb;
     uint32_t shot_ppf_ticks;
     uint32_t boot_guard_done;
+
+    /* Phase 1 concurrency hardening fields (appended to keep all existing offsets intact) */
+    volatile uint32_t ptp_shot_readers;
+    volatile uint32_t ptp_rd_armed_ms;
+    volatile uint32_t last_uptime_ms;
+    volatile uint32_t sync_lock;
+    volatile uint32_t boot_want_pc;
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");
@@ -337,6 +347,7 @@ _Static_assert(__builtin_offsetof(PrismLinkState, usb_override) == PL_OFF_USB_OV
 _Static_assert(__builtin_offsetof(PrismLinkState, orig_bkup_read) == PL_OFF_ORIG_BKUP_READ, "orig_bkup_read off");
 _Static_assert(__builtin_offsetof(PrismLinkState, orig_bkup_write) == PL_OFF_ORIG_BKUP_WRITE, "orig_bkup_write off");
 _Static_assert(__builtin_offsetof(PrismLinkState, usb_hits) == PL_OFF_USB_HITS, "usb_hits off");
+_Static_assert(__builtin_offsetof(PrismLinkState, thread_alive) == 604u, "thread_alive off");
 _Static_assert(sizeof(PrismLinkState) <= PL_BSS_SIZE, "PrismLinkState exceeds PL_BSS_SIZE");
 
 /* Extra ARM EABI syscall wrappers */

@@ -492,6 +492,55 @@ class TestCamlinkQemuStage(unittest.TestCase):
             atomic_write_bytes(out, b'{"ok":true}\n')
             self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o644)
 
+    def test_pmca_ptp_wire_drains_events_on_open_periodic_and_close(self) -> None:
+        from tools.research.camlink.transport import PmcaPtpWire
+
+        events: list[str] = []
+
+        class _FakeDrv:
+            def sendWriteCommand(self, op, params, data):
+                events.append(f"w:{op:#x}")
+                return 0x2001
+
+            def sendReadCommand(self, op, params):
+                events.append(f"r:{op:#x}")
+                return 0x2001, b"ok"
+
+        class _FakeClient:
+            def __init__(self) -> None:
+                self.drv = _FakeDrv()
+
+            def drain_events(self, max_packets: int = 16) -> int:
+                events.append(f"drain:{max_packets}")
+                return 1
+
+            def close(self) -> None:
+                events.append("close")
+
+        wire = PmcaPtpWire(_FakeClient())
+        for _ in range(9):
+            rc, _data = wire.send_read(0x9209, [])
+            self.assertEqual(rc, 0x2001)
+        wire.close()
+        self.assertEqual(events[0], "drain:16")  # drained on open
+        self.assertEqual(events.count("drain:16"), 3)  # open + op #8 + close
+        self.assertLess(events.index("drain:16", 1), events.index("close"))
+        self.assertEqual(events[-2:], ["drain:16", "close"])
+
+        # Client without drain_events remains fully compatible
+        class _NoDrainClient:
+            def __init__(self) -> None:
+                self.drv = _FakeDrv()
+
+            def close(self) -> None:
+                events.append("nodrain_close")
+
+        wire2 = PmcaPtpWire(_NoDrainClient())
+        self.assertEqual(wire2.drain_events(), 0)
+        self.assertEqual(wire2.send_write(0x9205, [0xD2FE], b"x"), 0x2001)
+        wire2.close()
+        self.assertEqual(events[-1], "nodrain_close")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

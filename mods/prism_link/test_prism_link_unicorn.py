@@ -18,6 +18,7 @@ ILCE-6400 FW 2.00 (CtrlCode2InputKey), covering:
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 import unittest
@@ -34,7 +35,7 @@ from src.a6400.testing.align_guard import install_arm_align8_trap
 from tools.research.pack_mod import extract_elf_text, fnv1a_32
 
 MOD_PATH = ROOT / "mods" / "prism_link" / "PrismLink.mod"
-ELF_PATH = ROOT / "artifacts" / "tests" / "prism-link-build" / "prism_link.elf"
+ELF_PATH = Path(os.environ.get("PRISM_LINK_ELF", str(ROOT / "artifacts" / "tests" / "prism-link-build" / "prism_link.elf")))
 
 PL_OFF_TGT_IDX = 0
 PL_OFF_KEYPAD_EN = 12
@@ -819,6 +820,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
     def test_header_and_tgt1_contract(self) -> None:
         raw = MOD_PATH.read_bytes()
         self.assertLess(len(raw), 32768)
+        self.assertLessEqual(len(raw), 29600)  # Phase 1 + trims #1/#2 (saved 3,168 B vs 32,568 B)
         self.assertEqual(struct.unpack_from("<I", raw, 44)[0] % 8, 0)  # code_size aligned 8 (E2600006)
         info = parse_mod_header_and_tgt1(raw)
         self.assertEqual(info["name"], "Prism Link (Dev)")
@@ -985,7 +987,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         self.assertTrue(st["ml_ctrl_en"])
         self.assertEqual(len(h.ui_drains), 1)
         self.assertIn("shot", st["cmds"])
-        self.assertIn("gfx-off", st["cmds"])
+        self.assertNotIn("gfx-off", st["cmds"])
 
         # USB GOT override: pcremote -> msc -> Bkup_Write auto-clear -> stock restore
         h.files["/tmp_bt/prism/cmd"] = b"@70 usb pcremote\n@end\n"
@@ -1020,32 +1022,21 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         self.assertEqual(h.read_u32(h.VIEW + vw), h.orig_bkup_w)
         self.assertEqual(h.read_u32(h.LIBOBJ + ow), h.orig_bkup_w)
 
-        # g_gfx_ctx probe: bad offset safely returns 0; valid chain resolves 640x480 RGBA4444.
+        # /dev/stream VMA discovery (osd_src=2): 640x480 RGBA4444 (gfx-off removed in Phase 1).
         h.files["/tmp_bt/prism/cmd"] = b"@73 gfx-off 0x100\n@end\n"
         h.call(h.sym("pl_test_tick"))
-        self.assertIn("gfx_miss", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertIn("ERR_ARGS unknown_cmd", h.files["/tmp_bt/prism/results.txt"].decode())
 
-        ctx, rt, surf, nwin, dwin = h.DATA + 0xA00, h.DATA + 0xB00, h.DATA + 0xD00, h.DATA + 0xE00, h.DATA + 0xF00
-        vec, bmp, info = h.DATA + 0x1100, h.DATA + 0x1200, h.DATA + 0x1300
-        h.uc.mem_write(h.LIBOBJ + 0x200, struct.pack("<I", ctx))
-        h.uc.mem_write(ctx + 0x10, struct.pack("<I", rt))
-        h.uc.mem_write(rt + 0x16C, struct.pack("<I", surf))
-        h.uc.mem_write(surf + 0x70, struct.pack("<I", nwin))
-        h.uc.mem_write(nwin + 0x04, struct.pack("<I", 0))
-        h.uc.mem_write(nwin + 0x0C, struct.pack("<I", dwin))
-        h.uc.mem_write(dwin + 0xB0, struct.pack("<2I", vec, vec + 8))
-        h.uc.mem_write(vec, struct.pack("<2I", bmp, 0))
-        h.uc.mem_write(bmp + 0x04, struct.pack("<2I", info, h.OSD))
-        h.uc.mem_write(info + 0x10, struct.pack("<2H", 640, 480))
-        h.uc.mem_write(info + 0x18, struct.pack("<2H", 640, 480))
-        h.uc.mem_write(info + 0x1C, struct.pack("<I", 1))
+        h.files["/proc/self/maps"] += (
+            f"{h.OSD:08x}-{h.OSD + 0x96000:08x} rw-s 23a80000 00:05 1 /dev/stream\n".encode()
+        )
         # Seed OSD pixel 0 with RGBA4444 red (0xF00F) and pixel 1 with green (0x0F0F).
         h.uc.mem_write(h.OSD, struct.pack("<2H", 0xF00F, 0x0F0F))
 
-        h.files["/tmp_bt/prism/cmd"] = b"@74 gfx-off 0x200\n@end\n"
+        h.files["/tmp_bt/prism/cmd"] = b"@74 shot buf\n@741 shot cancel\n@end\n"
         h.call(h.sym("pl_test_tick"))
         st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
-        self.assertEqual((st["osd_src"], st["osd_w"], st["osd_h"]), (1, 640, 480))
+        self.assertEqual((st["osd_src"], st["osd_w"], st["osd_h"]), (2, 640, 480))
 
         # HUD pixel drawing on PPF when live_view == 1
         h.live_view = 1
@@ -1062,32 +1053,38 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.files["/tmp_bt/prism/cmd"] = b"@77 shot ram\n@end\n"
         h.call(h.sym("pl_test_tick"))
         self.assertIn("shot_armed_ram_raw", h.files["/tmp_bt/prism/results.txt"].decode())
-        h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        for _ in range(21):
+            h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
         h.call(h.sym("pl_test_tick"), max_insns=20_000_000)
         raw_shot = h.files["/tmp_bt/prism/shot.bin"]
         self.assertEqual(struct.unpack_from("<IIII", raw_shot, 0), (0x48534C50, 320, 240, 1))
         self.assertEqual(len(raw_shot), 16 + 320 * 240 * 2)
+        self.assertNotIn("/tmp_bt/prism/shot.ppm", h.files)
 
-        # Backwards-compat full P6 PPM (640x480)
-        h.files["/tmp_bt/prism/cmd"] = b"@770 shot ram ppm\n@end\n"
+        # Full-res raw PLSH RAM shot (640x480 RGBA4444, exact 0xF00F / 0x0F0F pixel check)
+        h.files["/tmp_bt/prism/cmd"] = b"@770 shot ram full\n@end\n"
         h.call(h.sym("pl_test_tick"))
-        self.assertIn("shot_armed_ram", h.files["/tmp_bt/prism/results.txt"].decode())
-        h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        self.assertIn("shot_armed_ram_raw", h.files["/tmp_bt/prism/results.txt"].decode())
+        for _ in range(21):
+            h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
         h.call(h.sym("pl_test_tick"), max_insns=20_000_000)
-        ppm = h.files["/tmp_bt/prism/shot.ppm"]
-        self.assertTrue(ppm.startswith(b"P6\n640 480\n255\n"))
-        self.assertEqual(len(ppm), len(b"P6\n640 480\n255\n") + 640 * 480 * 3)
-        self.assertEqual(ppm[len(b"P6\n640 480\n255\n") : len(b"P6\n640 480\n255\n") + 6], bytes([0xFF, 0, 0, 0, 0xFF, 0]))
+        full_shot = h.files["/tmp_bt/prism/shot.bin"]
+        self.assertEqual(struct.unpack_from("<IIII", full_shot, 0), (0x48534C50, 640, 480, 1))
+        self.assertEqual(len(full_shot), 16 + 640 * 480 * 2)
+        self.assertEqual(struct.unpack_from("<2H", full_shot, 16), (0xF00F, 0x0F0F))
+        self.assertNotIn("/tmp_bt/prism/shot.ppm", h.files)
 
-        # Half-res RAM shot (320x240, 230,415 B — fits in retail 1 MiB /tmp_bt)
+        # Backwards-compat alias: shot ram half -> 320x240 raw PLSH shot.bin (never writes shot.ppm)
         h.files["/tmp_bt/prism/cmd"] = b"@771 shot ram half\n@end\n"
         h.call(h.sym("pl_test_tick"))
-        self.assertIn("shot_armed_ram_half", h.files["/tmp_bt/prism/results.txt"].decode())
-        h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        self.assertIn("shot_armed_ram_raw", h.files["/tmp_bt/prism/results.txt"].decode())
+        for _ in range(21):
+            h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
         h.call(h.sym("pl_test_tick"), max_insns=20_000_000)
-        ppm_half = h.files["/tmp_bt/prism/shot.ppm"]
-        self.assertTrue(ppm_half.startswith(b"P6\n320 240\n255\n"))
-        self.assertEqual(len(ppm_half), len(b"P6\n320 240\n255\n") + 320 * 240 * 3)
+        half_shot = h.files["/tmp_bt/prism/shot.bin"]
+        self.assertEqual(struct.unpack_from("<IIII", half_shot, 0), (0x48534C50, 320, 240, 1))
+        self.assertEqual(len(half_shot), 16 + 320 * 240 * 2)
+        self.assertNotIn("/tmp_bt/prism/shot.ppm", h.files)
 
         # Zero-tmpfs shot buf: sets shot_ready=1 with NO /tmp_bt write, streamed via 0x9203 chan 8
         h.files.pop("/tmp_bt/prism/shot.bin", None)
@@ -1095,7 +1092,8 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.files["/tmp_bt/prism/cmd"] = b"@772 shot buf\n@end\n"
         h.call(h.sym("pl_test_tick"))
         self.assertIn("shot_armed_buf", h.files["/tmp_bt/prism/results.txt"].decode())
-        h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        for _ in range(21):
+            h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
         h.call(h.sym("pl_test_tick"), max_insns=20_000_000)
         self.assertIn("shot_buf_ready", h.files["/tmp_bt/prism/results.txt"].decode())
         self.assertNotIn("/tmp_bt/prism/shot.bin", h.files)
@@ -1479,22 +1477,11 @@ class TestPrismLinkUnicorn(unittest.TestCase):
             h.call(h.sym("pl_test_tick"))
             self.assertIn("ERR_RANGE trunc_denied", h.files["/tmp_bt/prism/results.txt"].decode(), bad_t)
 
-        # shot buf exact-size allocation + shot cancel release
-        ctx, rt, surf, nwin, dwin = h.DATA + 0xA00, h.DATA + 0xB00, h.DATA + 0xD00, h.DATA + 0xE00, h.DATA + 0xF00
-        vec, bmp, info = h.DATA + 0x1100, h.DATA + 0x1200, h.DATA + 0x1300
-        h.uc.mem_write(h.LIBOBJ + 0x200, struct.pack("<I", ctx))
-        h.uc.mem_write(ctx + 0x10, struct.pack("<I", rt))
-        h.uc.mem_write(rt + 0x16C, struct.pack("<I", surf))
-        h.uc.mem_write(surf + 0x70, struct.pack("<I", nwin))
-        h.uc.mem_write(nwin + 0x04, struct.pack("<I", 0))
-        h.uc.mem_write(nwin + 0x0C, struct.pack("<I", dwin))
-        h.uc.mem_write(dwin + 0xB0, struct.pack("<2I", vec, vec + 8))
-        h.uc.mem_write(vec, struct.pack("<2I", bmp, 0))
-        h.uc.mem_write(bmp + 0x04, struct.pack("<2I", info, h.OSD))
-        h.uc.mem_write(info + 0x10, struct.pack("<2H", 640, 480))
-        h.uc.mem_write(info + 0x18, struct.pack("<2H", 640, 480))
-        h.uc.mem_write(info + 0x1C, struct.pack("<I", 1))
-        h.files["/tmp_bt/prism/cmd"] = b"@106 gfx-off 0x200\n@107 shot buf\n@end\n"
+        # shot buf exact-size allocation + shot cancel release (via /dev/stream map)
+        h.files["/proc/self/maps"] += (
+            f"{h.OSD:08x}-{h.OSD + 0x96000:08x} rw-s 23a80000 00:05 1 /dev/stream\n".encode()
+        )
+        h.files["/tmp_bt/prism/cmd"] = b"@107 shot buf\n@end\n"
         h.call(h.sym("pl_test_tick"))
         self.assertIn("shot_armed_buf", h.files["/tmp_bt/prism/results.txt"].decode())
         h.munmap_calls.clear()
@@ -1509,6 +1496,205 @@ class TestPrismLinkUnicorn(unittest.TestCase):
 
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
+
+    def test_phase1_command_table_and_status_cmds_parity(self) -> None:
+        expected_base = [
+            "status", "selftest", "maps", "peek", "phys-peek", "read", "truncate", "dump",
+            "shot", "breadcrumbs", "hud", "events", "keypad", "debugger", "usb",
+        ]
+        expected_full = expected_base + [
+            "mods", "mod-on", "mod-off", "mod-set", "reload", "unload-all", "prepare-off",
+            "emit", "tap", "widget",
+        ]
+        # Full BUS1 v2 + UI API reports all 26 commands with no duplicates
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
+        h.call(h.sym("pl_on"), 1)
+        st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st["cmds"], expected_full)
+        self.assertEqual(len(set(st["cmds"])), len(expected_full))
+
+        # Verify every command table arm (valid + invalid args + unknown_cmd)
+        checks = [
+            (b"@1 status\n@end\n", "OK status"),
+            (b"@2 selftest\n@end\n", "OK selftest"),
+            (b"@3 maps\n@end\n", "OK maps_ok"),
+            (b"@4 peek xyz 4\n@end\n", "ERR_ARGS peek_args"),
+            (b"@5 phys-peek xyz 4\n@end\n", "ERR_ARGS phys_args"),
+            (b"@6 read /proc/uptime bad\n@end\n", "ERR_ARGS read_off"),
+            (b"@7 read /proc/uptime 0 bad\n@end\n", "ERR_ARGS read_len"),
+            (b"@8 truncate /tmp_bt/mods/../x.log\n@end\n", "ERR_RANGE trunc_denied"),
+            (b"@9 gfx-off 0x100\n@end\n", "ERR_ARGS unknown_cmd"),
+            (b"@10 breadcrumbs maybe\n@end\n", "ERR_ARGS bc_arg"),
+            (b"@11 hud bogus\n@end\n", "ERR_ARGS hud_arg"),
+            (b"@12 hud corner\n@end\n", "OK hud"),
+            (b"@13 hud full\n@end\n", "OK hud"),
+            (b"@14 hud off\n@end\n", "OK hud"),
+            (b"@15 events bogus\n@end\n", "ERR_ARGS events_arg"),
+            (b"@16 events keys\n@end\n", "OK events"),
+            (b"@17 events touch\n@end\n", "OK events"),
+            (b"@18 events uxc\n@end\n", "OK events"),
+            (b"@19 events all\n@end\n", "OK events"),
+            (b"@20 events off\n@end\n", "OK events"),
+            (b"@21 events flush\n@end\n", "OK events_flushed"),
+            (b"@22 keypad nope\n@end\n", "ERR_ARGS keypad_arg"),
+            (b"@23 keypad off\n@end\n", "OK keypad_off"),
+            (b"@24 keypad on\n@end\n", "OK keypad_on"),
+            (b"@25 debugger nope\n@end\n", "ERR_ARGS dbg_arg"),
+            (b"@26 usb bogus\n@end\n", "ERR_ARGS usb_arg"),
+            (b"@27 mod-on\n@end\n", "ERR_ARGS mod_arg"),
+            (b"@28 mod-off\n@end\n", "ERR_ARGS mod_arg"),
+            (b"@29 mod-set onlyname\n@end\n", "ERR_ARGS mod_set_args"),
+            (b"@30 reload name extra\n@end\n", "ERR_ARGS reload_name_len"),
+            (b"@31 emit nope\n@end\n", "ERR_ARGS emit_args"),
+            (b"@32 tap nope 5\n@end\n", "ERR_ARGS tap_args"),
+            (b"@33 widget 1 2 bad\n@end\n", "ERR_ARGS widget_args"),
+            (b"@34 does-not-exist\n@end\n", "ERR_ARGS unknown_cmd"),
+        ]
+        for cmd_bytes, expect in checks:
+            h.files["/tmp_bt/prism/cmd"] = cmd_bytes
+            h.call(h.sym("pl_test_tick"))
+            res = h.files["/tmp_bt/prism/results.txt"].decode()
+            self.assertIn(expect, res, f"{cmd_bytes!r} -> {res!r}")
+
+        # Base-only commands when ml_ctrl_en == 0 (no UI API)
+        OFF_ML_CTRL_EN = 620
+        h.uc.mem_write(h.bss + OFF_ML_CTRL_EN, struct.pack("<I", 0))
+        h.files["/tmp_bt/prism/cmd"] = b"@35 status\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        st_base = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st_base["cmds"], expected_base)
+
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
+
+    def test_phase1_concurrency_and_safety_fixes(self) -> None:
+        OFF_PTP_RD_ARMED = 18
+        OFF_SHOT_STATE = 780
+        OFF_IO_BUF = 6112
+        OFF_SHOT_READY = 8548
+        OFF_PTP_SHOT_READERS = 8796
+        OFF_BOOT_WANT_PC = 8812
+        OFF_UI_HEAD = 80
+        OFF_UI_TAIL = 84
+
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
+        h.call(h.sym("pl_on"), 1)
+
+        # 1. /proc/self/task/<tid>/wchan allowed; /mem, non-numeric tid, and traversal denied
+        h.files["/proc/self/task/162/wchan"] = b"futex_wait_queue_me"
+        h.files["/tmp_bt/prism/cmd"] = b"@1 read /proc/self/task/162/wchan\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK read 19/19", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertEqual(h.files["/tmp_bt/prism/read.bin"], b"futex_wait_queue_me")
+        for bad in ("/proc/self/task/162/mem", "/proc/self/task/abc/wchan", "/proc/self/task/162/../stat"):
+            h.files["/tmp_bt/prism/cmd"] = f"@2 read {bad}\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+            self.assertIn("ERR_RANGE read_denied", h.files["/tmp_bt/prism/results.txt"].decode(), bad)
+
+        # 2. 5-second ptp_rd_armed auto-expiry + active-read timestamp refresh
+        in_ptr = h.DATA + 0x8000
+        out_ptr_slot = h.DATA + 0x8400
+        out_buf = h.DATA + 0x9000
+        h.uc.mem_map(0x28000000, 0x10000)
+        orig_gd_stub = 0x28000000
+        h.uc.mem_write(orig_gd_stub, struct.pack("<HHI", 0x4800, 0x4770, 0x12345678))
+        h.uc.mem_write(h.sym("wp_orig_get_desc"), struct.pack("<I", orig_gd_stub | 1))
+        get_desc_fn = h.sym("pl_ptp_get_desc") | 1
+        set_val_fn = h.sym("pl_ptp_set_val") | 1
+        # Create a file larger than one 16 KiB chunk to test active-read refresh
+        h.files["/tmp_bt/prism/maps.txt"] = b"A" * 20000
+        h.files["/proc/uptime"] = b"123.45 456.78\n"
+        h.call(h.sym("pl_test_tick"))
+        pls = struct.pack("<III", 0x30534C50, 4, 0)  # PL_CH_MAPS, offset 0
+        h.uc.mem_write(in_ptr, pls)
+        h.uc.mem_write(out_ptr_slot, struct.pack("<I", in_ptr))
+        h.call(set_val_fn, 0xD2FE, len(pls), out_ptr_slot)
+        self.assertEqual(h.uc.mem_read(h.bss + OFF_PTP_RD_ARMED, 1), b"\x01")
+        # Advance +3 s, read first chunk -> refreshes timer, does NOT expire at +5 s from start
+        h.files["/proc/uptime"] = b"126.45 456.78\n"
+        h.call(h.sym("pl_test_tick"))
+        h.uc.mem_write(out_ptr_slot, struct.pack("<I", out_buf))
+        h.call(get_desc_fn, out_ptr_slot, 0x4100)
+        self.assertEqual(h.uc.mem_read(h.bss + OFF_PTP_RD_ARMED, 1), b"\x01")
+        h.files["/proc/uptime"] = b"129.45 456.78\n"  # +6 s from arm, +3 s from last read
+        h.call(h.sym("pl_test_tick"))
+        self.assertEqual(h.uc.mem_read(h.bss + OFF_PTP_RD_ARMED, 1), b"\x01")
+        # Advance +6 s from last read -> auto-expires and falls through to stock stub
+        h.files["/proc/uptime"] = b"132.50 456.78\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertEqual(h.uc.mem_read(h.bss + OFF_PTP_RD_ARMED, 1), b"\x00")
+        self.assertEqual(h.call(get_desc_fn, out_ptr_slot, 0x1000), 0x12345678)
+
+        # 3. shot_state CAS exclusivity & shot_buf_va UAF reader guard (via /dev/stream map)
+        h.files["/proc/self/maps"] += (
+            f"{h.OSD:08x}-{h.OSD + 0x96000:08x} rw-s 23a80000 00:05 1 /dev/stream\n".encode()
+        )
+        h.uc.mem_write(h.OSD, struct.pack("<2H", 0xF00F, 0x0F0F))
+        h.live_view = 1
+        h.files["/tmp_bt/prism/cmd"] = b"@11 shot buf\n@12 hud full\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        _o, ppf_cb, ppf_user = next(iter(h.ppf_subs.values()))
+        # Force shot_state == 3 (claimed by another thread) -> ppf_cb must NOT overwrite it
+        h.uc.mem_write(h.bss + OFF_SHOT_STATE, struct.pack("<I", 3))
+        h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        self.assertEqual(h.read_u32(h.bss + OFF_SHOT_STATE), 3)
+        # Restore to 1, capture cleanly (21 PPF ticks for osd_src=2 fallback), then verify ptp_shot_readers blocks munmap
+        h.uc.mem_write(h.bss + OFF_SHOT_STATE, struct.pack("<I", 1))
+        for _ in range(21):
+            h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        h.call(h.sym("pl_test_tick"), max_insns=20_000_000)
+        self.assertEqual(h.read_u32(h.bss + OFF_SHOT_READY), 1)
+        h.munmap_calls.clear()
+        h.uc.mem_write(h.bss + OFF_PTP_SHOT_READERS, struct.pack("<I", 1))
+        h.files["/tmp_bt/prism/cmd"] = b"@13 shot cancel\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertEqual(h.read_u32(h.bss + OFF_SHOT_READY), 0)
+        self.assertEqual(h.munmap_calls, [])  # UAF prevented while reader active!
+        h.uc.mem_write(h.bss + OFF_PTP_SHOT_READERS, struct.pack("<I", 0))
+
+        # 4. hud_draw_to glyph LUT draws 0xFFFF pixels inside 0x112C box and hud off clears
+        h.call(ppf_cb, 0, ppf_user, max_insns=5_000_000)
+        box_px = bytes(h.uc.mem_read(h.OSD + 4 * 1280 + 8, 64))
+        self.assertIn(struct.pack("<H", 0x112C), box_px)
+        self.assertIn(struct.pack("<H", 0xFFFF), bytes(h.uc.mem_read(h.OSD + 6 * 1280 + 8, 128)))
+        h.files["/tmp_bt/prism/cmd"] = b"@14 hud off\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+
+        # 5. for_each_line stack isolation: st->io_buf sentinel survives PL_UI_WIDGET maps lookup
+        sentinel = b"\xA5" * 128
+        h.uc.mem_write(h.bss + OFF_IO_BUF, sentinel)
+        h.files["/tmp_bt/prism/cmd"] = b"@15 widget 1 2 3\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        _o, drain_cb, drain_user = next(iter(h.ui_drains.values()))
+        h.call(drain_cb, drain_user)
+        self.assertEqual(bytes(h.uc.mem_read(h.bss + OFF_IO_BUF, 128)), sentinel)
+
+        # 6. Silent internal UI ops (PL_UI_BOOT_CHECK_PC | PL_UI_FLAG_SILENT) do NOT clobber results.txt
+        before_res = h.files["/tmp_bt/prism/results.txt"]
+        q_idx = h.read_u32(h.bss + OFF_UI_HEAD) & 7
+        q_off = h.bss + 88 + q_idx * 64
+        h.uc.mem_write(q_off, struct.pack("<IIIII", 14 | 0x80000000, 0, 0, 0, 999))
+        h.uc.mem_write(h.bss + OFF_UI_HEAD, struct.pack("<I", h.read_u32(h.bss + OFF_UI_HEAD) + 1))
+        h.call(drain_cb, drain_user)
+        self.assertEqual(h.files["/tmp_bt/prism/results.txt"], before_res)
+        self.assertIn(h.read_u32(h.bss + OFF_BOOT_WANT_PC), (1, 2))
+        self.assertEqual(h.read_u32(h.bss + OFF_UI_TAIL), h.read_u32(h.bss + OFF_UI_HEAD))
+
+        # 7. SD diag helper writes under /mnt/sd/prism_diag/ and strictly refuses nflash
+        h.files["/proc/mounts"] = b"/dev/mmca1 /mnt/sd vfat rw 0 0\n"
+        h.files["/tmp_bt/prism/cmd"] = b"@16 breadcrumbs on\n@17 dump\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("/mnt/sd/prism_diag/breadcrumbs.log", h.files)
+        self.assertTrue(any(k.startswith("/mnt/sd/prism_diag/diag_") for k in h.files))
+        h.files["/proc/mounts"] = b"/dev/nflasha23 /setting vfat rw 0 0\n"
+        h.files["/tmp_bt/prism/cmd"] = b"@18 dump\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("ERR_IO no_sd", h.files["/tmp_bt/prism/results.txt"].decode())
+
+        # Clear reader guard & verify pl_off() now unmaps both thread stack and shot_buf_va cleanly
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
+        self.assertIn(640 * 480 * 2, [sz for _va, sz in h.munmap_calls])
 
 
 if __name__ == "__main__":

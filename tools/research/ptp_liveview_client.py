@@ -508,7 +508,13 @@ class SonyLibusbPTPLiveView:
         self.last_response = None
         self.reconnects = 0
 
-    def connect(self, device_index: int = 0, device_id: str | None = None, preserve_objects: bool = False):
+    def connect(
+        self,
+        device_index: int = 0,
+        device_id: str | None = None,
+        preserve_objects: bool = False,
+        allow_port_reset: bool = True,
+    ):
         import types
         if 'pmca.apk' not in sys.modules:
             sys.modules['pmca.apk'] = types.ModuleType('pmca.apk')
@@ -579,71 +585,71 @@ class SonyLibusbPTPLiveView:
             try:
                 _do_handshake()
             except Exception:
-                # Tier 1: Software USB Still Image Class Device Reset (0x66) + clear_halt + fresh MtpDriver.
-                import usb.util
-                try:
-                    self.udev.ctrl_transfer(0x21, 0x66, 0, 0, None, timeout=1000)
-                except Exception:
-                    pass
-                _usb_clear_endpoints(self.udev, self.drv, self.ep_intr)
-                time.sleep(0.15)
-                try:
-                    usb.util.dispose_resources(self.udev)
-                except Exception:
-                    pass
-                time.sleep(0.3)
-                found_t1 = _find_libusb_pc_remote_devices(usb.core, self.vid, self.pid)
-                if device_index < len(found_t1):
-                    self.udev = found_t1[device_index]
-                    _detach_linux_kernel_driver(self.udev)
-                    self.drv = MtpDriver(UsbBackend(self.udev))
-                if not preserve_objects:
-                    try:
-                        self.drv.sendCommand(PTP_OC_CloseSession, [])
-                    except Exception:
-                        pass
-                    time.sleep(0.25)
+                # Tier 0: Gentle settle + Interrupt-IN drain before issuing a 0x66 Class Reset.
+                self.drain_events()
+                time.sleep(0.45)
                 try:
                     _do_handshake()
                 except Exception:
-                    if preserve_objects:
-                        raise
-                    # Tier 2: USB port reset + wait up to 8s for re-enumeration (no physical cable replug).
+                    # Tier 1: Software USB Still Image Class Device Reset (0x66) + clear_halt + fresh MtpDriver.
                     import usb.util
                     try:
-                        self.udev.reset()
+                        self.udev.ctrl_transfer(0x21, 0x66, 0, 0, None, timeout=1000)
                     except Exception:
                         pass
+                    _usb_clear_endpoints(self.udev, self.drv, self.ep_intr)
+                    time.sleep(0.15)
                     try:
                         usb.util.dispose_resources(self.udev)
                     except Exception:
                         pass
-                    self.drv = None
-                    self.udev = None
-                    new_dev = None
-                    deadline = time.monotonic() + 8.0
-                    while time.monotonic() < deadline:
-                        time.sleep(0.35)
-                        found = list(usb.core.find(find_all=True, idVendor=self.vid, idProduct=self.pid) or [])
-                        if device_index < len(found):
-                            new_dev = found[device_index]
-                            break
-                    if new_dev is None:
-                        raise RuntimeError(
-                            f"USB port reset did not re-enumerate {self.vid:04x}:{self.pid:04x} within 8s"
-                        )
-                    self.udev = new_dev
-                    _detach_linux_kernel_driver(self.udev)
-                    try:
-                        import usb.util as _uu
-                        _uu.claim_interface(self.udev, 0)
-                        self.udev.ctrl_transfer(0x21, 0x66, 0, 0, None, timeout=1000)
-                    except Exception:
-                        pass
-                    self.drv = MtpDriver(UsbBackend(self.udev))
-                    _usb_clear_endpoints(self.udev, self.drv, self.ep_intr)
                     time.sleep(0.5)
-                    _do_handshake()
+                    found_t1 = _find_libusb_pc_remote_devices(usb.core, self.vid, self.pid)
+                    if device_index < len(found_t1):
+                        self.udev = found_t1[device_index]
+                        _detach_linux_kernel_driver(self.udev)
+                        self.drv = MtpDriver(UsbBackend(self.udev))
+                    if not preserve_objects:
+                        try:
+                            self.drv.sendCommand(PTP_OC_CloseSession, [])
+                        except Exception:
+                            pass
+                        time.sleep(0.25)
+                    try:
+                        _do_handshake()
+                    except Exception:
+                        if preserve_objects or not allow_port_reset:
+                            raise
+                        # Tier 2: USB port reset + wait up to 8s for re-enumeration (no physical cable replug).
+                        import usb.util
+                        try:
+                            self.udev.reset()
+                        except Exception:
+                            pass
+                        try:
+                            usb.util.dispose_resources(self.udev)
+                        except Exception:
+                            pass
+                        self.drv = None
+                        self.udev = None
+                        new_dev = None
+                        deadline = time.monotonic() + 8.0
+                        while time.monotonic() < deadline:
+                            time.sleep(0.35)
+                            found = list(usb.core.find(find_all=True, idVendor=self.vid, idProduct=self.pid) or [])
+                            if device_index < len(found):
+                                new_dev = found[device_index]
+                                break
+                        if new_dev is None:
+                            raise RuntimeError(
+                                f"USB port reset did not re-enumerate {self.vid:04x}:{self.pid:04x} within 8s"
+                            )
+                        self.udev = new_dev
+                        _detach_linux_kernel_driver(self.udev)
+                        self.drv = MtpDriver(UsbBackend(self.udev))
+                        _usb_clear_endpoints(self.udev, self.drv, self.ep_intr)
+                        time.sleep(0.8)
+                        _do_handshake()
         except Exception:
             for attr in ('epIn', 'epOut'):
                 vals = getattr(self.drv, attr, ())
@@ -710,6 +716,10 @@ class SonyLibusbPTPLiveView:
 
     def close(self):
         if self.drv is not None:
+            try:
+                self.drain_events()
+            except Exception:
+                pass
             try:
                 self.drv.sendCommand(PTP_OC_CloseSession, [])
             except Exception:

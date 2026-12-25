@@ -274,7 +274,6 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
                 ["--ptp", "widget", "1", "2", "3"],
                 ["--ptp", "emit", "0x15010102", "1", "0"],
                 ["--ptp", "tap", "100", "200"],
-                ["--ptp", "gfx-off", "0x1234"],
                 ["--ptp", "dump"],
                 ["--ptp", "prepare-off"],
                 ["--ptp", "hud", "full"],
@@ -291,7 +290,6 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         self.assertIn(("ui", "widget 1 2 3"), cmds_seen)
         self.assertIn(("ui", "emit 0x15010102 1 0"), cmds_seen)
         self.assertIn(("ui", "tap 100 200"), cmds_seen)
-        self.assertIn(("cmd", "gfx-off 0x1234"), cmds_seen)
         self.assertIn(("cmd", "dump"), cmds_seen)
         self.assertIn(("ui", "prepare-off"), cmds_seen)
         self.assertIn(("cmd", "hud full"), cmds_seen)
@@ -1623,6 +1621,148 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         self.assertTrue(parsed_np["ok"])
         self.assertFalse(parsed_np["prism_ready"])
         self.assertEqual(parsed_np["note"], "usb_reconnected_awaiting_menu")
+
+    def test_ptp_client_tier0_retry_and_port_reset_gate(self) -> None:
+        import sys
+        from types import ModuleType
+        from unittest import mock
+        from tools.research import ptp_liveview_client as plc
+
+        ops: list[str] = []
+        state = {"open_fails": 1}
+
+        class _FakeUdev:
+            def ctrl_transfer(self, *args, **kwargs):
+                ops.append(f"ctrl:{args[1]:#x}")
+
+            def clear_halt(self, ep):
+                ops.append(f"clear:{ep:#x}")
+
+            def reset(self):
+                ops.append("usb_reset")
+
+            def read(self, ep, size, timeout=5):
+                raise RuntimeError("empty")
+
+            def get_active_configuration(self):
+                return []
+
+        class _FakeMtpDriver:
+            epIn = {}
+            epOut = {}
+
+            def __init__(self, _backend):
+                pass
+
+            def sendCommand(self, op, params):
+                ops.append(f"cmd:{op:#x}")
+                if op == plc.PTP_OC_OpenSession and state["open_fails"] > 0:
+                    state["open_fails"] -= 1
+                    raise RuntimeError("transient OpenSession stall")
+                return plc.PTP_RC_OK
+
+            def sendReadCommand(self, op, params):
+                ops.append(f"read:{op:#x}")
+                return plc.PTP_RC_OK, b""
+
+        fake_usb_core = ModuleType("usb.core")
+        fake_usb_util = ModuleType("usb.util")
+        fake_usb_util.dispose_resources = lambda _d: ops.append("dispose")  # type: ignore[attr-defined]
+        fake_usb_util.claim_interface = lambda _d, _i: None  # type: ignore[attr-defined]
+        fake_usb = ModuleType("usb")
+        fake_usb.core = fake_usb_core  # type: ignore[attr-defined]
+        fake_usb.util = fake_usb_util  # type: ignore[attr-defined]
+
+        fake_pmca_gen = ModuleType("pmca.usb.driver.generic")
+        fake_pmca_gen.MtpDriver = _FakeMtpDriver  # type: ignore[attr-defined]
+        fake_pmca_libusb = ModuleType("pmca.usb.driver.generic.libusb")
+        fake_pmca_libusb.UsbBackend = lambda dev: dev  # type: ignore[attr-defined]
+        fake_tools_bundle = ModuleType("src.a6400.mod_manager.tools_bundle")
+        fake_tools_bundle.configure_libusb_backend = lambda: None  # type: ignore[attr-defined]
+        fake_usb_host = ModuleType("tools.research.camlink.usb_host")
+        fake_usb_host.reclaim_macos_ptp = lambda: None  # type: ignore[attr-defined]
+
+        fake_dev = _FakeUdev()
+        mod_map = {
+            "usb": fake_usb,
+            "usb.core": fake_usb_core,
+            "usb.util": fake_usb_util,
+            "pmca.usb.driver.generic": fake_pmca_gen,
+            "pmca.usb.driver.generic.libusb": fake_pmca_libusb,
+            "src.a6400.mod_manager.tools_bundle": fake_tools_bundle,
+            "tools.research.camlink.usb_host": fake_usb_host,
+        }
+        with (
+            mock.patch.dict(sys.modules, mod_map),
+            mock.patch.object(plc, "_find_libusb_pc_remote_devices", return_value=[fake_dev]),
+            mock.patch.object(plc, "_detach_linux_kernel_driver", lambda _d: None),
+            mock.patch.object(plc.time, "sleep", lambda _s: None),
+        ):
+            # (a) Single transient OpenSession error recovers via Tier-0 drain+retry (no 0x66, no usb_reset)
+            cli = plc.SonyLibusbPTPLiveView(pid=0x0D2B)
+            cli.connect(allow_port_reset=False)
+            self.assertNotIn("ctrl:0x66", ops)
+            self.assertNotIn("usb_reset", ops)
+            cli.ep_intr = 0x83
+            ops.clear()
+            with mock.patch.object(cli, "drain_events", side_effect=lambda: (ops.append("drain_close"), 0)[1]):
+                cli.close()
+            self.assertEqual(ops[:2], ["drain_close", "cmd:0x1003"])
+
+            # (b) allow_port_reset=False never calls udev.reset() even when Tier-1 fails
+            ops.clear()
+            state["open_fails"] = 99
+            cli2 = plc.SonyLibusbPTPLiveView(pid=0x0D2B)
+            with self.assertRaises(RuntimeError):
+                cli2.connect(allow_port_reset=False)
+            self.assertIn("ctrl:0x66", ops)
+            self.assertNotIn("usb_reset", ops)
+
+    def test_ptp_open_cooldown_and_default_no_port_reset(self) -> None:
+        from unittest import mock
+        from tools.research import filmsim_auto_eval as fse
+        from tools.research import prism_link
+
+        with tempfile.TemporaryDirectory() as td:
+            cd_path = Path(td) / ".ptp_last_close"
+            sleeps: list[float] = []
+            reopen_kwargs: list[dict] = []
+
+            def _fake_reopen(_old, **kw):
+                reopen_kwargs.append(kw)
+                return object(), None
+
+            # Recent close triggers bounded cooldown sleep; stale close skips sleep.
+            prism_link._record_ptp_close_ts(path=cd_path, now=100.0)
+            with (
+                mock.patch.object(prism_link.time, "time", return_value=100.15),
+                mock.patch.object(prism_link.time, "sleep", side_effect=lambda s: sleeps.append(s)),
+            ):
+                rem = prism_link._wait_ptp_cooldown(cooldown_s=0.50, path=cd_path)
+            self.assertAlmostEqual(rem, 0.35, places=3)
+            self.assertEqual(len(sleeps), 1)
+
+            sleeps.clear()
+            with (
+                mock.patch.object(prism_link.time, "time", return_value=102.0),
+                mock.patch.object(prism_link.time, "sleep", side_effect=lambda s: sleeps.append(s)),
+            ):
+                self.assertEqual(prism_link._wait_ptp_cooldown(cooldown_s=0.50, path=cd_path), 0.0)
+            self.assertEqual(sleeps, [])
+
+            # _ptp_open_with_reclaim forwards allow_port_reset=False by default, True when env=1
+            with (
+                mock.patch.object(fse, "_reopen_ptp_no_close", side_effect=_fake_reopen),
+                mock.patch.object(prism_link, "_wait_ptp_cooldown", return_value=0.0),
+                mock.patch.object(prism_link, "_reclaim_macos_ptp", lambda: None),
+                mock.patch.dict(prism_link.os.environ, {}, clear=False),
+            ):
+                prism_link.os.environ.pop("PRISM_PTP_ALLOW_PORT_RESET", None)
+                prism_link._ptp_open_with_reclaim(pid=0x0D2B)
+                prism_link.os.environ["PRISM_PTP_ALLOW_PORT_RESET"] = "1"
+                prism_link._ptp_open_with_reclaim(pid=0x0D2B)
+            self.assertEqual(reopen_kwargs[0]["allow_port_reset"], False)
+            self.assertEqual(reopen_kwargs[1]["allow_port_reset"], True)
 
 
 if __name__ == "__main__":
