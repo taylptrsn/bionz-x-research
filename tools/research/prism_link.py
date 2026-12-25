@@ -86,6 +86,47 @@ PL_READ = f"{PL_DIR}/read.bin"
 PL_MODS_JSON = f"{PL_DIR}/mods.json"
 PL_SHOT = f"{PL_DIR}/shot.ppm"
 PL_SHOT_RAW = f"{PL_DIR}/shot.bin"
+PL_FLIGHT = f"{PL_DIR}/flight.txt"
+
+FLIGHT_TAG_NAMES: dict[int, str] = {
+    1: "UI_ENTER",
+    2: "UI_EXIT",
+    3: "CMD",
+    4: "USB_STEP",
+    5: "POWER_OFF",
+    6: "WAKE",
+    7: "SHOT",
+    8: "RELOAD",
+    9: "DBG",
+}
+
+
+def parse_flight_lines(text: str) -> list[dict[str, Any]]:
+    """Parse PrismLink.mod flight.txt rows (`<seq> <ts_ms> <tid> <kind> 0x<a> 0x<b>`)."""
+    out: list[dict[str, Any]] = []
+    for raw in text.splitlines():
+        toks = raw.strip().split()
+        if len(toks) != 6:
+            continue
+        try:
+            seq = int(toks[0], 10)
+            ts_ms = int(toks[1], 10)
+            tid = int(toks[2], 10)
+            kind = int(toks[3], 10)
+            a = int(toks[4], 16)
+            b = int(toks[5], 16)
+        except ValueError:
+            continue
+        out.append({
+            "seq": seq,
+            "ts_ms": ts_ms,
+            "tid": tid,
+            "kind": kind,
+            "tag": FLIGHT_TAG_NAMES.get(kind, f"UNK_{kind}"),
+            "a": f"0x{a:x}",
+            "b": f"0x{b:x}",
+        })
+    return out
 
 PTP_ARG_CODE = 0xD2FF
 PTP_OP_CODE = 0xD2FE
@@ -747,6 +788,7 @@ def _collect_and_write_crash_bundle(
     out_dir: Path,
     transport: str,
     json_mode: bool = False,
+    flight_fn: Any = None,
 ) -> int:
     """Collect a bounded post-mortem crash/freeze bundle with klog boot splitting and VA resolution."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -819,6 +861,19 @@ def _collect_and_write_crash_bundle(
     except Exception:
         files_missing.append("hb.bin")
 
+    flight_entries: int | None = None
+    cmds_avail = st.get("cmds") if isinstance(st.get("cmds"), list) else []
+    if "flight" in cmds_avail:
+        try:
+            fl_raw = (flight_fn() if flight_fn is not None else read_bytes_fn(PL_FLIGHT)) or b""
+        except Exception:
+            fl_raw = b""
+        if fl_raw:
+            _save("flight.txt", fl_raw)
+            flight_entries = len(parse_flight_lines(fl_raw.decode("utf-8", errors="replace")))
+        else:
+            files_missing.append("flight.txt")
+
     klog_txt = texts.get("klog.txt", "")
     klog_boots = _segment_klog_boots(klog_txt) if klog_txt else []
     klog_flags = _scan_klog_flags(klog_txt) if klog_txt else []
@@ -854,6 +909,7 @@ def _collect_and_write_crash_bundle(
         "klog_boots": klog_boots,
         "klog_flags": klog_flags,
         "freeze_report_present": "freeze_report.txt" in texts,
+        "flight_entries": flight_entries,
         "symbolicated_addrs": sym_results,
         "files_collected": files_collected,
         "files_missing": files_missing,
@@ -1167,6 +1223,7 @@ PL_CH_READ = 6
 PL_CH_SELFTEST = 7
 PL_CH_SHOT_BUF = 8
 PL_CH_LOADER_LOG = 9
+PL_CH_FLIGHT = 12
 
 SONY_VID = _CL_SONY_VID
 PC_REMOTE_PIDS = known_pc_remote_pids()
@@ -2037,6 +2094,7 @@ _CHAN_BY_CMD: dict[str, tuple[int, str]] = {
     "events": (PL_CH_EVENTS, "text"),
     "peek": (PL_CH_PEEK, "hex"),
     "read": (PL_CH_READ, "text"),
+    "flight": (PL_CH_FLIGHT, "text"),
 }
 
 
@@ -2063,6 +2121,7 @@ def _dispatch_senser_line(sess: Any, ln: str, *, wait_s: float = 1.5) -> dict[st
                     PL_CH_EVENTS: PL_EVENTS,
                     PL_CH_PEEK: PL_PEEK,
                     PL_CH_READ: PL_READ,
+                    PL_CH_FLIGHT: PL_FLIGHT,
                 }.get(_CHAN_BY_CMD[verb][0])
                 kind = _CHAN_BY_CMD[verb][1]
                 if chan_path:
@@ -3329,6 +3388,8 @@ def main(argv: list[str] | None = None) -> int:
     p_read.add_argument("length", type=int, nargs="?", default=65536)
     p_read.add_argument("--out", type=Path, default=None, help="Write read bytes to file")
     _add_sub("ui-ping", help="Queue a silent UI-thread heartbeat ping (PL_UI_PING)")
+    p_fl = _add_sub("flight", help="Flush or clear the in-RAM 64-entry PrismLink flight-recorder ring")
+    p_fl.add_argument("--clear", action="store_true", help="Clear the flight ring instead of flushing")
     p_klog = _add_sub("klog", help="Read /proc/klog in 64 KiB chunks and scan reboot/crash markers")
     p_klog.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
     p_klog.add_argument("--prev-boot", action="store_true", help="Emit only the prior WARMBOOT segment when >=2 boots exist")
@@ -4706,6 +4767,31 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_binary_or_save(sess_p.read_channel(PL_CH_READ), args.out, "bytes", json_mode=args.json)
                 if args.command == "ui-ping":
                     return _emit_reply_or_err(sess_p.ui_cmd("ui-ping", auto_menu=auto_menu, wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.command == "flight":
+                    if args.clear:
+                        return _emit_reply_or_err(sess_p.cmd(["flight clear"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)
+                    rep_fl = sess_p.cmd(["flight"], wait_s=1.0)
+                    ok_fl, rc_fl, hint_fl = parse_cmd_reply(rep_fl)
+                    if not ok_fl:
+                        return _emit_reply_or_err(rep_fl, json_mode=args.json, quiet=args.quiet)
+                    txt_fl = sess_p.read_channel(PL_CH_FLIGHT).decode("utf-8", errors="replace")
+                    if args.json:
+                        entries = parse_flight_lines(txt_fl)
+                        print(json.dumps({
+                            "ok": True,
+                            "rc": rc_fl,
+                            "reply": rep_fl.strip(),
+                            "count": len(entries),
+                            "entries": entries,
+                            "text": txt_fl,
+                        }, indent=2))
+                    else:
+                        if not args.quiet:
+                            print(rep_fl.strip(), file=sys.stderr)
+                            if hint_fl:
+                                print(f"HINT: {hint_fl}", file=sys.stderr)
+                        print(txt_fl, end="" if txt_fl.endswith("\n") else "\n")
+                    return 0
                 if args.command in ("klog", "tmonitor"):
                     src = "/proc/klog" if args.command == "klog" else "/proc/tmonitor"
                     blob = _chunked_read_proc(sess_p.read_file, src)
@@ -4724,6 +4810,11 @@ def main(argv: list[str] | None = None) -> int:
                         if parse_cmd_reply(rep_m)[0]:
                             return sess_p.read_channel(PL_CH_MAPS)
                         return _chunked_read_proc(sess_p.read_file, "/proc/self/maps")
+                    def _ptp_flight() -> bytes:
+                        rep_f = sess_p.cmd(["flight"], wait_s=1.0)
+                        if parse_cmd_reply(rep_f)[0]:
+                            return sess_p.read_channel(PL_CH_FLIGHT)
+                        return b""
                     return _collect_and_write_crash_bundle(
                         read_bytes_fn=lambda p: _chunked_read_proc(sess_p.read_file, p),
                         get_status_fn=sess_p.get_status,
@@ -4731,6 +4822,7 @@ def main(argv: list[str] | None = None) -> int:
                         out_dir=args.out,
                         transport="qemu" if args.qemu_socket is not None else "ptp",
                         json_mode=args.json,
+                        flight_fn=_ptp_flight,
                     )
                 if args.command == "trace":
                     return _run_ptp_trace(
@@ -5285,6 +5377,32 @@ def main(argv: list[str] | None = None) -> int:
                 return _emit_binary_or_save(data, args.out, "bytes", json_mode=args.json)
             if args.command == "ui-ping":
                 return _emit_reply_or_err(_senser_cmd(sess, ["ui-ping"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command == "flight":
+                if args.clear:
+                    return _emit_reply_or_err(_senser_cmd(sess, ["flight clear"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)
+                rep_fl = _senser_cmd(sess, ["flight"], wait_s=1.0)
+                ok_fl, rc_fl, _hint_fl = parse_cmd_reply(rep_fl)
+                if not ok_fl:
+                    return _emit_reply_or_err(rep_fl, json_mode=args.json, quiet=args.quiet)
+                st_fl, raw_fl = _senser_read_bytes(sess, PL_FLIGHT)
+                if st_fl != 0:
+                    return 1
+                txt_fl = raw_fl.decode("utf-8", errors="replace")
+                if args.json:
+                    entries = parse_flight_lines(txt_fl)
+                    print(json.dumps({
+                        "ok": True,
+                        "rc": rc_fl,
+                        "reply": rep_fl.strip(),
+                        "count": len(entries),
+                        "entries": entries,
+                        "text": txt_fl,
+                    }, indent=2))
+                else:
+                    if not args.quiet:
+                        print(rep_fl.strip(), file=sys.stderr)
+                    print(txt_fl, end="" if txt_fl.endswith("\n") else "\n")
+                return 0
             if args.command in ("klog", "tmonitor"):
                 src = "/proc/klog" if args.command == "klog" else "/proc/tmonitor"
                 def _s_read(p: str, off: int, want: int) -> bytes:
@@ -5324,6 +5442,13 @@ def main(argv: list[str] | None = None) -> int:
                         if st_m == 0 and buf_m:
                             return buf_m
                     return _chunked_read_proc(_s_cb_read, "/proc/self/maps")
+                def _s_cb_flight() -> bytes:
+                    rep_f = _senser_cmd(sess, ["flight"], wait_s=1.0)
+                    if parse_cmd_reply(rep_f)[0]:
+                        st_f, buf_f = _senser_read_bytes(sess, PL_FLIGHT)
+                        if st_f == 0:
+                            return buf_f
+                    return b""
                 return _collect_and_write_crash_bundle(
                     read_bytes_fn=lambda p: _chunked_read_proc(_s_cb_read, p),
                     get_status_fn=_s_cb_status,
@@ -5331,6 +5456,7 @@ def main(argv: list[str] | None = None) -> int:
                     out_dir=args.out,
                     transport="senser",
                     json_mode=args.json,
+                    flight_fn=_s_cb_flight,
                 )
             if args.command == "watchd":
                 def _sen_try_read(p: str, n: int) -> bytes | None:

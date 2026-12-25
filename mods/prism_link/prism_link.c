@@ -19,7 +19,7 @@ static const char k_cmds[] =
     "status\0selftest\0maps\0peek\0phys-peek\0read\0truncate\0dump\0"
     "shot\0breadcrumbs\0hud\0events\0keypad\0debugger\0usb\0"
     "mods\0mod-on\0mod-off\0mod-set\0reload\0unload-all\0prepare-off\0"
-    "emit\0tap\0widget\0ui-ping\0";
+    "emit\0tap\0widget\0ui-ping\0flight\0";
 
 static void pl_lock(volatile uint32_t *lk) {
     while (__atomic_exchange_n(lk, 1u, __ATOMIC_ACQUIRE) != 0u) {
@@ -773,7 +773,7 @@ static void pl_write_status(PrismLinkState *st) {
         "dbg_pid\0shot_state\0shot_count\0shot_ready\0shot_bytes\0ptp_io_hits\0"
         "cmd_drops\0plu0_errs\0render_hits\0last_msg\0ppf_frames\0fps_x10\0"
         "rss_kb\0threads\0tmp_free_kb\0ui_hb_seq\0helper_hb_seq\0suspending\0"
-        "mem_avail_kb\0last_cmd\0boot_id\0";
+        "mem_avail_kb\0last_cmd\0boot_id\0flight_count\0";
     static const PlStatusField k_fields[] = {
         { PL_SF_PACK(tgt_idx,           PL_SF_U32) },
         { PL_SF_PACK(ui_tid,            PL_SF_U32) },
@@ -817,6 +817,7 @@ static void pl_write_status(PrismLinkState *st) {
         { PL_SF_PACK(last_mem_avail_kb, PL_SF_U32) },
         { PL_SF_PACK(last_cmd,          PL_SF_STR) },
         { PL_SF_PACK(boot_id,           PL_SF_STR) },
+        { PL_SF_PACK(flight_count,      PL_SF_U32) },
     };
 
     PlBuf b = { st->io_buf, sizeof(st->io_buf), 0 };
@@ -847,7 +848,7 @@ static void pl_write_status(PrismLinkState *st) {
         kp += pl_strlen(kp) + 1u;
     }
     pb_str(&b, ",\"cmds\":[");
-    uint32_t cmask = 0x00007fffu;
+    uint32_t cmask = 0x00007fffu | (1u << 26);
     if (st->ml_ctrl_en) {
         cmask |= (1u << 25); /* ui-ping */
         if (ui) cmask |= 0x003f8000u;
@@ -1074,6 +1075,62 @@ static void evt_flush(PrismLinkState *st) {
     pl_res(st, PL_RC_OK, "events_flushed");
 }
 
+__attribute__((noinline))
+static void flight_push(PrismLinkState *st, uint32_t kind, uint32_t a, uint32_t b) {
+    uint32_t h = __atomic_fetch_add(&st->flight_head, 1u, __ATOMIC_ACQ_REL);
+    uint32_t idx = h & (PL_FLIGHT_CAP - 1u);
+    uint32_t ts = __atomic_load_n(&st->last_uptime_ms, __ATOMIC_RELAXED);
+    st->flight_ring[idx].ts_ms = ts ? ts : st->boot_uptime_ms;
+    st->flight_ring[idx].tag = (kind & 0xffffu) | ((pl_gettid() & 0xffffu) << 16);
+    st->flight_ring[idx].a = a;
+    st->flight_ring[idx].b = b;
+    uint32_t c = __atomic_load_n(&st->flight_count, __ATOMIC_RELAXED);
+    while (c < PL_FLIGHT_CAP) {
+        if (__atomic_compare_exchange_n(&st->flight_count, &c, c + 1u, 1,
+                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            break;
+        }
+    }
+}
+
+__attribute__((noinline))
+static void flight_flush(PrismLinkState *st) {
+    uint32_t n = __atomic_load_n(&st->flight_count, __ATOMIC_ACQUIRE);
+    if (n > PL_FLIGHT_CAP) n = PL_FLIGHT_CAP;
+    uint32_t head = __atomic_load_n(&st->flight_head, __ATOMIC_ACQUIRE);
+    uint32_t start = head - n;
+    int fd = pl_open_prism("flight.txt", PL_O_WR_CREAT_TRUNC, 1);
+    if (fd < 0) { pl_res(st, PL_RC_ERR_IO, "flight_open"); return; }
+    int write_ok = 1;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t seq = start + i;
+        PlFlightRec *e = &st->flight_ring[seq & (PL_FLIGHT_CAP - 1u)];
+        char ln[80];
+        PlBuf b = { ln, sizeof(ln), 0 };
+        pb_u32(&b, seq); pb_ch(&b, ' ');
+        pb_u32(&b, e->ts_ms); pb_ch(&b, ' ');
+        pb_u32(&b, e->tag >> 16); pb_ch(&b, ' ');
+        pb_u32(&b, e->tag & 0xffffu); pb_str(&b, " 0x");
+        pb_hex(&b, e->a, 1); pb_str(&b, " 0x");
+        pb_hex(&b, e->b, 1); pb_ch(&b, '\n');
+        if (ml_write(fd, b.buf, b.len) != (int)b.len) {
+            write_ok = 0;
+            break;
+        }
+    }
+    ml_close(fd);
+    if (!write_ok) {
+        pl_unlink_prism("flight.txt", 1);
+        pl_res(st, PL_RC_ERR_IO, "flight_write");
+        return;
+    }
+    pl_rename_prism("flight.txt");
+    char msg[24];
+    PlBuf mb = { msg, sizeof(msg), 0 };
+    pb_str(&mb, "flight "); pb_u32(&mb, n); pb_end(&mb);
+    pl_res(st, PL_RC_OK, msg);
+}
+
 /* Minimal 3x5 packed glyphs for digits, labels, colon, dot, space (15 bits per glyph). */
 static uint16_t glyph_3x5(char c) {
     static const char k_gc[] = "0123456789PLUMFRTKS:.";
@@ -1151,8 +1208,10 @@ static int pl_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, voi
     if (!st->ev_tid) st->ev_tid = pl_gettid();
     if (event_id == PL_KEY_POWER_OFF) {
         __atomic_store_n(&st->suspending, 1u, __ATOMIC_RELEASE);
-    } else if (__atomic_load_n(&st->suspending, __ATOMIC_RELAXED)) {
-        __atomic_store_n(&st->suspending, 0u, __ATOMIC_RELEASE);
+        flight_push(st, PL_FLT_POWER_OFF, event_id, notify);
+    } else if (__atomic_load_n(&st->suspending, __ATOMIC_RELAXED) &&
+               __atomic_exchange_n(&st->suspending, 0u, __ATOMIC_ACQ_REL) != 0u) {
+        flight_push(st, PL_FLT_WAKE, event_id, 0u);
     }
     if (st->evt_mode & 1u) evt_push(st, 1u, event_id, notify);
 #if PL_ENABLE_ML_CTRL
@@ -1450,6 +1509,7 @@ static void pl_drain_ui_queue(PrismLinkState *st) {
         const char *msg = 0;
         char wmsg[96];
         MlUiModInfo info;
+        flight_push(st, PL_FLT_UI_ENTER, kind, q->seq);
         if (kind >= PL_UI_MODS && kind <= PL_UI_RELOAD && !ui) {
             rc = PL_RC_ERR_UNSUP; msg = "no_ui_api";
         } else switch (kind) {
@@ -1594,6 +1654,7 @@ static void pl_drain_ui_queue(PrismLinkState *st) {
             silent = 1;
             break;
         }
+        flight_push(st, PL_FLT_UI_EXIT, kind, rc);
         __atomic_fetch_add(&st->ui_hb_seq, 1u, __ATOMIC_RELEASE);
         st->ui_hb_ms = __atomic_load_n(&st->last_uptime_ms, __ATOMIC_RELAXED);
         __atomic_store_n(&st->suspending, 0u, __ATOMIC_RELEASE);
@@ -1875,6 +1936,7 @@ static void cmd_shot(PrismLinkState *st, uint32_t mode) {
     if (mode & 8u) msg = "shot_armed_buf";
     else if (mode & 1u) msg = "shot_armed_ram_raw";
     else if (mode & 2u) msg = "shot_armed_sd_half";
+    flight_push(st, PL_FLT_SHOT, 1u, st->shot_bytes);
     pl_res(st, PL_RC_OK, msg);
 }
 
@@ -1936,6 +1998,7 @@ static void flush_shot(PrismLinkState *st) {
     st->shot_count++;
     msg = dst;
 done:
+    if (rc == PL_RC_OK) flight_push(st, PL_FLT_SHOT, 2u, st->shot_bytes);
     __atomic_store_n(&st->shot_state, 0u, __ATOMIC_RELEASE);
     pl_sync_bus_subs(st);
     st->ui_need_status = 1u;
@@ -1984,6 +2047,7 @@ static const char *pl_chan_path(uint32_t chan, char *buf, uint32_t cap) {
     case PL_CH_LOADER_LOG:   return "/tmp_bt/mods/mod_loader.log";
     case PL_CH_RELOAD_RES:   return MLV2_RELOAD_RESULT;
     case PL_CH_AUTOBOOT_LOG: return "/tmp_bt/mlv2/prism_autoboot.log";
+    case PL_CH_FLIGHT:       pl_prism_path(buf, cap, "flight.txt", 0); return buf;
     default:                 return 0;
     }
 }
@@ -2200,6 +2264,7 @@ static int try_open_ro(const char *path) {
 static void cmd_debugger(PrismLinkState *st, int on) {
     if (!on) {
         pl_stop_debugger(st);
+        flight_push(st, PL_FLT_DBG, 0u, st->dbg_state);
         pl_res(st, PL_RC_OK, "dbg_off");
         return;
     }
@@ -2250,14 +2315,17 @@ static void cmd_debugger(PrismLinkState *st, int on) {
         if (pl_wait4(pid, &ws, PL_WNOHANG) > 0) {
             st->dbg_pid = 0;
             st->dbg_state = PL_DBG_ERR;
+            flight_push(st, PL_FLT_DBG, 1u, st->dbg_state);
             pl_res(st, PL_RC_ERR_IO, "dbg_exited");
             return;
         }
         st->dbg_pid = (uint32_t)pid;
         st->dbg_state = PL_DBG_RUNNING;
+        flight_push(st, PL_FLT_DBG, 1u, st->dbg_pid);
         pl_res(st, PL_RC_OK, "dbg_running");
     } else {
         st->dbg_state = PL_DBG_ERR;
+        flight_push(st, PL_FLT_DBG, 1u, st->dbg_state);
         pl_res(st, PL_RC_ERR_IO, "dbg_exec");
     }
 }
@@ -2289,13 +2357,16 @@ static void run_usb_apply(PrismLinkState *st, uint32_t req) {
     uint32_t base = req & 0x0fu;
     uint32_t want_dbg = (req & 0x10u) != 0u;
     if (!usb_got_target(st->tgt_idx, &t) || !st->usb_base || !t.usb_get_inst || !t.usb_send_jack) return;
+    flight_push(st, PL_FLT_USB_STEP, req, 1u);
     pl_nanosleep(1u, 200000000u); /* let host read ACK & close USB cleanly */
     if (st->dbg_pid) {
         pl_stop_debugger(st);     /* close /dev/usb/usb_extcmd before gadget teardown */
         pl_nanosleep(0u, 300000000u);
     }
+    flight_push(st, PL_FLT_USB_STEP, req, 2u);
     usb_send_jack(st, 0u);        /* synthetic USB disconnect on UI thread */
     pl_nanosleep(2u, 0u);         /* let active USB view tear down */
+    flight_push(st, PL_FLT_USB_STEP, req, 3u);
     if (base == 1u && t.start_remote_usb && st->view_base) {
         pl_queue_ui(st, PL_UI_USB_START_REMOTE | PL_UI_FLAG_SILENT, 0, 0, 0, "");
         pl_nanosleep(1u, 0u);
@@ -2303,11 +2374,14 @@ static void run_usb_apply(PrismLinkState *st, uint32_t req) {
         pl_queue_ui(st, PL_UI_USB_STOP_REMOTE | PL_UI_FLAG_SILENT, 0, 0, 0, "");
         pl_nanosleep(1u, 0u);
     }
+    flight_push(st, PL_FLT_USB_STEP, req, 4u);
     usb_send_jack(st, 1u);        /* synthetic USB reconnect -> Bkup_Read re-eval */
     if (want_dbg && base == 2u) {
+        flight_push(st, PL_FLT_USB_STEP, req, 5u);
         pl_nanosleep(2u, 500000000u); /* let stock MSC 054C:0D29 bind before USB_REG */
         cmd_debugger(st, 1);
     }
+    flight_push(st, PL_FLT_USB_STEP, req, 6u);
     st->ui_need_status = 1u;
 }
 
@@ -2485,6 +2559,7 @@ static void exec_line(PrismLinkState *st, const char *raw) {
     next_tok(p, c, sizeof(c));
 
     int cid = pl_lookup_pool(tok, k_cmds);
+    if (cid != 26) flight_push(st, PL_FLT_CMD, (uint32_t)cid, st->ack_seq);
     uint32_t u0 = 0, u1 = 0, u2 = 0;
     const char *ok_msg = 0, *err_msg = 0;
     int need_status = 0;
@@ -2622,6 +2697,18 @@ static void exec_line(PrismLinkState *st, const char *raw) {
         break;
     case 25: /* ui-ping */
         pl_queue_ui(st, PL_UI_PING, 0, 0, 0, "");
+        break;
+    case 26: /* flight */
+        if (pl_eq(a, "clear")) {
+            __atomic_store_n(&st->flight_count, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&st->flight_head, 0u, __ATOMIC_RELEASE);
+            ok_msg = "flight_cleared";
+            need_status = 1;
+        } else if (!a[0] || pl_eq(a, "flush")) {
+            flight_flush(st);
+        } else {
+            err_msg = "flight_arg";
+        }
         break;
     default:
         err_msg = "unknown_cmd";
@@ -2783,6 +2870,7 @@ static void pl_helper_tick(PrismLinkState *st) {
             __atomic_store_n(&st->shot_state, 0u, __ATOMIC_RELEASE);
             pl_sync_bus_subs(st);
             pl_res(st, PL_RC_ERR_IO, "shot_timeout");
+            flight_push(st, PL_FLT_SHOT, 3u, st->shot_bytes);
             st->ui_need_status = 1u;
         }
     }
@@ -2930,7 +3018,7 @@ void pl_off(int arg) {
     st->ev_h = st->ppf_h = st->tch_h = st->rnd_h = st->uxc_h = st->ui_drain_h = -1;
     uint32_t alive = __atomic_load_n(&st->thread_alive, __ATOMIC_ACQUIRE);
     static const char k_cleanup_leaves[] =
-        "maps.txt\0peek.bin\0read.bin\0events.txt\0mods.json\0shot.ppm\0shot.bin\0hb.bin\0";
+        "maps.txt\0peek.bin\0read.bin\0events.txt\0mods.json\0shot.ppm\0shot.bin\0hb.bin\0flight.txt\0";
     for (const char *leaf = k_cleanup_leaves; *leaf; leaf += pl_strlen(leaf) + 1u) {
         char p[64];
         pl_prism_path(p, sizeof(p), leaf, 0);

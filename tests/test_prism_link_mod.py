@@ -2108,6 +2108,120 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             self.assertEqual(s2["samples"], 1)
             self.assertTrue(s2["stop_reason"].startswith("usb_error:"))
 
+    def test_slice3_flight_parser_cli_and_crash_bundle(self) -> None:
+        from unittest import mock
+        from tools.research import prism_link
+
+        sample = (
+            "0 1000 162 3 0x0 0x1\n"
+            "1 1010 404 1 0xf 0x2\n"
+            "2 1012 404 2 0xf 0x0\n"
+            "3 1020 162 5 0x15010012 0x0\n"
+            "4 1025 162 6 0x100 0x0\n"
+            "bad line skipped\n"
+        )
+        entries = prism_link.parse_flight_lines(sample)
+        self.assertEqual(len(entries), 5)
+        self.assertEqual([e["tag"] for e in entries], ["CMD", "UI_ENTER", "UI_EXIT", "POWER_OFF", "WAKE"])
+        self.assertEqual(entries[1]["seq"], 1)
+        self.assertEqual(entries[1]["tid"], 404)
+        self.assertEqual(entries[3]["a"], "0x15010012")
+
+        # PTP flight flush + --clear
+        class _FakePtpFlight:
+            def __init__(self, **_kw: Any) -> None:
+                self.cmds: list[str] = []
+            def __enter__(self) -> "_FakePtpFlight": return self
+            def __exit__(self, *_a: Any) -> None: pass
+            def close(self) -> None: pass
+            def cmd(self, lines: list[str], wait_s: float = 1.0) -> str:
+                self.cmds.extend(lines)
+                return "1 OK flight 5\n" if lines == ["flight"] else "2 OK flight_cleared\n"
+            def read_channel(self, chan: int) -> bytes:
+                assert chan == prism_link.PL_CH_FLIGHT
+                return sample.encode("utf-8")
+
+        fake_ptp = _FakePtpFlight()
+        buf = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", return_value=fake_ptp),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = prism_link.main(["--ptp", "--json", "flight"])
+        self.assertEqual(rc, 0)
+        obj = json.loads(buf.getvalue())
+        self.assertEqual(obj["count"], 5)
+        self.assertEqual(obj["entries"][0]["tag"], "CMD")
+
+        buf_clr = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", return_value=fake_ptp),
+            contextlib.redirect_stdout(buf_clr),
+        ):
+            rc_clr = prism_link.main(["--ptp", "--json", "flight", "--clear"])
+        self.assertEqual(rc_clr, 0)
+        self.assertTrue(json.loads(buf_clr.getvalue())["ok"])
+        self.assertEqual(fake_ptp.cmds, ["flight", "flight clear"])
+
+        # Senser flight flush
+        class _FakeSenser:
+            def __enter__(self) -> "_FakeSenser": return self
+            def __exit__(self, *_a: Any) -> None: pass
+        buf_s = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "_open_senser", return_value=_FakeSenser()),
+            mock.patch.object(prism_link, "_senser_cmd", return_value="1 OK flight 5\n"),
+            mock.patch.object(prism_link, "_senser_read_bytes", return_value=(0, sample.encode("utf-8"))),
+            contextlib.redirect_stdout(buf_s),
+        ):
+            rc_s = prism_link.main(["--json", "flight"])
+        self.assertEqual(rc_s, 0)
+        self.assertEqual(json.loads(buf_s.getvalue())["count"], 5)
+
+        # crash-bundle with "flight" advertised in status["cmds"] vs omitted
+        with tempfile.TemporaryDirectory() as td:
+            out_with = Path(td) / "with_flight"
+            called = {"flight": 0}
+            def _fl_cb() -> bytes:
+                called["flight"] += 1
+                return sample.encode("utf-8")
+            rc_w = prism_link._collect_and_write_crash_bundle(
+                read_bytes_fn=lambda _p: b"",
+                get_status_fn=lambda: {"body": "ilce_7c_203", "cmds": ["status", "flight"]},
+                get_maps_fn=lambda: b"",
+                out_dir=out_with,
+                transport="ptp",
+                json_mode=False,
+                flight_fn=_fl_cb,
+            )
+            self.assertEqual(rc_w, 0)
+            self.assertEqual(called["flight"], 1)
+            self.assertTrue((out_with / "flight.txt").is_file())
+            sw = json.loads((out_with / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(sw["flight_entries"], 5)
+            self.assertIn("flight.txt", sw["files_collected"])
+
+            out_without = Path(td) / "without_flight"
+            called2 = {"flight": 0}
+            def _fl_cb2() -> bytes:
+                called2["flight"] += 1
+                return sample.encode("utf-8")
+            rc_wo = prism_link._collect_and_write_crash_bundle(
+                read_bytes_fn=lambda _p: b"",
+                get_status_fn=lambda: {"body": "ilce_7c_203", "cmds": ["status"]},
+                get_maps_fn=lambda: b"",
+                out_dir=out_without,
+                transport="ptp",
+                json_mode=False,
+                flight_fn=_fl_cb2,
+            )
+            self.assertEqual(rc_wo, 0)
+            self.assertEqual(called2["flight"], 0)
+            self.assertFalse((out_without / "flight.txt").exists())
+            swo = json.loads((out_without / "summary.json").read_text(encoding="utf-8"))
+            self.assertIsNone(swo["flight_entries"])
+            self.assertNotIn("flight.txt", swo["files_missing"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

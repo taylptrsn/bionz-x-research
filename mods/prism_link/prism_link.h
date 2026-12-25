@@ -161,6 +161,19 @@
 #define PL_CH_LOADER_LOG     9u
 #define PL_CH_RELOAD_RES     10u
 #define PL_CH_AUTOBOOT_LOG   11u
+#define PL_CH_FLIGHT         12u
+
+/* Slice 3 in-RAM flight-recorder ring */
+#define PL_FLIGHT_CAP        64u
+#define PL_FLT_UI_ENTER      1u
+#define PL_FLT_UI_EXIT       2u
+#define PL_FLT_CMD           3u
+#define PL_FLT_USB_STEP      4u
+#define PL_FLT_POWER_OFF     5u
+#define PL_FLT_WAKE          6u
+#define PL_FLT_SHOT          7u
+#define PL_FLT_RELOAD        8u
+#define PL_FLT_DBG           9u
 
 #define PL_O_WR_APPEND       0x401
 
@@ -217,6 +230,15 @@ typedef struct {
 } PlHeartbeat;
 
 _Static_assert(sizeof(PlHeartbeat) == 32u, "PlHeartbeat ABI");
+
+typedef struct {
+    uint32_t ts_ms;
+    uint32_t tag;   /* (kind & 0xffffu) | ((tid & 0xffffu) << 16) */
+    uint32_t a;
+    uint32_t b;
+} PlFlightRec;
+
+_Static_assert(sizeof(PlFlightRec) == 16u, "PlFlightRec ABI");
 
 typedef struct {
     /* Fixed offsets read/written by prism_link_hooks.S */
@@ -365,6 +387,11 @@ typedef struct {
     uint32_t hb_ping_ms;
     char     last_cmd[24];
     char     boot_id[40];
+
+    /* Slice 3 in-RAM flight-recorder ring (1,032 B .bss, 0 B on disk) */
+    volatile uint32_t flight_head;
+    volatile uint32_t flight_count;
+    PlFlightRec       flight_ring[PL_FLIGHT_CAP];
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");

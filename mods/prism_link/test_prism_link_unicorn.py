@@ -828,7 +828,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
     def test_header_and_tgt1_contract(self) -> None:
         raw = MOD_PATH.read_bytes()
         self.assertLess(len(raw), 32768)
-        self.assertLessEqual(len(raw), 30600)  # Phase 2 hardening (2,168 B headroom to 32 KiB)
+        self.assertLessEqual(len(raw), 31456)  # Slice 3 flight ring (1,312 B headroom to 32 KiB)
         self.assertEqual(struct.unpack_from("<I", raw, 44)[0] % 8, 0)  # code_size aligned 8 (E2600006)
         info = parse_mod_header_and_tgt1(raw)
         self.assertEqual(info["name"], "Prism Link (Dev)")
@@ -1512,9 +1512,9 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         ]
         expected_full = expected_base + [
             "mods", "mod-on", "mod-off", "mod-set", "reload", "unload-all", "prepare-off",
-            "emit", "tap", "widget", "ui-ping",
+            "emit", "tap", "widget", "ui-ping", "flight",
         ]
-        # Full BUS1 v2 + UI API reports all 26 commands with no duplicates
+        # Full BUS1 v2 + UI API reports all 27 commands with no duplicates
         h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
         h.call(h.sym("pl_on"), 1)
         st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
@@ -1570,7 +1570,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.files["/tmp_bt/prism/cmd"] = b"@35 status\n@end\n"
         h.call(h.sym("pl_test_tick"))
         st_base = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
-        self.assertEqual(st_base["cmds"], expected_base)
+        self.assertEqual(st_base["cmds"], expected_base + ["flight"])
 
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
@@ -1803,6 +1803,82 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
         self.assertNotIn("/tmp_bt/prism/hb.bin", h.files)
+
+    def test_slice3_flight_recorder_ring(self) -> None:
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
+        h.files["/proc/uptime"] = b"200.00 400.00\n"
+        h.call(h.sym("pl_on"), 1)
+        _o, drain_cb, drain_user = next(iter(h.ui_drains.values()))
+
+        # 1. Record CMD (status + ui-ping), UI_ENTER/UI_EXIT, POWER_OFF, and WAKE
+        h.files["/tmp_bt/prism/cmd"] = b"@10 status\n@11 ui-ping\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        h.call(drain_cb, drain_user)
+        h.call(h.sym("pl_ev_cb"), 0x15010012, 0, 0, 1, h.bss)
+        h.call(h.sym("pl_ev_cb"), 0x00000100, 0, 0, 0, h.bss)
+        h.call(h.sym("pl_ev_cb"), 0x00000101, 0, 0, 0, h.bss)  # second non-suspend event must not duplicate WAKE
+
+        # 2. Invalid flight arg fails cleanly
+        h.files["/tmp_bt/prism/cmd"] = b"@12 flight bogus\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("ERR_ARGS flight_arg", h.files["/tmp_bt/prism/results.txt"].decode())
+
+        # 3. Flush flight.txt and verify tags/ordering
+        h.files["/tmp_bt/prism/cmd"] = b"@13 flight\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK flight ", h.files["/tmp_bt/prism/results.txt"].decode())
+        rows = [ln.split() for ln in h.files["/tmp_bt/prism/flight.txt"].decode().splitlines() if ln.strip()]
+        kinds = [int(r[3]) for r in rows]
+        self.assertIn(3, kinds)  # PL_FLT_CMD
+        self.assertIn(1, kinds)  # PL_FLT_UI_ENTER
+        self.assertIn(2, kinds)  # PL_FLT_UI_EXIT
+        self.assertEqual(kinds.count(5), 1)  # PL_FLT_POWER_OFF
+        self.assertEqual(kinds.count(6), 1)  # PL_FLT_WAKE (single 1->0 transition)
+        seqs = [int(r[0]) for r in rows]
+        self.assertEqual(seqs, list(range(len(seqs))))
+
+        # 4. Read flight.txt back over PTP Data-In PL_CH_FLIGHT = 12
+        h.uc.mem_map(0x28000000, 0x10000)
+        in_ptr, out_ptr_slot, out_buf = 0x28001000, 0x28002000, 0x28003000
+        get_desc_fn = h.sym("pl_ptp_get_desc") | 1
+        set_val_fn = h.sym("pl_ptp_set_val") | 1
+        pls = struct.pack("<III", 0x30534C50, 12, 0)  # PLS0, PL_CH_FLIGHT=12, off=0
+        h.uc.mem_write(in_ptr, pls)
+        h.uc.mem_write(out_ptr_slot, struct.pack("<I", in_ptr))
+        h.call(set_val_fn, 0xD2FE, len(pls), out_ptr_slot)
+        h.uc.mem_write(out_ptr_slot, struct.pack("<I", out_buf))
+        h.call(get_desc_fn, out_ptr_slot, 0x2000)
+        magic, total, off, got = struct.unpack("<4I", h.uc.mem_read(out_buf, 16))
+        self.assertEqual((magic, off), (0x30524C50, 0))
+        raw_fl = h.files["/tmp_bt/prism/flight.txt"]
+        self.assertEqual((total, got), (len(raw_fl), len(raw_fl)))
+        self.assertEqual(bytes(h.uc.mem_read(out_buf + 16, got)), raw_fl)
+
+        # 5. flight clear resets flight_count to 0
+        h.files["/tmp_bt/prism/cmd"] = b"@14 flight clear\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK flight_cleared", h.files["/tmp_bt/prism/results.txt"].decode())
+        st_clr = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st_clr["flight_count"], 0)
+
+        # 6. Wrap-around: >64 entries keeps newest 64 ordered by seq
+        for i in range(70):
+            h.files["/tmp_bt/prism/cmd"] = f"@{20 + i} status\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+        h.files["/tmp_bt/prism/cmd"] = b"@99 flight\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        rows_wrap = [ln.split() for ln in h.files["/tmp_bt/prism/flight.txt"].decode().splitlines() if ln.strip()]
+        self.assertEqual(len(rows_wrap), 64)
+        wseqs = [int(r[0]) for r in rows_wrap]
+        self.assertEqual(wseqs, list(range(wseqs[0], wseqs[0] + 64)))
+        self.assertGreaterEqual(wseqs[0], 6)
+        st_wrap = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st_wrap["flight_count"], 64)
+
+        # 7. pl_off() unlinks flight.txt
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
+        self.assertNotIn("/tmp_bt/prism/flight.txt", h.files)
 
 
 if __name__ == "__main__":

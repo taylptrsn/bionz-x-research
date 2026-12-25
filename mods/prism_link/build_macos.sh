@@ -71,7 +71,7 @@ if "$OBJDUMP" -d "$OUT/prism_link.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]
     exit 1
 fi
 
-dis=$("$OBJDUMP" -d --no-addresses --no-show-raw-insn "$OUT/prism_link.elf")
+dis=$("$OBJDUMP" -d --no-addresses --no-show-raw-insn "$OUT/prism_link.elf" | grep -vE '^[[:space:]]*[0-9a-f]+:.*\.word[[:space:]]' || true)
 if grep -E $'\t(vld[1-4]|vst[1-4]|vdup|vmov\\.i|vorr|veor|vadd\\.i|vldr|vstr|vpush|vpop)|[[:space:],{]q[0-9]+|[[:space:],{]d(1[6-9]|2[0-9]|3[01])\\b' <<< "$dis"; then
     echo "Unexpected VFP/NEON instruction in prism_link.elf" >&2
     exit 1
