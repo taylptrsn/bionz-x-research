@@ -273,6 +273,12 @@ class QemuSnapshotUnitTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_env_overrides([bad])
 
+    def test_tempfile_module_imported(self):
+        from tools.research import qemu_snapshot
+
+        self.assertTrue(hasattr(qemu_snapshot, "tempfile"))
+        self.assertTrue(callable(qemu_snapshot.tempfile.TemporaryDirectory))
+
 
 @unittest.skipUnless(NATIVE_SNAPSHOT_AVAILABLE, "Requires WSL/Linux sony-a6400 QEMU build")
 class QemuNativeSnapshotRoundtripTests(unittest.TestCase):

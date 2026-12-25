@@ -5932,7 +5932,8 @@
         "C2600010",
         "C2600011",
         "C2600012",
-        "C2600013"
+        "C2600013",
+        "C2600014"
       ],
       "inactive_claims": [
         "C18",
@@ -37892,6 +37893,15 @@
         "kind": "claim",
         "id": "C2600013",
         "file": "2600013-prism-link-phase1-phase2-freeze-hardening-a7c-203.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600014": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600014",
+        "file": "2600014-prism-link-telemetry-slices1-4-and-crash-logging-a7c-203.md",
         "status": "verified-physical"
       }
     ],
@@ -70423,6 +70433,9 @@
       "mods"
     ],
     "2600013-prism-link-phase1-phase2-freeze-hardening-a7c-203.md": [
+      "mods"
+    ],
+    "2600014-prism-link-telemetry-slices1-4-and-crash-logging-a7c-203.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

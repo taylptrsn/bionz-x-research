@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build PrismLink.mod ("Prism Link (Dev)") on macOS with Homebrew llvm@22 + lld@22.
-# Produces one multi-target SMOD v2 file (< 32 KiB, no SMNU, AUTO_ON=0 on disk) with
+# Produces one multi-target SMOD v2 file (< 48 KiB, no SMNU, AUTO_ON=0 on disk) with
 # 7 TGT1 entries: ILCE-7C 2.03, ILCE-6400 8.2.6.0 & 8.2.5.7, ILCE-7M3 4.04,
 # ILCE-6400A (tools-only), ILCE-7RM4A 1.13 (tools-only), ZV-E10 2.03 (aux-guarded).
 # ZV-E10 2.02 shares (0x64560700, 0x000d7a20) and stays omitted until unpacked locally
@@ -488,8 +488,8 @@ assert flags == (64 | 256), f"unexpected flags {flags:#x} (want TGT1|BUS1, NO AU
 assert name.rstrip(b"\0") == b"Prism Link (Dev)"
 assert nh == 0 and bss == 16384
 assert csz % 8 == 0, f"code_bytes {csz:#x} not 8-byte aligned (breaks ARMv7 LDRD/STRD on __smod_bss)"
-assert len(raw) < 32768, f"PrismLink.mod {len(raw)} B exceeds 32 KiB budget"
-print(f"OK PrismLink.mod: {len(raw)} bytes (headroom {32768 - len(raw)} B to 32 KiB, code {csz} B, flags {flags:#x}, on {on_off:#x}, off {off_off:#x})")
+assert len(raw) < 49152, f"PrismLink.mod {len(raw)} B exceeds 48 KiB budget"
+print(f"OK PrismLink.mod: {len(raw)} bytes (headroom {49152 - len(raw)} B to 48 KiB, code {csz} B, flags {flags:#x}, on {on_off:#x}, off {off_off:#x})")
 PYEOF
 
 cp "$OUT/PrismLink.mod" mods/prism_link/PrismLink.mod

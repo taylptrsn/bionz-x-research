@@ -79,7 +79,7 @@ class TestPrismLinkModPackaging(unittest.TestCase):
         for b in blobs[1:]:
             self.assertEqual(blobs[0], b)
         raw = blobs[0]
-        self.assertLess(len(raw), 32768)
+        self.assertLess(len(raw), 49152)
 
         magic, ver, flags, name, csz, _fnv, bss, on_off, off_off, nh = struct.unpack_from("<III32s6I", raw)
         self.assertEqual(magic, 0x444F4D53)

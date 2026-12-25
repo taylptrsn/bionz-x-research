@@ -853,8 +853,8 @@ class PrismLinkUnicorn:
 class TestPrismLinkUnicorn(unittest.TestCase):
     def test_header_and_tgt1_contract(self) -> None:
         raw = MOD_PATH.read_bytes()
-        self.assertLess(len(raw), 32768)
-        self.assertLessEqual(len(raw), 32672)  # Slice 4 crash-guard (96 B headroom to 32 KiB)
+        self.assertLess(len(raw), 49152)
+        self.assertLessEqual(len(raw), 32672)  # Slice 4 crash-guard (16,480 B headroom to 48 KiB)
         self.assertEqual(struct.unpack_from("<I", raw, 44)[0] % 8, 0)  # code_size aligned 8 (E2600006)
         info = parse_mod_header_and_tgt1(raw)
         self.assertEqual(info["name"], "Prism Link (Dev)")
