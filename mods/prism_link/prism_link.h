@@ -321,6 +321,7 @@ typedef struct {
     volatile uint32_t plu0_errs;
     uint32_t last_tmp_free_kb;
     uint32_t shot_ppf_ticks;
+    uint32_t boot_guard_done;
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");

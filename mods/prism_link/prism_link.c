@@ -1476,6 +1476,11 @@ static void pl_drain_ui_queue(PrismLinkState *st) {
             UsbGotTarget t;
             uint32_t off = 0u;
             if (usb_got_target(st->tgt_idx, &t) && st->view_base) {
+                if (q->kind == PL_UI_USB_START_REMOTE && st->tgt_idx == PL_TGT_A7C_203 &&
+                    maps_allow_peek(st, st->view_base + 0x4a50dcu, 8u)) {
+                    /* Ensure actionOpenUsb() is not gated off by a stale USBViewClosedOnDiscon==0. */
+                    ((void (*)(int))(st->view_base + 0x4a50ddu))(1);
+                }
                 off = (q->kind == PL_UI_USB_START_REMOTE) ? t.start_remote_usb : t.stop_remote_usb;
             }
             if (off) {
@@ -2226,13 +2231,103 @@ static void run_usb_apply(PrismLinkState *st, uint32_t req) {
     st->ui_need_status = 1u;
 }
 
+typedef struct {
+    int has_vbus;
+    int has_gadget;
+} PlUsbModScan;
+
+static int cb_scan_usb_mods(const char *line, void *vctx) {
+    PlUsbModScan *s = (PlUsbModScan *)vctx;
+    if (pl_starts(line, "usb_buspwr ")) s->has_vbus = 1;
+    else if (pl_starts(line, "usbg_stillimage ") || pl_starts(line, "usbg_storage ")) s->has_gadget = 1;
+    return 0;
+}
+
+/* ILCE-7C FW 2.03: WrapperSettingUtil::isPlaybackOpen() reads [GOT[0xb8a864]] & 0x200000f0. */
+static int pl_is_playback_open(PrismLinkState *st, uint32_t vb) {
+    if (st->tgt_idx != PL_TGT_A7C_203 || !vb) return 0;
+    uint32_t got_va = vb + 0xb8a864u;
+    if (!maps_allow_peek(st, got_va, 4u)) return 0;
+    uint32_t ptr = *(const volatile uint32_t *)got_va;
+    if (ptr < 0x00100000u || (ptr & 3u) != 0u || !maps_allow_peek(st, ptr, 4u)) return 0;
+    return ((*(const volatile uint32_t *)ptr) & 0x200000f0u) != 0u;
+}
+
+/* Exit Photo/Video Playback cleanly to Live View via half-shutter KEY_TACT_LOCK (E0888). */
+__attribute__((noinline))
+static int pl_exit_playback_if_open(PrismLinkState *st) {
+    if (st->tgt_idx != PL_TGT_A7C_203) return 0;
+    if (!st->view_base) st->view_base = maps_find_lib_base(st, "/viewUnified2.so");
+    if (!pl_is_playback_open(st, st->view_base)) return 0;
+    pl_queue_ui(st, PL_UI_EMIT, 0x15010022u, 4u, 1u, "");
+    pl_nanosleep(0u, 80000000u);
+    pl_queue_ui(st, PL_UI_EMIT, 0x15010021u, 4u, 0u, "");
+    pl_nanosleep(1u, 200000000u);
+    return 1;
+}
+
+/* One-shot cold-boot guard (a7c_203, uptime < 60 s, zero-false-positive):
+ * 1) If the camera landed in Playback ("Media View") at boot, exit cleanly to Live View.
+ * 2) If PC Remote (USB) is enabled in BackupManager and either Playback was exited or
+ *    VBUS is present (usb_buspwr) without any gadget (usbg_stillimage/usbg_storage),
+ *    force USBViewClosedOnDiscon=1 and kick PC Remote USB enumeration once. */
+__attribute__((noinline))
+static void pl_boot_guard_step(PrismLinkState *st) {
+    if (st->tgt_idx != PL_TGT_A7C_203) { st->boot_guard_done = 1u; return; }
+    uint32_t now = read_uptime_ms();
+    if (!st->boot_uptime_ms || now >= 60000u || st->ptp_io_hits > 0u) {
+        st->boot_guard_done = 1u;
+        return;
+    }
+    if (now - st->boot_uptime_ms < 3000u) return;
+    st->boot_guard_done = 1u;
+
+    int pb_exited = pl_exit_playback_if_open(st);
+    PlUsbModScan ms = { 0, 0 };
+    for_each_line(st, "/proc/modules", cb_scan_usb_mods, &ms);
+
+    int want_pc = 0;
+    UsbGotTarget t;
+    if (!st->view_base) st->view_base = maps_find_lib_base(st, "/viewUnified2.so");
+    if (usb_got_target(st->tgt_idx, &t) && st->view_base &&
+        maps_allow_peek(st, st->view_base + t.view_got, 4u)) {
+        uint32_t fn = *(const volatile uint32_t *)(st->view_base + t.view_got);
+        if (fn >= 0x00100000u && maps_allow_peek(st, fn & ~1u, 4u)) {
+            uint8_t pc_en = 0u, pc_meth = 1u;
+            ((int (*)(int, void *))fn)(0x01071C92, &pc_en);
+            ((int (*)(int, void *))fn)(0x01071C93, &pc_meth);
+            want_pc = (pc_en == 1u && pc_meth == 0u);
+        }
+    }
+
+    if (want_pc && (pb_exited || (ms.has_vbus && !ms.has_gadget))) {
+        if (!st->usb_base) st->usb_base = maps_find_lib_base(st, "/libUsbControl.so");
+        if (st->usb_base && maps_allow_peek(st, st->usb_base + t.usb_get_inst, 8u) &&
+            maps_allow_peek(st, st->usb_base + t.usb_send_jack, 8u)) {
+            pl_copy_str(st->last_msg, sizeof(st->last_msg), pb_exited ? "boot_pb_usb_kick" : "boot_usb_kick");
+            run_usb_apply(st, 1u);
+            return;
+        }
+    }
+    if (pb_exited) {
+        pl_copy_str(st->last_msg, sizeof(st->last_msg), "boot_pb_exit");
+        st->ui_need_status = 1u;
+    }
+}
+
 static void cmd_usb(PrismLinkState *st, const char *mode, int apply) {
     int is_stock = pl_eq(mode, "stock");
     int is_pc = pl_eq(mode, "pcremote");
     int is_msc = pl_eq(mode, "msc");
-    if (!is_stock && !is_pc && !is_msc) {
+    int is_rec = pl_eq(mode, "recover");
+    if (!is_stock && !is_pc && !is_msc && !is_rec) {
         pl_res(st, PL_RC_ERR_ARGS, "usb_arg");
         return;
+    }
+    if (is_rec) {
+        pl_exit_playback_if_open(st);
+        apply = 1;
+        is_pc = 1;
     }
     if (is_stock) {
         usb_got_restore(st);
@@ -2576,6 +2671,9 @@ static void pl_helper_tick(PrismLinkState *st) {
     uint32_t usb_req = __atomic_exchange_n(&st->usb_apply_pending, 0u, __ATOMIC_ACQ_REL);
     if (usb_req != 0u) {
         run_usb_apply(st, usb_req);
+    }
+    if (!st->boot_guard_done) {
+        pl_boot_guard_step(st);
     }
     if (__atomic_load_n(&st->shot_state, __ATOMIC_ACQUIRE) == 2u) {
         flush_shot_ppm(st);

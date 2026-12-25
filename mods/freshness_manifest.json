@@ -179,10 +179,10 @@
     },
     {
       "mod_path": "mods/prism_link/PrismLink.mod",
-      "mod_sha256": "c427bde43c25237fb3d076a89dd865afdf8fe23525098c7a8b7da5615e5307dc",
+      "mod_sha256": "f03ba10c172893963529ced88593c86bac441f7fa5b925500a6cb8e541b34b03",
       "sources": {
-        "mods/prism_link/prism_link.c": "77a64ce8e480570cad8db758c5b21ff8902f87e9b745ab0c7b869e24c016a4fd",
-        "mods/prism_link/prism_link.h": "e3e6f01e05b7a2ca4a277bd29303b7b1b2983a187bc6c44a6480a1605129eed5",
+        "mods/prism_link/prism_link.c": "2c8fa899ffe7af3f04eb947b185edd139bb0ade9322326c25ec2c368cc968af9",
+        "mods/prism_link/prism_link.h": "11bf89ba00e964da3c5b484dc546318f651876b1dca9727fe9c4ea834b3be0ad",
         "mods/prism_link/prism_link_hooks.S": "87dce5360354d8d0d900825d6bf928e0f76f305cb93ba61a3548c3f24c0abb70",
         "mods/prism_link/build_macos.sh": "9bdbab5bf7a4d69618e4781f14dc9f98e58a2a79f193c5262c22d81ef5e5365a"
       },
@@ -190,10 +190,10 @@
     },
     {
       "mod_path": "mods/ilce_7c_203/PrismLink.mod",
-      "mod_sha256": "c427bde43c25237fb3d076a89dd865afdf8fe23525098c7a8b7da5615e5307dc",
+      "mod_sha256": "f03ba10c172893963529ced88593c86bac441f7fa5b925500a6cb8e541b34b03",
       "sources": {
-        "mods/prism_link/prism_link.c": "77a64ce8e480570cad8db758c5b21ff8902f87e9b745ab0c7b869e24c016a4fd",
-        "mods/prism_link/prism_link.h": "e3e6f01e05b7a2ca4a277bd29303b7b1b2983a187bc6c44a6480a1605129eed5",
+        "mods/prism_link/prism_link.c": "2c8fa899ffe7af3f04eb947b185edd139bb0ade9322326c25ec2c368cc968af9",
+        "mods/prism_link/prism_link.h": "11bf89ba00e964da3c5b484dc546318f651876b1dca9727fe9c4ea834b3be0ad",
         "mods/prism_link/prism_link_hooks.S": "87dce5360354d8d0d900825d6bf928e0f76f305cb93ba61a3548c3f24c0abb70",
         "mods/prism_link/build_macos.sh": "9bdbab5bf7a4d69618e4781f14dc9f98e58a2a79f193c5262c22d81ef5e5365a"
       },
