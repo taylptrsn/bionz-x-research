@@ -2222,6 +2222,93 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             self.assertIsNone(swo["flight_entries"])
             self.assertNotIn("flight.txt", swo["files_missing"])
 
+    def test_slice4_crash_guard_cli_and_mod_va_symbolication(self) -> None:
+        from unittest import mock
+        from tools.research import prism_link
+
+        # 1. parse_mod_loader_log
+        ml_log = (
+            "fsys_drv 00000042\n"
+            "oril_id 64588400\n"
+            "mod_on 0d7cb000\n"
+            "mod_fnv 96eab55b\n"
+            "auto_on 0d7cb000\n"
+            "mod_on 05897000\n"
+            "mod_fnv 65d1f66b\n"
+        )
+        parsed = prism_link.parse_mod_loader_log(ml_log)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["base"], 0x0D7CB000)
+        self.assertEqual(parsed[0]["fnv_hex"], "96eab55b")
+        self.assertEqual(parsed[1]["base"], 0x05897000)
+        self.assertEqual(parsed[1]["fnv_hex"], "65d1f66b")
+
+        # 2. crash-guard on|off CLI over PTP & Senser
+        class _FakePtpCG:
+            def __init__(self, **_kw: Any) -> None:
+                self.cmds: list[str] = []
+            def __enter__(self) -> "_FakePtpCG": return self
+            def __exit__(self, *_a: Any) -> None: pass
+            def close(self) -> None: pass
+            def cmd(self, lines: list[str], wait_s: float = 1.0) -> str:
+                self.cmds.extend(lines)
+                return "1 OK cg_on\n" if "on" in lines[0] else "2 OK cg_off\n"
+
+        fake_ptp = _FakePtpCG()
+        buf = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", return_value=fake_ptp),
+            contextlib.redirect_stdout(buf),
+        ):
+            self.assertEqual(prism_link.main(["--ptp", "--json", "crash-guard", "on"]), 0)
+            self.assertEqual(prism_link.main(["--ptp", "--json", "crash-guard", "off"]), 0)
+        self.assertEqual(fake_ptp.cmds, ["crash-guard on", "crash-guard off"])
+
+        class _FakeSenser:
+            def __enter__(self) -> "_FakeSenser": return self
+            def __exit__(self, *_a: Any) -> None: pass
+        with (
+            mock.patch.object(prism_link, "_open_senser", return_value=_FakeSenser()),
+            mock.patch.object(prism_link, "_senser_cmd", return_value="1 OK cg_on\n") as m_sc,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(prism_link.main(["--json", "crash-guard", "on"]), 0)
+        self.assertEqual(m_sc.call_args[0][1], ["crash-guard on"])
+
+        # 3. crash-bundle resolves anonymous rwxp VA inside loaded mod from mod_loader.log + crash.txt
+        pl_raw = (PROJECT_ROOT / "mods" / "prism_link" / "PrismLink.mod").read_bytes()
+        pl_fnv = struct.unpack_from("<I", pl_raw, 48)[0]
+        fake_ml_log = f"mod_on 0d7cb000\nmod_fnv {pl_fnv:08x}\n"
+        fake_maps = "0d7cb000-0d7dc000 rwxp 00000000 00:00 0\n"
+        fake_crash = (
+            "<2>PRISM_CRASH sig=11 tid=404 pc=0xd7cb234 lr=0xd7cb120 "
+            "sp=0xbeef0010 cpsr=0x60000030 addr=0xdeadbeef r0=0x1 r1=0x2 r2=0x3 r3=0x4 "
+            "self=0xd7cb000 flt=5\n"
+        )
+        remote = {
+            "/tmp_bt/mods/mod_loader.log": fake_ml_log.encode("utf-8"),
+            "/tmp_bt/prism/crash.txt": fake_crash.encode("utf-8"),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "cb_s4"
+            rc_cb = prism_link._collect_and_write_crash_bundle(
+                read_bytes_fn=lambda p: remote.get(p, b""),
+                get_status_fn=lambda: {"body": "ilce_7c_203", "cmds": ["status"]},
+                get_maps_fn=lambda: fake_maps.encode("utf-8"),
+                out_dir=out_dir,
+                transport="ptp",
+                json_mode=False,
+            )
+            self.assertEqual(rc_cb, 0)
+            self.assertTrue((out_dir / "crash.txt").is_file())
+            summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+            self.assertTrue(summary["crash_record_present"])
+            self.assertEqual(len(summary["loaded_mods"]), 1)
+            self.assertEqual(summary["loaded_mods"][0]["name"], "PrismLink.mod")
+            resolved = {r["va"]: r["map"] for r in summary["symbolicated_addrs"]}
+            self.assertEqual(resolved.get("0x0d7cb234"), f"PrismLink.mod+0x234 (fnv={pl_fnv:08x})")
+            self.assertEqual(resolved.get("0x0d7cb120"), f"PrismLink.mod+0x120 (fnv={pl_fnv:08x})")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

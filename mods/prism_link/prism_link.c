@@ -19,7 +19,7 @@ static const char k_cmds[] =
     "status\0selftest\0maps\0peek\0phys-peek\0read\0truncate\0dump\0"
     "shot\0breadcrumbs\0hud\0events\0keypad\0debugger\0usb\0"
     "mods\0mod-on\0mod-off\0mod-set\0reload\0unload-all\0prepare-off\0"
-    "emit\0tap\0widget\0ui-ping\0flight\0";
+    "emit\0tap\0widget\0ui-ping\0flight\0crash-guard\0";
 
 static void pl_lock(volatile uint32_t *lk) {
     while (__atomic_exchange_n(lk, 1u, __ATOMIC_ACQUIRE) != 0u) {
@@ -773,7 +773,7 @@ static void pl_write_status(PrismLinkState *st) {
         "dbg_pid\0shot_state\0shot_count\0shot_ready\0shot_bytes\0ptp_io_hits\0"
         "cmd_drops\0plu0_errs\0render_hits\0last_msg\0ppf_frames\0fps_x10\0"
         "rss_kb\0threads\0tmp_free_kb\0ui_hb_seq\0helper_hb_seq\0suspending\0"
-        "mem_avail_kb\0last_cmd\0boot_id\0flight_count\0";
+        "mem_avail_kb\0last_cmd\0boot_id\0flight_count\0crash_guard\0";
     static const PlStatusField k_fields[] = {
         { PL_SF_PACK(tgt_idx,           PL_SF_U32) },
         { PL_SF_PACK(ui_tid,            PL_SF_U32) },
@@ -818,6 +818,7 @@ static void pl_write_status(PrismLinkState *st) {
         { PL_SF_PACK(last_cmd,          PL_SF_STR) },
         { PL_SF_PACK(boot_id,           PL_SF_STR) },
         { PL_SF_PACK(flight_count,      PL_SF_U32) },
+        { PL_SF_PACK(crash_guard_en,    PL_SF_BOOL) },
     };
 
     PlBuf b = { st->io_buf, sizeof(st->io_buf), 0 };
@@ -848,7 +849,7 @@ static void pl_write_status(PrismLinkState *st) {
         kp += pl_strlen(kp) + 1u;
     }
     pb_str(&b, ",\"cmds\":[");
-    uint32_t cmask = 0x00007fffu | (1u << 26);
+    uint32_t cmask = 0x00007fffu | (1u << 26) | (1u << 27);
     if (st->ml_ctrl_en) {
         cmask |= (1u << 25); /* ui-ping */
         if (ui) cmask |= 0x003f8000u;
@@ -1129,6 +1130,90 @@ static void flight_flush(PrismLinkState *st) {
     PlBuf mb = { msg, sizeof(msg), 0 };
     pb_str(&mb, "flight "); pb_u32(&mb, n); pb_end(&mb);
     pl_res(st, PL_RC_OK, msg);
+}
+
+/* Slice 4 opt-in SA_SIGINFO|SA_ONSTACK|SA_RESETHAND crash recorder (async-signal-safe). */
+__attribute__((visibility("default"), noinline))
+void pl_crash_handler(int sig, const uint32_t *si, const uint32_t *uc) {
+    PrismLinkState *st = pl_get_bss_ptr();
+    uint32_t tid = pl_gettid();
+    uint32_t pc = uc ? uc[23] : 0u;
+    uint32_t lr = uc ? uc[22] : 0u;
+    uint32_t sp = uc ? uc[21] : 0u;
+    uint32_t cpsr = uc ? uc[24] : 0u;
+    uint32_t addr = (si && si[3]) ? si[3] : (uc ? uc[25] : 0u);
+    char buf[256];
+    PlBuf b = { buf, sizeof(buf), 0 };
+    pb_str(&b, "<2>PRISM_CRASH sig="); pb_u32(&b, (uint32_t)sig);
+    pb_str(&b, " tid="); pb_u32(&b, tid);
+    pb_str(&b, " pc=0x"); pb_hex(&b, pc, 1);
+    pb_str(&b, " lr=0x"); pb_hex(&b, lr, 1);
+    pb_str(&b, " sp=0x"); pb_hex(&b, sp, 1);
+    pb_str(&b, " cpsr=0x"); pb_hex(&b, cpsr, 1);
+    pb_str(&b, " addr=0x"); pb_hex(&b, addr, 1);
+    for (int i = 0; i < 4; i++) {
+        pb_str(&b, " r"); pb_ch(&b, (char)('0' + i)); pb_str(&b, "=0x");
+        pb_hex(&b, uc ? uc[8 + i] : 0u, 1);
+    }
+    pb_str(&b, " self=0x"); pb_hex(&b, st ? st->self_base : 0u, 1);
+    pb_str(&b, " flt="); pb_u32(&b, st ? __atomic_load_n(&st->flight_count, __ATOMIC_RELAXED) : 0u);
+    pb_ch(&b, '\n');
+    if (st && st->crash_kmsg_fd >= 0) {
+        (void)ml_write(st->crash_kmsg_fd, b.buf, b.len);
+    }
+    int fd = ml_open(PL_CRASH_PATH, PL_O_WR_CREAT_TRUNC);
+    if (fd >= 0) {
+        (void)ml_write(fd, b.buf, b.len);
+        ml_close(fd);
+    }
+    (void)pl_tgkill((int)pl_getpid(), (int)tid, sig);
+}
+
+__attribute__((noinline))
+static int pl_crash_guard_set(PrismLinkState *st, int enable) {
+    static const uint8_t k_crash_sigs[4] = { PL_SIGSEGV, PL_SIGBUS, PL_SIGILL, PL_SIGABRT };
+    if (!enable) {
+        if (!st->crash_guard_en) return 0;
+        for (int i = 0; i < 4; i++) {
+            pl_rt_sigaction((int)k_crash_sigs[i], st->crash_saved_sa[i], 0, 8u);
+        }
+        uint32_t ss_off[3] = { 0u, PL_SS_DISABLE, 0u };
+        pl_sigaltstack(ss_off, 0);
+        if (st->crash_stack_va) {
+            ml_munmap(st->crash_stack_va, PL_CRASH_STACK_SIZE);
+            st->crash_stack_va = 0u;
+        }
+        if (st->crash_kmsg_fd >= 0) {
+            ml_close(st->crash_kmsg_fd);
+            st->crash_kmsg_fd = -1;
+        }
+        ml_unlink(PL_KMSG_PATH);
+        st->crash_guard_en = 0u;
+        return 0;
+    }
+    if (st->crash_guard_en) return 0;
+    uint32_t stk = pl_mmap_rw(PL_CRASH_STACK_SIZE);
+    if (!stk) return -1;
+    uint32_t ss_on[3] = { stk, 0u, PL_CRASH_STACK_SIZE };
+    if (pl_sigaltstack(ss_on, 0) < 0) {
+        ml_munmap(stk, PL_CRASH_STACK_SIZE);
+        return -1;
+    }
+    (void)pl_mknod(PL_KMSG_PATH, 0020600u, 0x010bu);
+    int kfd = ml_open(PL_KMSG_PATH, 1 | PL_O_NONBLOCK);
+    if (kfd < 0) kfd = ml_open("/dev/kmsg", 1 | PL_O_NONBLOCK);
+    st->crash_kmsg_fd = kfd;
+    uint32_t sa[5] = {
+        pl_get_crash_handler(),
+        PL_SA_SIGINFO | PL_SA_ONSTACK | PL_SA_RESETHAND,
+        0u, 0u, 0u
+    };
+    for (int i = 0; i < 4; i++) {
+        pl_rt_sigaction((int)k_crash_sigs[i], sa, st->crash_saved_sa[i], 8u);
+    }
+    st->crash_stack_va = stk;
+    st->crash_guard_en = 1u;
+    return 0;
 }
 
 /* Minimal 3x5 packed glyphs for digits, labels, colon, dot, space (15 bits per glyph). */
@@ -1589,6 +1674,7 @@ static void pl_drain_ui_queue(PrismLinkState *st) {
                 pl_release_shot_buf(st);
                 usb_got_restore(st);
                 pl_sync_bus_subs(st);
+                pl_crash_guard_set(st, 0);
                 pl_stop_debugger(st);
                 append_breadcrumb(st, "prepare_off");
                 msg = "prepare_off";
@@ -1743,7 +1829,7 @@ static void cmd_phys_peek(PrismLinkState *st, uint32_t pa, uint32_t len, uint32_
     }
     if (pid == 0) {
         ml_close(fds[0]);
-        uint32_t sa[4] = { pl_get_sigbus_handler(), 0u, 0u, 0u };
+        uint32_t sa[5] = { pl_get_sigbus_handler(), 0u, 0u, 0u, 0u };
         pl_rt_sigaction(PL_SIGBUS, sa, 0, 8u);
         pl_rt_sigaction(PL_SIGSEGV, sa, 0, 8u);
         int fd = ml_open("/dev/mem", ML_O_RDONLY | PL_O_SYNC);
@@ -2710,6 +2796,12 @@ static void exec_line(PrismLinkState *st, const char *raw) {
             err_msg = "flight_arg";
         }
         break;
+    case 27: /* crash-guard */
+        if (!parse_on_off(a, &u0)) err_msg = "cg_arg";
+        else if (pl_crash_guard_set(st, (int)u0) != 0) err_msg = "cg_err";
+        else ok_msg = u0 ? "cg_on" : "cg_off";
+        need_status = 1;
+        break;
     default:
         err_msg = "unknown_cmd";
         break;
@@ -2935,6 +3027,7 @@ void pl_on(int arg) {
     st->keypad_en = tgt_has_hooks(tgt_idx) ? 1u : 0u;
     st->ui_tid = pl_gettid();
     st->ev_h = st->ppf_h = st->tch_h = st->rnd_h = st->uxc_h = st->ui_drain_h = -1;
+    st->crash_kmsg_fd = -1;
     st->boot_uptime_ms = read_uptime_ms();
     st->last_uptime_ms = st->boot_uptime_ms;
     st->ppf_win_ms = st->boot_uptime_ms;
@@ -3012,13 +3105,15 @@ void pl_off(int arg) {
     }
     pl_release_shot_buf(st);
     usb_got_restore(st);
+    pl_crash_guard_set(st, 0);
     pl_stop_debugger(st);
     MlBusApi *bus = (MlBusApi *)st->bus_api_va;
     if (bus && bus->cleanup_owner) bus->cleanup_owner(st->owner_tok);
     st->ev_h = st->ppf_h = st->tch_h = st->rnd_h = st->uxc_h = st->ui_drain_h = -1;
+    st->crash_kmsg_fd = -1;
     uint32_t alive = __atomic_load_n(&st->thread_alive, __ATOMIC_ACQUIRE);
     static const char k_cleanup_leaves[] =
-        "maps.txt\0peek.bin\0read.bin\0events.txt\0mods.json\0shot.ppm\0shot.bin\0hb.bin\0flight.txt\0";
+        "maps.txt\0peek.bin\0read.bin\0events.txt\0mods.json\0shot.ppm\0shot.bin\0hb.bin\0flight.txt\0crash.txt\0kmsg\0";
     for (const char *leaf = k_cleanup_leaves; *leaf; leaf += pl_strlen(leaf) + 1u) {
         char p[64];
         pl_prism_path(p, sizeof(p), leaf, 0);

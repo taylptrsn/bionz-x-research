@@ -191,8 +191,17 @@
 #define PL_CLONE_THREAD      0x00010000u
 #define PL_CLONE_SYSVSEM     0x00040000u
 #define PL_SIGBUS            7
+#define PL_SIGILL            4
+#define PL_SIGABRT           6
 #define PL_SIGCHLD           17u
 #define PL_SIGTERM           15
+#define PL_SA_SIGINFO        0x00000004u
+#define PL_SA_ONSTACK        0x08000000u
+#define PL_SA_RESETHAND      0x80000000u
+#define PL_SS_DISABLE        2
+#define PL_CRASH_STACK_SIZE  4096u
+#define PL_CRASH_PATH        "/tmp_bt/prism/crash.txt"
+#define PL_KMSG_PATH         "/tmp_bt/prism/kmsg"
 #define PL_WNOHANG           1
 #define PL_EFAULT            14
 
@@ -392,6 +401,12 @@ typedef struct {
     volatile uint32_t flight_head;
     volatile uint32_t flight_count;
     PlFlightRec       flight_ring[PL_FLIGHT_CAP];
+
+    /* Slice 4 opt-in crash-guard state (default OFF; 92 B .bss, 0 B on disk) */
+    uint32_t crash_guard_en;
+    uint32_t crash_stack_va;
+    int32_t  crash_kmsg_fd;
+    uint32_t crash_saved_sa[4][5];
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");
@@ -448,6 +463,15 @@ static inline int pl_fork(void) {
 static inline int pl_rt_sigaction(int sig, const void *act, void *oldact, uint32_t sigsetsize) {
     return pl_sc4(174, sig, (int)act, (int)oldact, (int)sigsetsize);
 }
+static inline int pl_mknod(const char *path, uint32_t mode, uint32_t dev) {
+    return ml_sc3(14, (int)path, (int)mode, (int)dev);
+}
+static inline int pl_sigaltstack(const void *ss, void *oss) {
+    return pl_sc2(186, (int)ss, (int)oss);
+}
+static inline int pl_tgkill(int tgid, int tid, int sig) {
+    return ml_sc3(268, tgid, tid, sig);
+}
 static inline int pl_statfs64(const char *path, uint32_t sz, void *buf) {
     return ml_sc3(266, (int)path, (int)sz, (int)buf);
 }
@@ -491,6 +515,7 @@ extern int pl_bkup_write_wrap(int key, const void *in);
 extern uint32_t pl_get_bkup_read_wrap(void);
 extern uint32_t pl_get_bkup_write_wrap(void);
 extern uint32_t pl_get_sigbus_handler(void);
+extern uint32_t pl_get_crash_handler(void);
 extern uint32_t pl_self_base(void);
 extern PrismLinkState *pl_get_bss_ptr(void);
 

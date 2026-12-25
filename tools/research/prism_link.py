@@ -87,6 +87,7 @@ PL_MODS_JSON = f"{PL_DIR}/mods.json"
 PL_SHOT = f"{PL_DIR}/shot.ppm"
 PL_SHOT_RAW = f"{PL_DIR}/shot.bin"
 PL_FLIGHT = f"{PL_DIR}/flight.txt"
+PL_CRASH = f"{PL_DIR}/crash.txt"
 
 FLIGHT_TAG_NAMES: dict[int, str] = {
     1: "UI_ENTER",
@@ -721,7 +722,71 @@ _CRASH_VA_PATTERNS = (
     re.compile(r"\b(?:pc|lr)\s*:\s*\[<([0-9a-fA-F]{6,8})>\]"),
     re.compile(r"\[<([0-9a-fA-F]{6,8})>\]"),
     re.compile(r"\bat\s+0x([0-9a-fA-F]{6,8})\b"),
+    re.compile(r"\b(?:pc|lr|addr)=0x([0-9a-fA-F]{6,8})\b"),
 )
+
+
+def parse_mod_loader_log(text: str) -> list[dict[str, Any]]:
+    """Parse ``mod_on <base>`` + ``mod_fnv <fnv1a_32>`` pairs from ``mod_loader.log``."""
+    out: list[dict[str, Any]] = []
+    cur_base: int | None = None
+    for raw in text.splitlines():
+        parts = raw.strip().split()
+        if len(parts) != 2:
+            continue
+        key, val = parts
+        try:
+            num = int(val, 16)
+        except ValueError:
+            continue
+        if key == "mod_on":
+            cur_base = num
+            out.append({"base": num, "base_hex": f"{num:#010x}", "fnv": None, "fnv_hex": None})
+        elif key == "mod_fnv" and cur_base is not None and out:
+            out[-1]["fnv"] = num
+            out[-1]["fnv_hex"] = f"{num:08x}"
+            cur_base = None
+    return out
+
+
+def build_local_mod_fnv_index(mods_root: Path | None = None) -> dict[int, dict[str, Any]]:
+    """Index local SMOD v2 ``.mod`` files by ``fnv1a_32`` of their code bytes."""
+    root = mods_root if mods_root is not None else (ROOT / "mods")
+    idx: dict[int, dict[str, Any]] = {}
+    if not root.is_dir():
+        return idx
+    for p in sorted(root.rglob("*.mod")):
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        if len(raw) < 68 or raw[:4] != b"SMOD":
+            continue
+        _magic, ver, _flags, _name, csz, fnv, bss = struct.unpack_from("<III32sIII", raw, 0)
+        if ver != 2:
+            continue
+        idx.setdefault(fnv, {
+            "name": p.name,
+            "path": str(p),
+            "code_size": csz,
+            "bss_size": bss,
+            "fnv_hex": f"{fnv:08x}",
+        })
+    return idx
+
+
+def _parse_rwx_maps_ranges(maps_text: str) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    for line in maps_text.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or "rwx" not in parts[1]:
+            continue
+        addr_s, _, end_s = parts[0].partition("-")
+        try:
+            ranges.append((int(addr_s, 16), int(end_s, 16)))
+        except ValueError:
+            continue
+    return ranges
 
 
 def _extract_crash_vas(text: str, *, limit: int = 32) -> list[int]:
@@ -835,6 +900,7 @@ def _collect_and_write_crash_bundle(
         ("mounts.txt", "/proc/mounts"),
         ("watchd_status.txt", "/tmp_bt/prism/watchd.status"),
         ("freeze_report.txt", "/tmp_bt/prism/freeze_report.txt"),
+        ("crash.txt", PL_CRASH),
     )
     texts: dict[str, str] = {}
     for local_name, remote_path in targets:
@@ -877,13 +943,43 @@ def _collect_and_write_crash_bundle(
     klog_txt = texts.get("klog.txt", "")
     klog_boots = _segment_klog_boots(klog_txt) if klog_txt else []
     klog_flags = _scan_klog_flags(klog_txt) if klog_txt else []
-    scan_src = "\n".join(filter(None, (klog_txt, texts.get("freeze_report.txt", ""))))
+    loaded_mods: list[dict[str, Any]] = []
+    rwx_ranges = _parse_rwx_maps_ranges(maps_txt) if maps_txt else []
+    fnv_idx = build_local_mod_fnv_index() if texts.get("mod_loader.log") else {}
+    if texts.get("mod_loader.log"):
+        for entry in parse_mod_loader_log(texts["mod_loader.log"]):
+            base_va = entry["base"]
+            end_va = None
+            for lo, hi in rwx_ranges:
+                if lo <= base_va < hi:
+                    end_va = hi
+                    break
+            meta = fnv_idx.get(entry["fnv"]) if entry["fnv"] is not None else None
+            if end_va is None and meta is not None:
+                end_va = base_va + meta["code_size"] + meta["bss_size"]
+            loaded_mods.append({
+                "base": entry["base_hex"],
+                "end": f"{end_va:#010x}" if end_va is not None else None,
+                "base_int": base_va,
+                "end_int": end_va,
+                "fnv": entry["fnv_hex"],
+                "name": meta["name"] if meta is not None else None,
+            })
+    scan_src = "\n".join(filter(None, (klog_txt, texts.get("freeze_report.txt", ""), texts.get("crash.txt", ""))))
     vas = _extract_crash_vas(scan_src)
     sym_ctx = _load_symbol_context(maps_txt, body=str(st.get("body") or "") or None) if maps_txt and vas else None
     sym_results: list[dict[str, Any]] = []
     try:
         for va in vas:
-            mod_off = _resolve_va_maps(maps_txt, va) if maps_txt else None
+            mod_off: str | None = None
+            for lm in loaded_mods:
+                b_i, e_i = lm["base_int"], lm["end_int"]
+                if b_i is not None and e_i is not None and b_i <= va < e_i:
+                    nm = lm["name"] or f"mod_{lm['fnv'] or 'unk'}"
+                    mod_off = f"{nm}+{va - b_i:#x} (fnv={lm['fnv'] or 'unknown'})"
+                    break
+            if mod_off is None and maps_txt:
+                mod_off = _resolve_va_maps(maps_txt, va)
             sym = _symbolize_va(sym_ctx, va, body=str(st.get("body") or "") or None)
             if mod_off is not None or sym is not None:
                 sym_results.append({
@@ -897,6 +993,10 @@ def _collect_and_write_crash_bundle(
                 sym_ctx[0].close()
             except Exception:
                 pass
+    loaded_mods_pub = [
+        {"base": m["base"], "end": m["end"], "fnv": m["fnv"], "name": m["name"]}
+        for m in loaded_mods
+    ]
 
     summary = {
         "schema": "prism_crash_bundle/1",
@@ -909,7 +1009,9 @@ def _collect_and_write_crash_bundle(
         "klog_boots": klog_boots,
         "klog_flags": klog_flags,
         "freeze_report_present": "freeze_report.txt" in texts,
+        "crash_record_present": "crash.txt" in texts,
         "flight_entries": flight_entries,
+        "loaded_mods": loaded_mods_pub,
         "symbolicated_addrs": sym_results,
         "files_collected": files_collected,
         "files_missing": files_missing,
@@ -3390,6 +3492,8 @@ def main(argv: list[str] | None = None) -> int:
     _add_sub("ui-ping", help="Queue a silent UI-thread heartbeat ping (PL_UI_PING)")
     p_fl = _add_sub("flight", help="Flush or clear the in-RAM 64-entry PrismLink flight-recorder ring")
     p_fl.add_argument("--clear", action="store_true", help="Clear the flight ring instead of flushing")
+    p_cg = _add_sub("crash-guard", help="Enable or disable opt-in SA_SIGINFO|SA_ONSTACK crash recorder (default off)")
+    p_cg.add_argument("state", choices=["on", "off"])
     p_klog = _add_sub("klog", help="Read /proc/klog in 64 KiB chunks and scan reboot/crash markers")
     p_klog.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
     p_klog.add_argument("--prev-boot", action="store_true", help="Emit only the prior WARMBOOT segment when >=2 boots exist")
@@ -4767,6 +4871,8 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_binary_or_save(sess_p.read_channel(PL_CH_READ), args.out, "bytes", json_mode=args.json)
                 if args.command == "ui-ping":
                     return _emit_reply_or_err(sess_p.ui_cmd("ui-ping", auto_menu=auto_menu, wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.command == "crash-guard":
+                    return _emit_reply_or_err(sess_p.cmd([f"crash-guard {args.state}"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)
                 if args.command == "flight":
                     if args.clear:
                         return _emit_reply_or_err(sess_p.cmd(["flight clear"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)
@@ -5377,6 +5483,8 @@ def main(argv: list[str] | None = None) -> int:
                 return _emit_binary_or_save(data, args.out, "bytes", json_mode=args.json)
             if args.command == "ui-ping":
                 return _emit_reply_or_err(_senser_cmd(sess, ["ui-ping"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command == "crash-guard":
+                return _emit_reply_or_err(_senser_cmd(sess, [f"crash-guard {args.state}"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)
             if args.command == "flight":
                 if args.clear:
                     return _emit_reply_or_err(_senser_cmd(sess, ["flight clear"], wait_s=1.0), json_mode=args.json, quiet=args.quiet)

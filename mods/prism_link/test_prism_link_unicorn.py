@@ -290,6 +290,10 @@ class PrismLinkUnicorn:
         self.phys_sigbus_pages: set[int] = set()
         self.phys_mmap_va = 0x62000000
         self.munmap_calls: list[tuple[int, int]] = []
+        self.parent_sigactions: dict[int, tuple[int, ...]] = {}
+        self.mknod_calls: list[tuple[str, int, int]] = []
+        self.sigaltstack_calls: list[tuple[int, int, int]] = []
+        self.tgkill_calls: list[tuple[int, int, int]] = []
         self.renames: list[tuple[str, str]] = []
         self.msg_pool = self.DATA + 0x10000
         self.msg_idx = 0
@@ -607,6 +611,10 @@ class PrismLinkUnicorn:
                 fd = self.next_fd; self.next_fd += 1
                 self.fds[fd] = ["w", path]
                 res = fd
+            elif path in self.files and (a1 & 3) == 1:  # O_WRONLY (e.g. char device node)
+                fd = self.next_fd; self.next_fd += 1
+                self.fds[fd] = ["w", path]
+                res = fd
             elif path in self.files:
                 fd = self.next_fd; self.next_fd += 1
                 self.fds[fd] = ["r", path, 0]
@@ -706,10 +714,28 @@ class PrismLinkUnicorn:
                 res = 0
             else:
                 res = -9
+        elif nr == 14:  # mknod
+            path = self._read_cstr(a0)
+            self.mknod_calls.append((path, a1, a2))
+            self.files.setdefault(path, b"")
+            res = 0
         elif nr == 174:  # rt_sigaction
-            assert self.in_fork_child, "rt_sigaction MUST only run in isolated fork() child!"
-            if a0 == 7:  # SIGBUS
-                self.fork_sigbus_handler = struct.unpack("<I", uc.mem_read(a1, 4))[0]
+            if self.in_fork_child:
+                if a0 == 7:  # SIGBUS
+                    self.fork_sigbus_handler = struct.unpack("<I", uc.mem_read(a1, 4))[0]
+            else:
+                if a2:
+                    saved = self.parent_sigactions.get(a0, (0x11223300 + a0, 0, 0, 0, 0))
+                    uc.mem_write(a2, struct.pack("<5I", *saved))
+                if a1:
+                    self.parent_sigactions[a0] = struct.unpack("<5I", uc.mem_read(a1, 20))
+            res = 0
+        elif nr == 186:  # sigaltstack
+            if a0:
+                self.sigaltstack_calls.append(struct.unpack("<3I", uc.mem_read(a0, 12)))
+            res = 0
+        elif nr == 268:  # tgkill
+            self.tgkill_calls.append((a0, a1, a2))
             res = 0
         elif nr == 266:  # statfs64
             # f_type(4), f_bsize(4), f_blocks(8), f_bfree(8), f_bavail(8) -> 512 KiB free
@@ -828,7 +854,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
     def test_header_and_tgt1_contract(self) -> None:
         raw = MOD_PATH.read_bytes()
         self.assertLess(len(raw), 32768)
-        self.assertLessEqual(len(raw), 31456)  # Slice 3 flight ring (1,312 B headroom to 32 KiB)
+        self.assertLessEqual(len(raw), 32672)  # Slice 4 crash-guard (96 B headroom to 32 KiB)
         self.assertEqual(struct.unpack_from("<I", raw, 44)[0] % 8, 0)  # code_size aligned 8 (E2600006)
         info = parse_mod_header_and_tgt1(raw)
         self.assertEqual(info["name"], "Prism Link (Dev)")
@@ -1512,9 +1538,9 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         ]
         expected_full = expected_base + [
             "mods", "mod-on", "mod-off", "mod-set", "reload", "unload-all", "prepare-off",
-            "emit", "tap", "widget", "ui-ping", "flight",
+            "emit", "tap", "widget", "ui-ping", "flight", "crash-guard",
         ]
-        # Full BUS1 v2 + UI API reports all 27 commands with no duplicates
+        # Full BUS1 v2 + UI API reports all 28 commands with no duplicates
         h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
         h.call(h.sym("pl_on"), 1)
         st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
@@ -1570,7 +1596,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.files["/tmp_bt/prism/cmd"] = b"@35 status\n@end\n"
         h.call(h.sym("pl_test_tick"))
         st_base = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
-        self.assertEqual(st_base["cmds"], expected_base + ["flight"])
+        self.assertEqual(st_base["cmds"], expected_base + ["flight", "crash-guard"])
 
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
@@ -1879,6 +1905,83 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
         self.assertNotIn("/tmp_bt/prism/flight.txt", h.files)
+
+    def test_slice4_crash_guard_and_handler(self) -> None:
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
+        h.call(h.sym("pl_on"), 1)
+
+        # 1. Default OFF: pl_on() installs zero parent signal handlers
+        self.assertEqual(h.parent_sigactions, {})
+        st0 = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertFalse(st0["crash_guard"])
+
+        # 2. Invalid arg refused
+        h.files["/tmp_bt/prism/cmd"] = b"@1 crash-guard maybe\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("ERR_ARGS cg_arg", h.files["/tmp_bt/prism/results.txt"].decode())
+
+        # 3. crash-guard on installs altstack, mknod char 1:11, and 4 SA_SIGINFO|SA_ONSTACK|SA_RESETHAND handlers
+        h.files["/tmp_bt/prism/cmd"] = b"@2 crash-guard on\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK cg_on", h.files["/tmp_bt/prism/results.txt"].decode())
+        st1 = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertTrue(st1["crash_guard"])
+        self.assertEqual(h.mknod_calls, [("/tmp_bt/prism/kmsg", 0o20600, 0x010B)])
+        self.assertEqual(len(h.sigaltstack_calls), 1)
+        self.assertEqual(h.sigaltstack_calls[0][1], 0)
+        self.assertEqual(h.sigaltstack_calls[0][2], 4096)
+        want_flags = 0x00000004 | 0x08000000 | 0x80000000
+        for sig in (11, 7, 4, 6):
+            self.assertIn(sig, h.parent_sigactions)
+            self.assertEqual(h.parent_sigactions[sig][1], want_flags)
+
+        # 4. Invoke pl_crash_handler directly with synthetic siginfo_t + ucontext_t
+        h.uc.mem_map(0x29000000, 0x1000)
+        si_va, uc_va = 0x29000100, 0x29000400
+        si = [0] * 16
+        si[3] = 0xDEADBEEF  # si_addr
+        uc = [0] * 32
+        uc[8:12] = [0x1111, 0x2222, 0x3333, 0x4444]  # r0..r3
+        uc[21] = 0xBEEF0010  # sp
+        uc[22] = 0x0D7CB121  # lr
+        uc[23] = 0x0D7CB234  # pc
+        uc[24] = 0x60000030  # cpsr
+        uc[25] = 0xDEADBEEF  # fault_address
+        h.uc.mem_write(si_va, struct.pack("<16I", *si))
+        h.uc.mem_write(uc_va, struct.pack("<32I", *uc))
+        h.call(h.sym("pl_crash_handler") | 1, 11, si_va, uc_va)
+
+        crash_txt = h.files["/tmp_bt/prism/crash.txt"].decode()
+        kmsg_txt = h.files["/tmp_bt/prism/kmsg"].decode()
+        self.assertEqual(crash_txt, kmsg_txt)
+        for tok in (
+            "<2>PRISM_CRASH sig=11 ",
+            "pc=0xd7cb234",
+            "lr=0xd7cb121",
+            "sp=0xbeef0010",
+            "cpsr=0x60000030",
+            "addr=0xdeadbeef",
+            "r0=0x1111 r1=0x2222 r2=0x3333 r3=0x4444",
+        ):
+            self.assertIn(tok, crash_txt)
+        self.assertEqual(len(h.tgkill_calls), 1)
+        self.assertEqual(h.tgkill_calls[0][2], 11)
+
+        # 5. crash-guard off restores handlers, disables & unmaps altstack, unlinks kmsg
+        h.files["/tmp_bt/prism/cmd"] = b"@3 crash-guard off\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("OK cg_off", h.files["/tmp_bt/prism/results.txt"].decode())
+        st2 = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertFalse(st2["crash_guard"])
+        for sig in (11, 7, 4, 6):
+            self.assertEqual(h.parent_sigactions[sig][0], 0x11223300 + sig)
+        self.assertEqual(h.sigaltstack_calls[-1][1], 2)  # SS_DISABLE
+        self.assertNotIn("/tmp_bt/prism/kmsg", h.files)
+
+        # 6. pl_off() unlinks crash.txt
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
+        self.assertNotIn("/tmp_bt/prism/crash.txt", h.files)
 
 
 if __name__ == "__main__":

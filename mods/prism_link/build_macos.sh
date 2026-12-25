@@ -60,7 +60,7 @@ for o in "$OUT/prism_link_hooks.o" "$OUT/prism_link.o"; do
 done
 
 "$LD" --build-id=none --gc-sections --icf=safe \
-    -u pl_mod_base -u pl_on -u pl_off -u pl_test_tick \
+    -u pl_mod_base -u pl_on -u pl_off -u pl_test_tick -u pl_crash_handler \
     -u pl_a7c_ctrl -u pl_a7c_adv -u pl_a64_c2k -u pl_a7m3_c2k -u pl_a64_adv \
     -u pl_ptp_get_desc -u pl_ptp_set_val \
     -T tools/native_camera/mlv2/mod_v2.ld \

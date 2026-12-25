@@ -118,6 +118,19 @@ pl_get_sigbus_handler:
     .balign 4
 1:  .word   pl_sigbus_exit - (2b + 4)
 
+@ Helper: return Thumb entry pointer to opt-in pl_crash_handler (PIC, zero relocs).
+    .global pl_get_crash_handler
+    .type pl_get_crash_handler, %function
+    .thumb_func
+pl_get_crash_handler:
+    ldr     r0, 1f
+    .balign 4
+2:  add     r0, pc
+    orrs    r0, r0, #1
+    bx      lr
+    .balign 4
+1:  .word   pl_crash_handler - (2b + 4)
+
 @ ---- pl_clone_thread(uint32_t stack_top, void (*fn)(void *), void *arg) ----
 @ Spawns a Linux thread sharing VM/FS/FILES/SIGHAND/THREAD/SYSVSEM (no libc, no TLS).
     .global pl_clone_thread
