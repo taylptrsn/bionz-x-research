@@ -2309,6 +2309,23 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             self.assertEqual(resolved.get("0x0d7cb234"), f"PrismLink.mod+0x234 (fnv={pl_fnv:08x})")
             self.assertEqual(resolved.get("0x0d7cb120"), f"PrismLink.mod+0x120 (fnv={pl_fnv:08x})")
 
+        # 4. Wrapped 128 KiB klog ring (prior boot's WARMBOOT header overwritten by ring wrap)
+        wrapped_klog = (
+            "[  690.331837] PRISM_CRASH_WB2 sig=11 tid=986 pc=0x20ed0 lr=0x206b0\n"
+            "Entering exception monitor.\n"
+            "[    0.757412] WARMBOOT\n"
+            "[    0.757500] klog: keep logging buffer\n"
+        )
+        wboots = prism_link._segment_klog_boots(wrapped_klog)
+        self.assertEqual(len(wboots), 2)
+        self.assertTrue(wboots[0].get("wrapped_head"))
+        self.assertEqual(wboots[0]["offset"], 0)
+        self.assertIn("PRISM_CRASH", wboots[0]["flags"])
+        self.assertIn("Entering exception monitor", wboots[0]["flags"])
+        self.assertEqual(wboots[1]["index"], 1)
+        self.assertEqual(wboots[1]["flags"], ["WARMBOOT"])
+        self.assertTrue(wboots[1]["kept_previous_buffer"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -537,6 +537,7 @@ def _run_health_check(
 
 KLOG_MARKERS = (
     "WARMBOOT",
+    "PRISM_CRASH",
     "Entering exception monitor",
     "Oops",
     "BUG",
@@ -568,11 +569,24 @@ def _segment_klog_boots(text: str) -> list[dict[str, Any]]:
             "initialized_buffer": "klog: initialize logging buffer" in text,
         }]
     boots: list[dict[str, Any]] = []
+    if matches[0].start() > 0:
+        lead = text[: matches[0].start()]
+        if lead.strip():
+            boots.append({
+                "index": 0,
+                "offset": 0,
+                "end": matches[0].start(),
+                "bytes": matches[0].start(),
+                "flags": _scan_klog_flags(lead),
+                "kept_previous_buffer": "klog: keep logging buffer" in lead,
+                "initialized_buffer": "klog: initialize logging buffer" in lead,
+                "wrapped_head": True,
+            })
     for idx, match in enumerate(matches):
         seg_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
         seg = text[match.start() : seg_end]
         boots.append({
-            "index": idx,
+            "index": len(boots),
             "offset": match.start(),
             "end": seg_end,
             "bytes": seg_end - match.start(),
