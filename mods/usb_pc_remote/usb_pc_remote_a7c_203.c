@@ -450,11 +450,21 @@ int main(int argc, char **argv) {
     int cave_stub = !memcmp(cur_cave + 0x24, usb_stub_bytes + 0x24, sizeof(usb_stub_bytes) - 0x24);
 
     uint32_t ab = resolve_mlv2_auto_boot(fd);
-    printf("STATE a1=%d a2=%d got=%08x ev=%s cave=%s auto_boot=%08x\n",
-           a1_active, a2_active, cur_got,
-           ev_stock ? "stock" : (a2_active ? "hooked" : "other"),
-           cave_zero ? "zero" : (cave_stub ? "stub" : "other"),
-           ab);
+    if (!cave_zero && !cave_stub) {
+        uint32_t w0 = 0, w24 = 0;
+        memcpy(&w0, cur_cave, 4);
+        memcpy(&w24, cur_cave + 0x24, 4);
+        printf("STATE a1=%d a2=%d got=%08x ev=%s cave=other(0=%08x,24=%08x) auto_boot=%08x\n",
+               a1_active, a2_active, cur_got,
+               ev_stock ? "stock" : (a2_active ? "hooked" : "other"),
+               w0, w24, ab);
+    } else {
+        printf("STATE a1=%d a2=%d got=%08x ev=%s cave=%s auto_boot=%08x\n",
+               a1_active, a2_active, cur_got,
+               ev_stock ? "stock" : (a2_active ? "hooked" : "other"),
+               cave_zero ? "zero" : "stub",
+               ab);
+    }
 
     if (op == 0) goto done;
 

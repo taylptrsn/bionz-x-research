@@ -2628,6 +2628,7 @@ def main(argv: list[str] | None = None) -> int:
     p_mg.add_argument("--shot-after", type=Path, default=None, help="Save final OSD screenshot to this path")
     p_np = _add_sub("ntsc-pal-swap", help="Touchlessly home to Setup2 -> NTSC/PAL Selector, confirm reboot, and wait for reconnect")
     p_np.add_argument("--no-wait-reboot", action="store_true", help="Return immediately after confirming reboot without waiting for USB reconnect")
+    p_np.add_argument("--require-prism", action="store_true", help="Fail if Prism Link does not answer status after USB re-enumeration (default: succeed on USB reconnect)")
     p_np.add_argument("--timeout-s", type=float, default=45.0, help="USB reconnect timeout in seconds (default: 45)")
     p_np.add_argument("--delay", type=float, default=0.30, help="Delay between menu navigation steps in seconds")
     p_wr = _add_sub("wait-reboot", help="Wait for camera USB disconnect (optional), re-enumeration, and Prism Link readiness")
@@ -3308,15 +3309,35 @@ def main(argv: list[str] | None = None) -> int:
                         mode="ptp",
                         expect_disconnect=True,
                         timeout_s=args.timeout_s,
-                        probe_status=True,
+                        probe_status=args.require_prism,
                     )
+                    prism_ready = bool(res_np.get("status"))
+                    note_np: str | None = None
+                    if res_np.get("ok") and not args.require_prism and res_np.get("kind") == "ptp":
+                        # Quick opportunistic status check (2.5s); succeed cleanly if SD MLV2 awaits 1 MENU press.
+                        quick_st = wait_for_usb_reconnect(
+                            mode="ptp",
+                            expect_disconnect=False,
+                            timeout_s=2.5,
+                            probe_status=True,
+                        )
+                        if quick_st.get("ok") and quick_st.get("status"):
+                            res_np["status"] = quick_st["status"]
+                            prism_ready = True
+                        else:
+                            note_np = "usb_reconnected_awaiting_menu"
+                    ok_np = bool(res_np.get("ok"))
                     if args.json:
-                        print(json.dumps({"ok": bool(res_np.get("ok")), "reconnect": res_np}, indent=2))
-                    elif res_np.get("ok"):
-                        print(f"NTSC_PAL_SWAP_OK pid={res_np.get('pid')} elapsed_s={res_np.get('elapsed_s')}")
+                        out_np: dict[str, Any] = {"ok": ok_np, "prism_ready": prism_ready, "reconnect": res_np}
+                        if note_np:
+                            out_np["note"] = note_np
+                        print(json.dumps(out_np, indent=2))
+                    elif ok_np:
+                        extra_np = f" note={note_np}" if note_np else ""
+                        print(f"NTSC_PAL_SWAP_OK pid={res_np.get('pid')} prism_ready={prism_ready} elapsed_s={res_np.get('elapsed_s')}{extra_np}")
                     else:
                         print(f"NTSC_PAL_SWAP_RECONNECT_FAILED error={res_np.get('error')}", file=sys.stderr)
-                    return 0 if res_np.get("ok") else 1
+                    return 0 if ok_np else 1
                 if args.command == "wheel":
                     rc = sess_p.turn_wheel(args.which, args.steps)
                     ok = rc == PTP_RC_OK

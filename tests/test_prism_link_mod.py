@@ -1590,6 +1590,40 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         # Shortest wrap from MODS (6) -> Setup (4) is left x2, then right to page 2, then down x3
         self.assertEqual(keys_sent, ["menu", "left", "left", "right", "down", "down", "down"])
 
+        # 3. ntsc-pal-swap succeeds on USB reconnect even when SD MLV2 awaits 1 MENU press
+        class FakeSwapPtp:
+            def __init__(self, pid=None, wire=None):
+                pass
+            def close(self):
+                pass
+            def _find_filmsim_mod_idx(self):
+                return None
+            def menu_goto(self, tab, page, row=None, delay_s=0.3):
+                return {"in_menu": True, "tab": 4, "tab_name": "setup", "page": 2, "total_pages": 7, "row": 3}
+            def press_key(self, name, count=1, delay_s=0.15):
+                return prism_link.PTP_RC_OK
+            def capture_shot_buf(self, wait_s=2.0):
+                # Modal dialog (not Setup2)
+                return bytes(640 * 480 * 4)
+
+        wr_calls = iter([
+            {"ok": True, "kind": "ptp", "pid": "0x0d2b", "disconnected": True, "elapsed_s": 11.2},
+            {"ok": False, "kind": "ptp", "pid": "0x0d2b", "error": "status_probe_timeout"},
+        ])
+        buf_np = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", FakeSwapPtp),
+            mock.patch.object(prism_link, "wait_for_usb_reconnect", side_effect=lambda **_kw: next(wr_calls)),
+            mock.patch.object(prism_link.time, "sleep", lambda _s: None),
+            contextlib.redirect_stdout(buf_np),
+        ):
+            rc_np = prism_link.main(["--ptp", "--json", "ntsc-pal-swap"])
+        self.assertEqual(rc_np, 0)
+        parsed_np = json.loads(buf_np.getvalue())
+        self.assertTrue(parsed_np["ok"])
+        self.assertFalse(parsed_np["prism_ready"])
+        self.assertEqual(parsed_np["note"], "usb_reconnected_awaiting_menu")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
