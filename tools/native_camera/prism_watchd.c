@@ -3,12 +3,14 @@
  *
  * Safety invariants:
  *   - Strictly report-only: NO SYS_reboot (#88), NO /dev/mem, NO /dev/stream,
- *     NO ptrace, NO SD/flash writes.
+ *     NO ptrace, NO internal flash (nflash) writes.
  *   - Sleeps strictly in interruptible nanosleep(1s) so suspend freezing (5 s
  *     deadline in kernel/power/suspend.c:214, E2760) always succeeds.
  *   - Uses CLOCK_MONOTONIC + (CLOCK_BOOTTIME - CLOCK_MONOTONIC) delta to detect
  *     mem suspend/wake (E0895) and avoid false-positive freeze reports.
- *   - Opt-in SysRq 'w' fires ONLY if /tmp_bt/prism/watchd.sysrq exists.
+ *   - Opt-in SysRq 'w' (+ klog tail) fires ONLY if /tmp_bt/prism/watchd.sysrq exists.
+ *   - Opt-in SD mirror writes ONLY if /tmp_bt/prism/watchd.sd exists and /proc/mounts
+ *     resolves a non-nflash /dev/mmca* mountpoint (E0222).
  */
 #include <stdint.h>
 
@@ -44,7 +46,10 @@
 #define SYS_unlink         10
 #define SYS_getpid         20
 #define SYS_rename         38
+#define SYS_mkdir          39
 #define SYS_fcntl          55
+#define SYS_syslog         103
+#define SYS_fsync          118
 #define SYS_nanosleep      162
 #define SYS_rt_sigaction   174
 #define SYS_getdents64     217
@@ -128,6 +133,7 @@ struct wd_ctx {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 static const char *g_host_root = "";
 static char g_path_tmp[4][512];
@@ -142,11 +148,29 @@ static int32_t wd_read(int32_t fd, void *buf, uint32_t n) { return (int32_t)read
 static int32_t wd_write(int32_t fd, const void *buf, uint32_t n) { return (int32_t)write(fd, buf, n); }
 static int32_t wd_close(int32_t fd) { return close(fd); }
 static int32_t wd_unlink(const char *p) { return unlink(wd_path(p)); }
+static int32_t wd_mkdir(const char *p, int mode) { return mkdir(wd_path(p), (mode_t)mode); }
+static int32_t wd_fsync(int32_t fd) { return fsync(fd); }
 static int32_t wd_rename(const char *a, const char *b) {
     char ba[512], bb[512];
     snprintf(ba, sizeof(ba), "%s%s", g_host_root, a);
     snprintf(bb, sizeof(bb), "%s%s", g_host_root, b);
     return rename(ba, bb);
+}
+static char g_klog_buf[65536];
+static int32_t wd_syslog_tail(char *dst, uint32_t max_bytes) {
+    int32_t fd = wd_open("/proc/klog", O_RDONLY | O_NONBLOCK, 0);
+    if (fd < 0) return 0;
+    uint32_t tot = 0u;
+    while (tot < sizeof(g_klog_buf)) {
+        int32_t n = wd_read(fd, g_klog_buf + tot, (uint32_t)sizeof(g_klog_buf) - tot);
+        if (n <= 0) break;
+        tot += (uint32_t)n;
+    }
+    wd_close(fd);
+    uint32_t off = (tot > max_bytes) ? (tot - max_bytes) : 0u;
+    uint32_t len = tot - off;
+    for (uint32_t i = 0; i < len; i++) dst[i] = g_klog_buf[off + i];
+    return (int32_t)len;
 }
 #else
 static inline int32_t sc0(int32_t n) {
@@ -196,8 +220,22 @@ static int32_t wd_write(int32_t fd, const void *buf, uint32_t n) {
 }
 static int32_t wd_close(int32_t fd) { return sc1(SYS_close, fd); }
 static int32_t wd_unlink(const char *p) { return sc1(SYS_unlink, (int32_t)(uintptr_t)p); }
+static int32_t wd_mkdir(const char *p, int mode) { return sc2(SYS_mkdir, (int32_t)(uintptr_t)p, mode); }
+static int32_t wd_fsync(int32_t fd) { return sc1(SYS_fsync, fd); }
 static int32_t wd_rename(const char *a, const char *b) {
     return sc2(SYS_rename, (int32_t)(uintptr_t)a, (int32_t)(uintptr_t)b);
+}
+static char g_klog_buf[65536];
+static int32_t wd_syslog_tail(char *dst, uint32_t max_bytes) {
+    int32_t tot = sc3(SYS_syslog, 3 /* SYSLOG_ACTION_READ_ALL */,
+                      (int32_t)(uintptr_t)g_klog_buf, (int32_t)sizeof(g_klog_buf));
+    if (tot <= 0) return 0;
+    uint32_t utot = (uint32_t)tot;
+    if (utot > sizeof(g_klog_buf)) utot = (uint32_t)sizeof(g_klog_buf);
+    uint32_t off = (utot > max_bytes) ? (utot - max_bytes) : 0u;
+    uint32_t len = utot - off;
+    for (uint32_t i = 0; i < len; i++) dst[i] = g_klog_buf[off + i];
+    return (int32_t)len;
 }
 static volatile int g_stopping = 0;
 static void on_stop_sig(int sig) { (void)sig; g_stopping = 1; }
@@ -284,7 +322,7 @@ static int read_small(const char *path, char *buf, uint32_t cap) {
     return n;
 }
 
-static int atomic_write(const char *tmp, const char *dst, const void *buf, uint32_t len) {
+static int atomic_write_sync(const char *tmp, const char *dst, const void *buf, uint32_t len, int do_sync) {
     int32_t fd = wd_open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
     if (fd < 0) return -1;
     uint32_t off = 0u;
@@ -293,8 +331,13 @@ static int atomic_write(const char *tmp, const char *dst, const void *buf, uint3
         if (n <= 0) { wd_close(fd); wd_unlink(tmp); return -1; }
         off += (uint32_t)n;
     }
+    if (do_sync) wd_fsync(fd);
     wd_close(fd);
     return wd_rename(tmp, dst);
+}
+
+static int atomic_write(const char *tmp, const char *dst, const void *buf, uint32_t len) {
+    return atomic_write_sync(tmp, dst, buf, len, 0);
 }
 
 static const char *state_name(uint32_t st) {
@@ -551,6 +594,80 @@ static int maybe_trigger_sysrq_w(void) {
     return n == 1;
 }
 
+static const char *next_tok_buf(const char *s, char *out, uint32_t cap) {
+    while (*s == ' ' || *s == '\t') s++;
+    uint32_t i = 0u;
+    while (*s && *s != ' ' && *s != '\t' && i + 1u < cap) out[i++] = *s++;
+    out[i] = 0;
+    while (*s && *s != ' ' && *s != '\t') s++;
+    return s;
+}
+
+static int match_sd_mount_line(const char *line, char *mnt_out, uint32_t cap) {
+    char dev[64], mnt[64];
+    const char *p = next_tok_buf(line, dev, sizeof(dev));
+    next_tok_buf(p, mnt, sizeof(mnt));
+    if (s_starts(dev, "/dev/mmca") &&
+        !s_contains(dev, "nflash") &&
+        !s_contains(mnt, "nflash") &&
+        mnt[0] == '/' &&
+        !s_contains(mnt, "..")) {
+        uint32_t mp = app_str(mnt_out, 0u, cap - 1u, mnt);
+        mnt_out[mp] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static int find_sd_mount(char *mnt_out, uint32_t cap) {
+    mnt_out[0] = 0;
+    int32_t fd = wd_open("/proc/mounts", O_RDONLY | O_NONBLOCK, 0);
+    if (fd < 0) return 0;
+    uint32_t lp = 0u;
+    int found = 0;
+    int32_t n;
+    while (!found && (n = wd_read(fd, g_scratch, sizeof(g_scratch))) > 0) {
+        for (int32_t i = 0; i < n && !found; i++) {
+            char c = g_scratch[i];
+            if (c == '\n') {
+                g_line[lp] = 0;
+                found = match_sd_mount_line(g_line, mnt_out, cap);
+                lp = 0u;
+            } else if (lp + 1u < sizeof(g_line)) {
+                g_line[lp++] = c;
+            }
+        }
+    }
+    if (!found && lp > 0u) {
+        g_line[lp] = 0;
+        found = match_sd_mount_line(g_line, mnt_out, cap);
+    }
+    wd_close(fd);
+    return found;
+}
+
+static int maybe_mirror_report_sd(const char *up, const char *buf, uint32_t len) {
+    int32_t flag = wd_open("/tmp_bt/prism/watchd.sd", O_RDONLY | O_NONBLOCK, 0);
+    if (flag < 0) return 0;
+    wd_close(flag);
+    char mnt[64], dir[96], dst[144], tmp[152];
+    if (!find_sd_mount(mnt, sizeof(mnt))) return 0;
+    uint32_t dp = app_str(dir, 0u, sizeof(dir) - 1u, mnt);
+    dp = app_str(dir, dp, sizeof(dir) - 1u, "/prism_diag");
+    dir[dp] = 0;
+    wd_mkdir(dir, 0755);
+    uint32_t up_s = parse_u32(up);
+    uint32_t fp = app_str(dst, 0u, sizeof(dst) - 1u, dir);
+    fp = app_str(dst, fp, sizeof(dst) - 1u, "/freeze_");
+    fp = app_u32(dst, fp, sizeof(dst) - 1u, up_s);
+    fp = app_str(dst, fp, sizeof(dst) - 1u, ".txt");
+    dst[fp] = 0;
+    uint32_t tp = app_str(tmp, 0u, sizeof(tmp) - 1u, dst);
+    tp = app_str(tmp, tp, sizeof(tmp) - 1u, ".tmp");
+    tmp[tp] = 0;
+    return atomic_write_sync(tmp, dst, buf, len, 1) == 0;
+}
+
 static void write_freeze_report(const struct wd_ctx *c, const char *reason,
                                 const struct pl_heartbeat *hb) {
     uint32_t p = 0u;
@@ -593,11 +710,21 @@ static void write_freeze_report(const struct wd_ctx *c, const char *reason,
     p = append_file_lines(g_report, p, cap, "/proc/udm/dmm_rule", 4u);
     p = app_str(g_report, p, cap, "\n=== DMM UNITS ===\n");
     p = append_file_lines(g_report, p, cap, "/proc/udm/dmm_units", 32u);
+    p = app_str(g_report, p, cap, "\n=== DMM LOG ===\n");
+    p = append_file_lines(g_report, p, cap, "/proc/udm/dmm_log", 40u);
     p = app_str(g_report, p, cap, "\n=== TMONITOR ===\n");
     p = append_file_lines(g_report, p, cap, "/proc/tmonitor", 40u);
+    if (sr && p + 64u < cap) {
+        p = app_str(g_report, p, cap, "\n=== SYSRQ / KLOG TAIL ===\n");
+        uint32_t avail = cap - p;
+        if (avail > 4096u) avail = 4096u;
+        int32_t kn = wd_syslog_tail(g_report + p, avail);
+        if (kn > 0) p += (uint32_t)kn;
+    }
     g_report[p] = 0;
     atomic_write("/tmp_bt/prism/freeze_report.txt.tmp",
                  "/tmp_bt/prism/freeze_report.txt", g_report, p);
+    maybe_mirror_report_sd(up, g_report, p);
 }
 
 static void write_status(const struct wd_ctx *c, uint32_t st) {
@@ -753,7 +880,7 @@ static void sleep_1s(void) {
 
 __attribute__((used))
 static void watchd_main(uint32_t *sp) {
-    static const char lock_path[] = "/tmp/prism_watchd.lock";
+    static const char lock_path[] = "/tmp_bt/prism/watchd.lock";
     static const char pid_tmp[] = "/tmp_bt/prism/watchd.pid.tmp";
     static const char pid_path[] = "/tmp_bt/prism/watchd.pid";
 

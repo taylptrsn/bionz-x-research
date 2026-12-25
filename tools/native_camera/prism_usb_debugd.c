@@ -753,7 +753,7 @@ static void install_sig_handlers(void) {
 
 __attribute__((used))
 static void daemon_main(void) {
-    static const char lock_path[] = "/tmp/prism_usb_debugd.lock";
+    static const char lock_path[] = "/tmp_bt/prism_usb_debugd.lock";
     static const char ext_path[] = "/dev/usb/usb_extcmd";
     static const char devnull[] = "/dev/null";
     install_sig_handlers();

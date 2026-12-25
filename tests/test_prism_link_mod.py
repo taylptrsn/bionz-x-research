@@ -1938,6 +1938,176 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         self.assertEqual(rc_rep, 0)
         self.assertIn("PRISM_FREEZE_REPORT v1", json.loads(buf4.getvalue())["text"])
 
+    def test_slice1_slice2_klog_split_crash_bundle_watchd_sd_and_trace(self) -> None:
+        from unittest import mock
+        from tools import camera_debugger
+        from tools.research import prism_link
+        from tools.research.camlink import transport
+
+        # 1. Multi-boot klog segmentation & --prev-boot
+        klog_multi = (
+            "[    0.017174] WARMBOOT\n"
+            "[    0.017356] klog: initialize logging buffer\n"
+            "[    2.400000] external abort on non-linefetch (0x008)\n"
+            "[    2.400100] pc : [<0400c120>] lr : [<0400c080>]\n"
+            "[    2.400200] Entering exception monitor.\n"
+            "[    0.017174] WARMBOOT\n"
+            "[    0.017356] klog: keep logging buffer\n"
+            "[    1.000000] healthy boot\n"
+        )
+        boots = prism_link._segment_klog_boots(klog_multi)
+        self.assertEqual(len(boots), 2)
+        self.assertIn("external abort", boots[0]["flags"])
+        self.assertIn("Entering exception monitor", boots[0]["flags"])
+        self.assertTrue(boots[0]["initialized_buffer"])
+        self.assertTrue(boots[1]["kept_previous_buffer"])
+        self.assertNotIn("external abort", boots[1]["flags"])
+
+        buf_kb = io.StringIO()
+        with contextlib.redirect_stdout(buf_kb):
+            rc_kb = prism_link._emit_proc_dump(
+                klog_multi.encode("utf-8"),
+                source="/proc/klog",
+                scan_flags=True,
+                prev_boot=True,
+                json_mode=True,
+            )
+        self.assertEqual(rc_kb, 0)
+        kb_obj = json.loads(buf_kb.getvalue())
+        self.assertEqual(kb_obj["boot_count"], 2)
+        self.assertEqual(kb_obj["selected_boot"], 0)
+        self.assertIn("external abort", kb_obj["text"])
+        self.assertNotIn("healthy boot", kb_obj["text"])
+
+        # 2. doctor attaches klog_boot_count/prev_boot_flags on warm reboot
+        with tempfile.TemporaryDirectory() as td:
+            sf = Path(td) / "state.json"
+            prism_link.check_warm_reboot({"body": "a7c_203", "pid": 162, "uptime_ms": 1000, "boot_id": "b1"}, sf)
+            buf_doc = io.StringIO()
+            with contextlib.redirect_stdout(buf_doc):
+                prism_link._run_health_check(
+                    transport="ptp",
+                    st={"body": "a7c_203", "pid": 162, "uptime_ms": 2000, "boot_id": "b2", "mem_avail_kb": 40000},
+                    mem_txt="",
+                    mounts_txt="tmpfs /tmp_bt tmpfs rw 0 0\n",
+                    state_file=sf,
+                    json_mode=True,
+                    quiet=True,
+                    klog_reader_fn=lambda: klog_multi.encode("utf-8"),
+                )
+            d_obj = json.loads(buf_doc.getvalue())
+            self.assertTrue(d_obj["warm_reboot_detected"])
+            self.assertEqual(d_obj["klog_boot_count"], 2)
+            self.assertIn("external abort", d_obj["prev_boot_flags"])
+
+        # 3. crash-bundle end-to-end over SimulatedPtpWire
+        wire = transport.SimulatedPtpWire()
+        wire.files["/proc/klog"] = klog_multi.encode("utf-8")
+        wire.files["/proc/tmonitor"] = b"[1.0] sched task=im.elf\n"
+        wire.files["/proc/osal/uipc"] = b"GMSGQ\n13A 5 0\n13B 0 0\n"
+        wire.files["/proc/udm/dmm_log"] = b"S_MSG(0000cd62) test\n"
+        wire.files["/proc/udm/dmm_info"] = b"info\n"
+        wire.files["/proc/udm/dmm_rule"] = b"rule\n"
+        wire.files["/proc/udm/dmm_units"] = b"units\n"
+        wire.files["/tmp_bt/mods/mod_loader.log"] = b"mod_on 0f305000\n"
+        wire.files["/tmp_bt/prism/freeze_report.txt"] = b"PRISM_FREEZE_REPORT v1\nat 0x0400c200\n"
+        wire.files["/tmp_bt/prism/watchd.status"] = b"pid=923 state=stalled\n"
+        wire.files["/tmp_bt/prism/hb.bin"] = struct.pack("<8I", 0x42484C50, 1, 162, 404, 774, 11, 20, 5)
+        real_ptp_cls = prism_link.PtpLinkSession
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "bundle"
+            buf_cb = io.StringIO()
+            with (
+                mock.patch.object(prism_link, "PtpLinkSession", side_effect=lambda **_kw: real_ptp_cls(wire=wire)),
+                contextlib.redirect_stdout(buf_cb),
+            ):
+                rc_cb = prism_link.main(["--ptp", "--json", "crash-bundle", "--out", str(out_dir)])
+            self.assertEqual(rc_cb, 0)
+            self.assertTrue((out_dir / "summary.json").is_file())
+            self.assertTrue((out_dir / "manifest.json").is_file())
+            self.assertTrue((out_dir / "hb.json").is_file())
+            self.assertTrue((out_dir / "dmm_log.txt").is_file())
+            summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["klog_boot_count"], 2)
+            self.assertTrue(summary["freeze_report_present"])
+            mapped = {item["va"]: item["map"] for item in summary["symbolicated_addrs"]}
+            self.assertEqual(mapped.get("0x0400c120"), "libtestcmd.so+0x120")
+            self.assertEqual(mapped.get("0x0400c200"), "libtestcmd.so+0x200")
+
+        # 4. watchd start --sd and watchd stop cleanup
+        exec_cmds: list[str] = []
+
+        class _FakeDbgSD:
+            def __enter__(self): return self
+            def __exit__(self, *_a): pass
+            def request(self, _op, payload=b""):
+                cmd = payload.decode("utf-8", errors="replace")
+                exec_cmds.append(cmd)
+                if "kill -TERM" in cmd:
+                    return {"status": 0, "payload": b"STOPPED\n"}
+                return {"status": 0, "payload": b"PID=999\nSTATUS=state=ok\n"}
+
+        with (
+            mock.patch.object(camera_debugger, "connect", return_value=_FakeDbgSD()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            rc_ws = prism_link.main(["--no-auto-usb-switch", "--json", "watchd", "start", "--sd"])
+        self.assertEqual(rc_ws, 0)
+        self.assertIn("echo 1 > /tmp_bt/prism/watchd.sd", exec_cmds[-1])
+        with (
+            mock.patch.object(camera_debugger, "connect", return_value=_FakeDbgSD()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            rc_wt = prism_link.main(["--no-auto-usb-switch", "--json", "watchd", "stop"])
+        self.assertEqual(rc_wt, 0)
+        self.assertIn("/tmp_bt/prism/watchd.sd", exec_cmds[-1])
+        self.assertIn("/tmp_bt/prism/watchd.lock", exec_cmds[-1])
+
+        # 5. trace flight recorder (normal count + USB disconnect stop_reason)
+        with tempfile.TemporaryDirectory() as td:
+            tr_path = Path(td) / "trace.jsonl"
+            buf_tr = io.StringIO()
+            with (
+                mock.patch.object(prism_link, "PtpLinkSession", side_effect=lambda **_kw: real_ptp_cls(wire=wire)),
+                mock.patch.object(prism_link.time, "sleep", lambda _s: None),
+                contextlib.redirect_stdout(buf_tr),
+            ):
+                rc_tr = prism_link.main([
+                    "--ptp", "--json", "trace", "--count", "3", "--interval", "0.1",
+                    "--events", "--proc-every", "2", "--out", str(tr_path),
+                ])
+            self.assertEqual(rc_tr, 0)
+            tr_sum = json.loads(buf_tr.getvalue())
+            self.assertEqual(tr_sum["samples"], 3)
+            self.assertEqual(tr_sum["stop_reason"], "count_reached")
+            rows = [json.loads(ln) for ln in tr_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(rows[0]["uipc_nonzero_q"], 1)
+            self.assertEqual(rows[0]["dmm_log_tail"], "S_MSG(0000cd62) test")
+            self.assertNotIn("uipc_nonzero_q", rows[1])
+            self.assertEqual(rows[2]["uipc_nonzero_q"], 1)
+
+        # USB error mid-trace stops cleanly with exit 1 and usb_error reason
+        class _FailSess:
+            calls = 0
+            def get_status(self):
+                self.calls += 1
+                if self.calls == 2:
+                    raise RuntimeError("USB disconnected")
+                return {"pid": 162, "uptime_ms": 1000, "mem_avail_kb": 50000, "boot_id": "b1"}
+        with tempfile.TemporaryDirectory() as td:
+            tr2 = Path(td) / "trace2.jsonl"
+            buf_tr2 = io.StringIO()
+            with contextlib.redirect_stdout(buf_tr2):
+                rc_tr2 = prism_link._run_ptp_trace(
+                    _FailSess(), interval_s=0.1, count=5, out_path=tr2,
+                    proc_every=0, json_mode=True, quiet=True, sleep_fn=lambda _s: None,
+                )
+            self.assertEqual(rc_tr2, 1)
+            s2 = json.loads(buf_tr2.getvalue())
+            self.assertEqual(s2["samples"], 1)
+            self.assertTrue(s2["stop_reason"].startswith("usb_error:"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -46,6 +46,7 @@ class TestPrismWatchdAndDebugd(unittest.TestCase):
             self.assertEqual(info["e_machine"], 40, f"{elf} must be EM_ARM (40)")
             self.assertEqual(info["pt_dynamic"], 0, f"{elf} must be static (no PT_DYNAMIC)")
             self.assertLess(info["size"], 12288, f"{elf} must be < 12 KiB")
+            self.assertNotIn(b"/tmp/prism_", elf.read_bytes(), f"{elf} must use /tmp_bt lockfiles, not /tmp")
 
         # Verify zero SYS_reboot (#88 = 0x58) emitted via svc #0 in prism_watchd.elf
         objdump = subprocess.run(
@@ -258,9 +259,17 @@ int main(int argc, char **argv) {
             (fake_root / "proc/udm/dmm_info").write_text("dmm_info_line\n")
             (fake_root / "proc/udm/dmm_rule").write_text("dmm_rule_line\n")
             (fake_root / "proc/udm/dmm_units").write_text("unit0\n")
+            (fake_root / "proc/udm/dmm_log").write_text("S_MSG(0000cd62) dmm_log_line\n")
             (fake_root / "proc/tmonitor").write_text("tmon_line\n")
-            # Opt-in sysrq flag
+            (fake_root / "proc/klog").write_text("[ 1.000] klog_sysrq_blocked_trace\n")
+            (fake_root / "proc/mounts").write_text(
+                "/dev/nflasha10 /tmp vfat rw 0 0\n"
+                "/dev/mmca1 /mnt/sd vfat rw 0 0\n"
+            )
+            (fake_root / "mnt/sd").mkdir(parents=True, exist_ok=True)
+            # Opt-in sysrq + SD mirror flags
             (fake_root / "tmp_bt/prism/watchd.sysrq").write_text("1\n")
+            (fake_root / "tmp_bt/prism/watchd.sd").write_text("1\n")
             (fake_root / "proc/sysrq-trigger").write_text("")
 
             subprocess.run(
@@ -285,8 +294,23 @@ int main(int argc, char **argv) {
             self.assertIn("13A 1078 0", rep)
             self.assertIn("01C 0 F=1 vblock", rep)
             self.assertIn("dmm_rule_line", rep)
+            self.assertIn("=== DMM LOG ===", rep)
+            self.assertIn("dmm_log_line", rep)
             self.assertIn("tmon_line", rep)
+            self.assertIn("=== SYSRQ / KLOG TAIL ===", rep)
+            self.assertIn("klog_sysrq_blocked_trace", rep)
             self.assertEqual((fake_root / "proc/sysrq-trigger").read_text(), "w")
+            sd_rep = fake_root / "mnt/sd/prism_diag/freeze_123.txt"
+            self.assertTrue(sd_rep.is_file(), "SD mirror report missing")
+            self.assertEqual(sd_rep.read_text(encoding="utf-8"), rep)
+
+            # Negative control: watchd.sd MUST strictly refuse /dev/nflash* mounts (E0222)
+            (fake_root / "proc/mounts").write_text("/dev/nflasha10 /mnt/sd vfat rw 0 0\n")
+            sd_rep.unlink()
+            (fake_root / "tmp_bt/prism/freeze_report.txt").unlink()
+            subprocess.run([str(exe), str(fake_root)], check=True)
+            self.assertTrue((fake_root / "tmp_bt/prism/freeze_report.txt").is_file())
+            self.assertFalse(sd_rep.exists(), "SD mirror MUST NOT write to nflash mount")
 
 
 if __name__ == "__main__":

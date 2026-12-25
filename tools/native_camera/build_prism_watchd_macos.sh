@@ -26,7 +26,7 @@ trap 'rm -rf "$TMP"' EXIT
     -Wall -Wextra -Werror \
     -c tools/native_camera/prism_watchd.c -o "$TMP/prism_watchd.o"
 
-"$LD" --static --build-id=none -e _start "$TMP/prism_watchd.o" -o "$OUT"
+"$LD" --static --build-id=none --gc-sections -s -e _start "$TMP/prism_watchd.o" -o "$OUT"
 chmod 755 "$OUT"
 ls -la "$OUT"
 shasum -a 256 "$OUT"

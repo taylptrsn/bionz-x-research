@@ -422,6 +422,8 @@ def _run_health_check(
     doctor_mode: bool = True,
     watchd_status: str | None = None,
     freeze_report_present: bool | None = None,
+    klog_boots: list[dict[str, Any]] | None = None,
+    klog_reader_fn: Any = None,
 ) -> int:
     """Shared doctor/preflight evaluation across PTP and Senser transports."""
     from tools.camera_telemetry import LOW_MEM_FLOOR_KIB, parse_meminfo
@@ -429,6 +431,13 @@ def _run_health_check(
     rebooted = check_warm_reboot(st, state_file)
     if rebooted and not quiet:
         print("WARM_REBOOT_DETECTED", file=sys.stderr)
+    if klog_boots is None and rebooted and klog_reader_fn is not None:
+        try:
+            kraw = klog_reader_fn()
+            if kraw:
+                klog_boots = _segment_klog_boots(kraw.decode("utf-8", errors="replace"))
+        except Exception:
+            pass
     st_mem_avail = st.get("mem_avail_kb")
     if isinstance(st_mem_avail, int) and st_mem_avail > 0:
         avail_kib: int | None = st_mem_avail
@@ -453,6 +462,16 @@ def _run_health_check(
         obj["watchd_status"] = watchd_status
     if freeze_report_present is not None:
         obj["freeze_report_present"] = freeze_report_present
+    if klog_boots is not None:
+        all_flags: list[str] = []
+        for b_info in klog_boots:
+            for fl in b_info.get("flags") or ():
+                if fl not in all_flags:
+                    all_flags.append(fl)
+        obj["klog_boot_count"] = len(klog_boots)
+        obj["klog_flags"] = all_flags
+        if len(klog_boots) >= 2:
+            obj["prev_boot_flags"] = list(klog_boots[-2].get("flags") or ())
     if pid_label is not None:
         obj[pid_label] = f"{pid_value:#06x}" if pid_value is not None else None
     if json_mode or not doctor_mode:
@@ -480,12 +499,46 @@ KLOG_MARKERS = (
     "Oops",
     "BUG",
     "SysRq",
+    "external abort",
+    "Unable to handle kernel",
 )
+_KLOG_BOOT_START_RE = re.compile(r"(?m)^\[[ 0-9.]+\] WARMBOOT\b")
 
 
 def _scan_klog_flags(text: str) -> list[str]:
     """Return matched crash/reboot markers from kernel klog text."""
     return [m for m in KLOG_MARKERS if m in text]
+
+
+def _segment_klog_boots(text: str) -> list[dict[str, Any]]:
+    """Split finite /proc/klog text into per-boot WARMBOOT segments."""
+    matches = list(_KLOG_BOOT_START_RE.finditer(text))
+    if not matches:
+        if not text:
+            return []
+        return [{
+            "index": 0,
+            "offset": 0,
+            "end": len(text),
+            "bytes": len(text),
+            "flags": _scan_klog_flags(text),
+            "kept_previous_buffer": "klog: keep logging buffer" in text,
+            "initialized_buffer": "klog: initialize logging buffer" in text,
+        }]
+    boots: list[dict[str, Any]] = []
+    for idx, match in enumerate(matches):
+        seg_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        seg = text[match.start() : seg_end]
+        boots.append({
+            "index": idx,
+            "offset": match.start(),
+            "end": seg_end,
+            "bytes": seg_end - match.start(),
+            "flags": _scan_klog_flags(seg),
+            "kept_previous_buffer": "klog: keep logging buffer" in seg,
+            "initialized_buffer": "klog: initialize logging buffer" in seg,
+        })
+    return boots
 
 
 def _chunked_read_proc(
@@ -578,9 +631,17 @@ def _emit_proc_dump(
     tail: int | None = None,
     out_path: Path | None = None,
     scan_flags: bool = False,
+    prev_boot: bool = False,
     json_mode: bool = False,
 ) -> int:
-    text = data.decode("utf-8", errors="replace")
+    full_text = data.decode("utf-8", errors="replace")
+    boots = _segment_klog_boots(full_text) if scan_flags else []
+    selected_boot: int | None = None
+    text = full_text
+    if prev_boot and len(boots) >= 2:
+        seg = boots[-2]
+        text = full_text[seg["offset"] : seg["end"]]
+        selected_boot = seg["index"]
     flags = _scan_klog_flags(text) if scan_flags else []
     if tail is not None and tail > 0:
         lines = text.splitlines()
@@ -597,6 +658,10 @@ def _emit_proc_dump(
         }
         if scan_flags:
             obj["flags"] = flags
+            obj["boot_count"] = len(boots)
+            obj["boots"] = boots
+            if selected_boot is not None:
+                obj["selected_boot"] = selected_boot
         if out_path is None:
             obj["text"] = text
         print(json.dumps(obj, indent=2))
@@ -609,6 +674,360 @@ def _emit_proc_dump(
                 print(f"KLOG_FLAGS: {','.join(flags)}", file=sys.stderr)
             print(text, end="" if text.endswith("\n") or not text else "\n")
     return 0
+
+
+_CRASH_VA_PATTERNS = (
+    re.compile(r"\b(?:pc|lr)\s*:\s*\[<([0-9a-fA-F]{6,8})>\]"),
+    re.compile(r"\[<([0-9a-fA-F]{6,8})>\]"),
+    re.compile(r"\bat\s+0x([0-9a-fA-F]{6,8})\b"),
+)
+
+
+def _extract_crash_vas(text: str, *, limit: int = 32) -> list[int]:
+    """Extract unique candidate 32-bit VAs from klog/freeze text."""
+    seen: set[int] = set()
+    out: list[int] = []
+    for pat in _CRASH_VA_PATTERNS:
+        for m in pat.finditer(text):
+            va = int(m.group(1), 16)
+            if va == 0 or va in seen:
+                continue
+            seen.add(va)
+            out.append(va)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def _resolve_va_maps(maps_text: str, va: int) -> str | None:
+    """Resolve a VA against ``/proc/self/maps`` executable segments into ``module+0xoff``."""
+    for line in maps_text.splitlines():
+        parts = line.split()
+        if len(parts) < 6 or "x" not in parts[1]:
+            continue
+        addr_s, _, end_s = parts[0].partition("-")
+        try:
+            start_va = int(addr_s, 16)
+            end_va = int(end_s, 16)
+            off_val = int(parts[2], 16)
+        except ValueError:
+            continue
+        if start_va <= va < end_va:
+            base_va = start_va - off_val
+            return f"{Path(parts[5]).name}+{va - base_va:#x}"
+    return None
+
+
+def _count_uipc_nonzero_queues(uipc_txt: str) -> int:
+    """Count GMSGQ/LMSGQ rows whose pending message count is > 0."""
+    in_msgq = False
+    cnt = 0
+    for line in uipc_txt.splitlines():
+        if "GMSGQ" in line or "LMSGQ" in line:
+            in_msgq = True
+            continue
+        if not line.strip() or line.startswith(("===", "[")):
+            in_msgq = False
+            continue
+        if "M=" in line and "M=0 " not in line and not line.rstrip().endswith("M=0"):
+            cnt += 1
+            continue
+        if in_msgq:
+            toks = line.split()
+            if len(toks) >= 2 and toks[1].isdigit() and int(toks[1]) > 0:
+                cnt += 1
+    return cnt
+
+
+def _collect_and_write_crash_bundle(
+    *,
+    read_bytes_fn: Any,
+    get_status_fn: Any,
+    get_maps_fn: Any,
+    out_dir: Path,
+    transport: str,
+    json_mode: bool = False,
+) -> int:
+    """Collect a bounded post-mortem crash/freeze bundle with klog boot splitting and VA resolution."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files_collected: list[str] = []
+    files_missing: list[str] = []
+    manifest_files: dict[str, dict[str, Any]] = {}
+
+    def _save(name: str, data: bytes) -> None:
+        atomic_write_bytes(out_dir / name, data)
+        files_collected.append(name)
+        manifest_files[name] = {
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    st: dict[str, Any] = {}
+    try:
+        st = get_status_fn() or {}
+        _save("status.json", (json.dumps(st, indent=2) + "\n").encode("utf-8"))
+    except Exception:
+        files_missing.append("status.json")
+
+    maps_txt = ""
+    try:
+        mb = get_maps_fn()
+        if mb:
+            maps_txt = mb.decode("utf-8", errors="replace")
+            _save("maps.txt", mb)
+        else:
+            files_missing.append("maps.txt")
+    except Exception:
+        files_missing.append("maps.txt")
+
+    targets = (
+        ("mod_loader.log", "/tmp_bt/mods/mod_loader.log"),
+        ("klog.txt", "/proc/klog"),
+        ("tmonitor.txt", "/proc/tmonitor"),
+        ("uipc.txt", "/proc/osal/uipc"),
+        ("dmm_info.txt", "/proc/udm/dmm_info"),
+        ("dmm_rule.txt", "/proc/udm/dmm_rule"),
+        ("dmm_units.txt", "/proc/udm/dmm_units"),
+        ("dmm_log.txt", "/proc/udm/dmm_log"),
+        ("meminfo.txt", "/proc/meminfo"),
+        ("mounts.txt", "/proc/mounts"),
+        ("watchd_status.txt", "/tmp_bt/prism/watchd.status"),
+        ("freeze_report.txt", "/tmp_bt/prism/freeze_report.txt"),
+    )
+    texts: dict[str, str] = {}
+    for local_name, remote_path in targets:
+        try:
+            blob = read_bytes_fn(remote_path)
+        except Exception:
+            blob = b""
+        if blob:
+            _save(local_name, blob)
+            texts[local_name] = blob.decode("utf-8", errors="replace")
+        else:
+            files_missing.append(local_name)
+
+    hb_decoded: dict[str, Any] | None = None
+    try:
+        hb_raw = read_bytes_fn("/tmp_bt/prism/hb.bin")
+        if hb_raw:
+            _save("hb.bin", hb_raw)
+            hb_decoded = _parse_hb_bin(hb_raw)
+            if hb_decoded is not None:
+                _save("hb.json", (json.dumps(hb_decoded, indent=2) + "\n").encode("utf-8"))
+        else:
+            files_missing.append("hb.bin")
+    except Exception:
+        files_missing.append("hb.bin")
+
+    klog_txt = texts.get("klog.txt", "")
+    klog_boots = _segment_klog_boots(klog_txt) if klog_txt else []
+    klog_flags = _scan_klog_flags(klog_txt) if klog_txt else []
+    scan_src = "\n".join(filter(None, (klog_txt, texts.get("freeze_report.txt", ""))))
+    vas = _extract_crash_vas(scan_src)
+    sym_ctx = _load_symbol_context(maps_txt, body=str(st.get("body") or "") or None) if maps_txt and vas else None
+    sym_results: list[dict[str, Any]] = []
+    try:
+        for va in vas:
+            mod_off = _resolve_va_maps(maps_txt, va) if maps_txt else None
+            sym = _symbolize_va(sym_ctx, va, body=str(st.get("body") or "") or None)
+            if mod_off is not None or sym is not None:
+                sym_results.append({
+                    "va": f"{va:#010x}",
+                    "map": mod_off,
+                    "symbol": sym,
+                })
+    finally:
+        if sym_ctx is not None:
+            try:
+                sym_ctx[0].close()
+            except Exception:
+                pass
+
+    summary = {
+        "schema": "prism_crash_bundle/1",
+        "ts_utc": utc_now_iso(),
+        "transport": transport,
+        "boot_id": st.get("boot_id"),
+        "status": _format_status_brief(st) if st else None,
+        "heartbeat": hb_decoded,
+        "klog_boot_count": len(klog_boots),
+        "klog_boots": klog_boots,
+        "klog_flags": klog_flags,
+        "freeze_report_present": "freeze_report.txt" in texts,
+        "symbolicated_addrs": sym_results,
+        "files_collected": files_collected,
+        "files_missing": files_missing,
+    }
+    atomic_write_text(out_dir / "summary.json", json.dumps(summary, indent=2) + "\n")
+    manifest = {
+        "schema": "prism_crash_bundle_manifest/1",
+        "ts_utc": summary["ts_utc"],
+        "transport": transport,
+        "files": manifest_files,
+    }
+    atomic_write_text(out_dir / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    if json_mode:
+        print(json.dumps({"ok": True, "out_dir": str(out_dir), "summary": summary}, indent=2))
+    else:
+        print(
+            f"CRASH_BUNDLE {out_dir} files={len(files_collected)} missing={len(files_missing)} "
+            f"klog_boots={len(klog_boots)} flags={','.join(klog_flags) or 'none'} "
+            f"syms={len(sym_results)}"
+        )
+    return 0
+
+
+def _run_ptp_trace(
+    sess_p: PtpLinkSession,
+    *,
+    interval_s: float = 0.5,
+    duration_s: float | None = None,
+    count: int | None = None,
+    out_path: Path | None = None,
+    collect_events: bool = False,
+    proc_every: int = 10,
+    json_mode: bool = False,
+    quiet: bool = False,
+    sleep_fn: Any = time.sleep,
+    clock_fn: Any = time.monotonic,
+) -> int:
+    """Continuous host-side flight recorder over one persistent PTP session."""
+    interval_s = max(0.1, float(interval_s))
+    t0 = clock_fn()
+    prev_boot: str | None = None
+    prev_pid: int | None = None
+    prev_up: int | None = None
+    prev_ui_hb: int | None = None
+    prev_hl_hb: int | None = None
+    min_mem_avail: int | None = None
+    warm_reboot = False
+    stop_reason = "count_reached"
+    samples = 0
+    last_events: list[str] = []
+    fh = None
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = out_path.open("a", encoding="utf-8", buffering=1)
+    try:
+        while True:
+            if count is not None and samples >= count:
+                stop_reason = "count_reached"
+                break
+            if duration_s is not None and (clock_fn() - t0) >= duration_s:
+                stop_reason = "duration_reached"
+                break
+            ts_rel = round(clock_fn() - t0, 3)
+            try:
+                st = sess_p.get_status()
+            except Exception as exc:
+                stop_reason = f"usb_error: {type(exc).__name__}: {exc}"
+                break
+            boot_id = str(st.get("boot_id") or "") or None
+            pid = st.get("pid")
+            up = st.get("uptime_ms")
+            ui_hb = st.get("ui_hb_seq")
+            hl_hb = st.get("helper_hb_seq")
+            mem_avail = st.get("mem_avail_kb")
+            if isinstance(mem_avail, int) and mem_avail > 0:
+                min_mem_avail = mem_avail if min_mem_avail is None else min(min_mem_avail, mem_avail)
+            if (prev_boot and boot_id and boot_id != prev_boot) or (
+                prev_pid is not None and pid is not None and pid != prev_pid
+            ) or (
+                prev_up is not None and isinstance(up, int) and up < prev_up
+            ):
+                warm_reboot = True
+            ui_delta = (ui_hb - prev_ui_hb) if (isinstance(ui_hb, int) and isinstance(prev_ui_hb, int)) else None
+            hl_delta = (hl_hb - prev_hl_hb) if (isinstance(hl_hb, int) and isinstance(prev_hl_hb, int)) else None
+            prev_boot, prev_pid = boot_id or prev_boot, pid if isinstance(pid, int) else prev_pid
+            prev_up = up if isinstance(up, int) else prev_up
+            prev_ui_hb = ui_hb if isinstance(ui_hb, int) else prev_ui_hb
+            prev_hl_hb = hl_hb if isinstance(hl_hb, int) else prev_hl_hb
+
+            rec: dict[str, Any] = {
+                "seq": samples,
+                "ts_utc": utc_now_iso(),
+                "t_s": ts_rel,
+                "pid": pid,
+                "boot_id": boot_id,
+                "uptime_ms": up,
+                "ui_hb_seq": ui_hb,
+                "ui_hb_delta": ui_delta,
+                "helper_hb_seq": hl_hb,
+                "helper_hb_delta": hl_delta,
+                "suspending": st.get("suspending"),
+                "mem_avail_kb": mem_avail,
+                "rss_kb": st.get("rss_kb"),
+                "threads": st.get("threads"),
+                "fps_x10": st.get("fps_x10"),
+                "last_cmd": st.get("last_cmd"),
+                "usb_hits": st.get("usb_hits"),
+                "ptp_io_hits": st.get("ptp_io_hits"),
+                "warm_reboot": warm_reboot,
+            }
+            if collect_events:
+                try:
+                    ev_rep = sess_p.cmd(["events flush"], wait_s=0.8)
+                    if parse_cmd_reply(ev_rep)[0]:
+                        ev_txt = sess_p.read_channel(PL_CH_EVENTS).decode("utf-8", errors="replace")
+                        ev_lines = [ln for ln in ev_txt.splitlines() if ln.strip()]
+                        rec["events"] = ev_lines
+                        if ev_lines:
+                            last_events = ev_lines[-10:]
+                except Exception:
+                    pass
+            if proc_every > 0 and (samples % proc_every == 0):
+                try:
+                    dm = sess_p.read_file("/proc/udm/dmm_log", 0, 4096).decode("utf-8", errors="replace")
+                    dm_lines = [ln for ln in dm.splitlines() if ln.strip()]
+                    if dm_lines:
+                        rec["dmm_log_tail"] = dm_lines[-1]
+                except Exception:
+                    pass
+                try:
+                    ui = sess_p.read_file("/proc/osal/uipc", 0, 16384).decode("utf-8", errors="replace")
+                    rec["uipc_nonzero_q"] = _count_uipc_nonzero_queues(ui)
+                except Exception:
+                    pass
+
+            if fh is not None:
+                fh.write(json.dumps(rec) + "\n")
+                fh.flush()
+            if not quiet and not json_mode:
+                print(
+                    f"[{ts_rel:6.2f}s] hb={ui_hb}/{hl_hb} mem={mem_avail}kB "
+                    f"rss={st.get('rss_kb')}kB thr={st.get('threads')} cmd={st.get('last_cmd')}",
+                    file=sys.stderr,
+                )
+            samples += 1
+            if (count is not None and samples >= count) or (
+                duration_s is not None and (clock_fn() - t0) >= duration_s
+            ):
+                stop_reason = "count_reached" if (count is not None and samples >= count) else "duration_reached"
+                break
+            sleep_fn(interval_s)
+    except KeyboardInterrupt:
+        stop_reason = "interrupted"
+    finally:
+        if fh is not None:
+            fh.close()
+    summary = {
+        "ok": not stop_reason.startswith("usb_error:") and not warm_reboot,
+        "samples": samples,
+        "elapsed_s": round(clock_fn() - t0, 3),
+        "stop_reason": stop_reason,
+        "min_mem_avail_kb": min_mem_avail,
+        "warm_reboot_detected": warm_reboot,
+        "out": str(out_path) if out_path is not None else None,
+        "last_events": last_events,
+    }
+    if json_mode:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"TRACE_DONE samples={samples} elapsed_s={summary['elapsed_s']} "
+            f"reason={stop_reason} min_mem_avail_kb={min_mem_avail} reboot={warm_reboot}"
+        )
+    return 0 if summary["ok"] else 1
 
 
 def _collect_watch_paths(mod_abs: Path, src_dir: Path, build_dir: Path) -> list[Path]:
@@ -1383,6 +1802,7 @@ _PLU0_MAX_BYTES = 65536
 _PTP_ONLY_COMMANDS = frozenset({
     "liveview", "composite", "shoot", "pull-latest", "snapshot-bundle",
     "key", "key-seq", "menu-goto", "ntsc-pal-swap", "wheel", "shell", "props", "prop-set",
+    "trace",
 })
 SONY_MENU_TABS: tuple[str, ...] = ("cam1", "cam2", "network", "playback", "setup", "mymenu", "mods")
 
@@ -2911,6 +3331,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_sub("ui-ping", help="Queue a silent UI-thread heartbeat ping (PL_UI_PING)")
     p_klog = _add_sub("klog", help="Read /proc/klog in 64 KiB chunks and scan reboot/crash markers")
     p_klog.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
+    p_klog.add_argument("--prev-boot", action="store_true", help="Emit only the prior WARMBOOT segment when >=2 boots exist")
     p_klog.add_argument("--out", type=Path, default=None, help="Write /proc/klog dump to file")
     p_tmon = _add_sub("tmonitor", help="Read /proc/tmonitor trace ring in 64 KiB chunks")
     p_tmon.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
@@ -2919,8 +3340,18 @@ def main(argv: list[str] | None = None) -> int:
     p_wd.add_argument("action", choices=["start", "status", "stop", "report"])
     p_wd.add_argument("--thresh", type=int, default=15, help="Stall threshold seconds (5..300) for start")
     p_wd.add_argument("--bin", dest="watchd_bin", type=Path, default=None, help="Optional local prism_watchd.elf to stage before start")
-    p_wd.add_argument("--sysrq", action="store_true", help="Enable opt-in /tmp_bt/prism/watchd.sysrq ('w' dump) on start")
+    p_wd.add_argument("--sysrq", action="store_true", help="Enable opt-in /tmp_bt/prism/watchd.sysrq ('w' dump + klog tail) on start")
+    p_wd.add_argument("--sd", action="store_true", help="Enable opt-in /tmp_bt/prism/watchd.sd mirroring to /dev/mmca* prism_diag/")
     p_wd.add_argument("--out", type=Path, default=None, help="Write freeze_report.txt to local file (report)")
+    p_cb = _add_sub("crash-bundle", help="Collect bounded post-mortem crash/freeze bundle with klog boot split and VA resolution")
+    p_cb.add_argument("--out", type=Path, required=True, help="Output directory for bundle files, summary.json, and manifest.json")
+    p_tr = _add_sub("trace", help="Stream live telemetry/events JSONL over one persistent PC Remote PTP session")
+    p_tr.add_argument("--interval", type=float, default=0.5, help="Poll interval seconds (min 0.1, default 0.5)")
+    p_tr.add_argument("--duration", type=float, default=None, help="Stop after N seconds")
+    p_tr.add_argument("--count", type=int, default=None, help="Stop after N samples")
+    p_tr.add_argument("--out", type=Path, default=None, help="Append JSONL samples to file (flushed every sample)")
+    p_tr.add_argument("--events", action="store_true", help="Flush events ring on each sample")
+    p_tr.add_argument("--proc-every", type=int, default=10, help="Sample dmm_log tail & uipc pending count every N samples (0 disables)")
     p_wgt = _add_sub("widget", help="Inspect a UI widget object by (grp, lay, wid)")
     p_wgt.add_argument("grp", type=int)
     p_wgt.add_argument("lay", type=int)
@@ -3209,8 +3640,9 @@ def main(argv: list[str] | None = None) -> int:
                     if args.watchd_bin is not None:
                         dbg.push("/tmp_bt/prism_watchd.elf", args.watchd_bin.read_bytes())
                     sysrq_cmd = "echo 1 > /tmp_bt/prism/watchd.sysrq; " if args.sysrq else "rm -f /tmp_bt/prism/watchd.sysrq; "
+                    sd_cmd = "echo 1 > /tmp_bt/prism/watchd.sd; " if args.sd else "rm -f /tmp_bt/prism/watchd.sd; "
                     launch = (
-                        f"chmod 755 /tmp_bt/prism_watchd.elf && {sysrq_cmd}"
+                        f"chmod 755 /tmp_bt/prism_watchd.elf && {sysrq_cmd}{sd_cmd}"
                         f"/tmp_bt/prism_watchd.elf {int(args.thresh)} </dev/null >/dev/null 2>&1 & "
                         "sleep 2; echo PID=$(cat /tmp_bt/prism/watchd.pid 2>/dev/null); "
                         "echo STATUS=$(cat /tmp_bt/prism/watchd.status 2>/dev/null)"
@@ -3219,7 +3651,14 @@ def main(argv: list[str] | None = None) -> int:
                     txt = res["payload"].decode("utf-8", errors="replace").strip()
                     ok_w = res["status"] == 0 and "PID=" in txt
                     if args.json:
-                        print(json.dumps({"ok": ok_w, "action": "start", "thresh_s": args.thresh, "sysrq": bool(args.sysrq), "output": txt}, indent=2))
+                        print(json.dumps({
+                            "ok": ok_w,
+                            "action": "start",
+                            "thresh_s": args.thresh,
+                            "sysrq": bool(args.sysrq),
+                            "sd": bool(args.sd),
+                            "output": txt,
+                        }, indent=2))
                     else:
                         print(txt)
                     return 0 if ok_w else 1
@@ -3227,7 +3666,7 @@ def main(argv: list[str] | None = None) -> int:
                     stop_cmd = (
                         'PID=$(cat /tmp_bt/prism/watchd.pid 2>/dev/null); '
                         '[ -n "$PID" ] && kill -TERM "$PID" 2>/dev/null; '
-                        'sleep 2; rm -f /tmp_bt/prism/watchd.sysrq; '
+                        'sleep 2; rm -f /tmp_bt/prism/watchd.sysrq /tmp_bt/prism/watchd.sd /tmp_bt/prism/watchd.lock; '
                         'if [ -f /tmp_bt/prism/watchd.pid ]; then echo STILL_RUNNING; else echo STOPPED; fi'
                     )
                     res = dbg.request(camera_debugger.OP_EXEC, stop_cmd.encode("ascii"))
@@ -3501,6 +3940,7 @@ def main(argv: list[str] | None = None) -> int:
                         doctor_mode=True,
                         watchd_status=watchd_status,
                         freeze_report_present=freeze_present,
+                        klog_reader_fn=lambda: _chunked_read_proc(sess_p.read_file, "/proc/klog"),
                     )
                 if args.command == "key":
                     rc = sess_p.press_key(args.name, count=args.count, delay_s=args.delay)
@@ -4275,7 +4715,34 @@ def main(argv: list[str] | None = None) -> int:
                         tail=args.tail,
                         out_path=args.out,
                         scan_flags=(args.command == "klog"),
+                        prev_boot=(args.command == "klog" and args.prev_boot),
                         json_mode=args.json,
+                    )
+                if args.command == "crash-bundle":
+                    def _ptp_maps() -> bytes:
+                        rep_m = sess_p.cmd(["maps"], wait_s=1.5)
+                        if parse_cmd_reply(rep_m)[0]:
+                            return sess_p.read_channel(PL_CH_MAPS)
+                        return _chunked_read_proc(sess_p.read_file, "/proc/self/maps")
+                    return _collect_and_write_crash_bundle(
+                        read_bytes_fn=lambda p: _chunked_read_proc(sess_p.read_file, p),
+                        get_status_fn=sess_p.get_status,
+                        get_maps_fn=_ptp_maps,
+                        out_dir=args.out,
+                        transport="qemu" if args.qemu_socket is not None else "ptp",
+                        json_mode=args.json,
+                    )
+                if args.command == "trace":
+                    return _run_ptp_trace(
+                        sess_p,
+                        interval_s=args.interval,
+                        duration_s=args.duration,
+                        count=args.count,
+                        out_path=args.out,
+                        collect_events=args.events,
+                        proc_every=args.proc_every,
+                        json_mode=args.json,
+                        quiet=args.quiet,
                     )
                 if args.command == "watchd":
                     if args.action == "report":
@@ -4677,6 +5144,14 @@ def main(argv: list[str] | None = None) -> int:
                     doctor_mode=(args.command == "doctor"),
                     watchd_status=watchd_status_s,
                     freeze_report_present=freeze_present_s,
+                    klog_reader_fn=lambda: _chunked_read_proc(
+                        lambda p, off, want: (
+                            _senser_read_bytes(sess, PL_READ)[1]
+                            if parse_cmd_reply(_senser_cmd(sess, [f"read {p} {off} {want}"], wait_s=1.5))[0]
+                            else b""
+                        ),
+                        "/proc/klog",
+                    ),
                 )
             if args.command == "peek":
                 va_p = int(args.va, 0)
@@ -4827,6 +5302,34 @@ def main(argv: list[str] | None = None) -> int:
                     tail=args.tail,
                     out_path=args.out,
                     scan_flags=(args.command == "klog"),
+                    prev_boot=(args.command == "klog" and args.prev_boot),
+                    json_mode=args.json,
+                )
+            if args.command == "crash-bundle":
+                def _s_cb_read(p: str, off: int, want: int) -> bytes:
+                    rep = _senser_cmd(sess, [f"read {p} {off} {want}"], wait_s=1.5)
+                    if not parse_cmd_reply(rep)[0]:
+                        return b""
+                    st_r, buf = _senser_read_bytes(sess, PL_READ)
+                    return buf if st_r == 0 else b""
+                def _s_cb_status() -> dict[str, Any]:
+                    rep = _senser_cmd(sess, ["status"], wait_s=1.0)
+                    if not parse_cmd_reply(rep)[0]:
+                        return {}
+                    return json.loads(_senser_read_text(sess, PL_STATUS))
+                def _s_cb_maps() -> bytes:
+                    rep = _senser_cmd(sess, ["maps"], wait_s=1.5)
+                    if parse_cmd_reply(rep)[0]:
+                        st_m, buf_m = _senser_read_bytes(sess, PL_MAPS)
+                        if st_m == 0 and buf_m:
+                            return buf_m
+                    return _chunked_read_proc(_s_cb_read, "/proc/self/maps")
+                return _collect_and_write_crash_bundle(
+                    read_bytes_fn=lambda p: _chunked_read_proc(_s_cb_read, p),
+                    get_status_fn=_s_cb_status,
+                    get_maps_fn=_s_cb_maps,
+                    out_dir=args.out,
+                    transport="senser",
                     json_mode=args.json,
                 )
             if args.command == "watchd":
