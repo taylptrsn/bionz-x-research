@@ -14,7 +14,7 @@ Single ON/OFF developer & agent backplane for Mod Loader v2 (`SMOD v2`, `flags=0
 
 ## Packaged Binary & Targets
 
-- **Artifact:** `PrismLink.mod` (`32,568 B`, `code_bytes=28,936` mod 8 == 0, `200 B` headroom to 32 KiB, SHA-256 `f03ba10c172893963529ced88593c86bac441f7fa5b925500a6cb8e541b34b03`; includes unconditional `/proc/self/maps` OSD refresh, Linux 3.0 `VM_IO` pipe-probe guard, CAS-guarded `250 ms` static-menu `shot --buf` fallback, and one-shot `ILCE-7C` FW 2.03 boot Playback-escape + failed-enumeration USB recovery + `usb recover`)
+- **Artifact:** `PrismLink.mod` (`30,600 B`, `code_bytes=26,968` mod 8 == 0, `2,168 B` headroom to 32 KiB, SHA-256 `9393201c68c463c8348ea0da340233ff4af955e296dba8950675fc5786d1c427`; Phase 2 hardening: `PL_UI_PING` heartbeat + `hb.bin` when `watchd.pid` exists, `MLV2_KEY_POWER_OFF` `suspending` flag, `boot_id` + `mem_avail_kb` + `last_cmd` in `status.json`, `SIGBUS`+`SIGSEGV` guard in `phys-peek`, tightened `/proc` allowlist including finite `/proc/klog` & `/proc/tmonitor`, plus table-driven `exec_line`, raw `PLSH` `RGBA4444` shots, and `ILCE-7C` FW 2.03 boot Playback-escape)
 - **Identical copies:**
   - `mods/prism_link/PrismLink.mod`
   - `mods/ilce_7c_203/PrismLink.mod`
@@ -38,8 +38,8 @@ See [docs/PRISM_LINK_QUICKREF.md](../../docs/PRISM_LINK_QUICKREF.md) for the ful
 | :--- | :--- |
 | **Health & lifecycle** | `doctor`, `status [--brief]`, `preflight`, `stage` (volatile `/tmp_bt` + touchless `a2` cold-boot / auto-hop to PC Remote), `rebootstrap`, `wait-reboot`, `prepare-off`, `teardown`, `selftest --mode unicorn\|qemu\|live`, `recover` |
 | **Mod dev & reload** | `push [--watch \| --wifi \| --if-changed \| --unload-first \| --no-reload]`, `reload [mod\|all]`, `unload-all` (self-protected), `mods`, `enable`, `disable`, `set`, `uxc-push` (`PLU0` `.uxc`/`.uxd` upload into `/tmp_bt/mods/uxc/`) |
-| **Inspect & capture** | `maps`, `peek [--fmt\|--symbolicate]`, `diff`, `watch`, `read`, `truncate`, `logs [--loader\|--mod\|--dmesg]`, `phys-peek`, `phys-diff`, `phys-watch`, `reg-dump`, `phys-ring`, `shot [--buf\|--ram\|--half\|--ppm]` (raw `PLSH` `RGBA4444` over `0x9209` chan 8 or `/tmp_bt/prism/shot.bin`; host converts to PNG/PPM), `liveview`, `record`, `composite`, `shoot`, `pull-latest`, `snapshot-bundle`, `dump` |
-| **Control & debug** | `cmd`, `batch`, `shell [--jsonl]`, `sweep`, `key` (`0xD2F1..0xD2FD`), `key-seq`, `menu-goto`, `ntsc-pal-swap`, `wheel`, `props`, `prop-set`, `wait-dial-cycle`, `events` (`uxc`), `hud` (active front-buffer overlay), `keypad`, `breadcrumbs`, `widget`, `emit`, `tap`, `usb [--apply\|--debugger]` (RAM-only `Bkup_Read`/`Bkup_Write` GOT override), `debugger`, `dbg-ping`, `usb-state` |
+| **Inspect & capture** | `maps`, `peek [--fmt\|--symbolicate]`, `diff`, `watch`, `read`, `truncate`, `logs [--loader\|--mod\|--dmesg]`, `klog [--tail\|--out]`, `tmonitor [--tail\|--out]`, `phys-peek`, `phys-diff`, `phys-watch`, `reg-dump`, `phys-ring`, `shot [--buf\|--ram\|--half\|--ppm]` (raw `PLSH` `RGBA4444` over `0x9209` chan 8 or `/tmp_bt/prism/shot.bin`; host converts to PNG/PPM), `liveview`, `record`, `composite`, `shoot`, `pull-latest`, `snapshot-bundle`, `dump` |
+| **Control & debug** | `cmd`, `batch`, `shell [--jsonl]`, `sweep`, `key` (`0xD2F1..0xD2FD`), `key-seq`, `menu-goto`, `ntsc-pal-swap`, `wheel`, `props`, `prop-set`, `wait-dial-cycle`, `events` (`uxc`), `hud` (active front-buffer overlay), `keypad`, `breadcrumbs`, `widget`, `emit`, `tap`, `ui-ping`, `usb [--apply\|--debugger]` (RAM-only `Bkup_Read`/`Bkup_Write` GOT override), `debugger`, `dbg-ping`, `usb-state` |
 | **Wi-Fi LCC** | `lcc-bank`, `lcc-bypass`, `lcc-stat` |
 
 ## Safety Boundaries

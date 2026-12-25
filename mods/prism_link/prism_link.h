@@ -86,7 +86,16 @@
 #define PL_UI_USB_STOP_REMOTE  12u
 #define PL_UI_USB_SEND_JACK    13u
 #define PL_UI_BOOT_CHECK_PC    14u
+#define PL_UI_PING             15u
 #define PL_UI_FLAG_SILENT      0x80000000u
+
+/* Phase 2 freeze-detection & suspend-awareness constants */
+#define PL_KEY_POWER_OFF       0x15010012u
+#define PL_SIGSEGV             11
+#define PL_HB_MAGIC            0x42484C50u /* "PLHB" */
+#define PL_HB_VER              1u
+#define PL_HB_PATH             "/tmp_bt/prism/hb.bin"
+#define PL_WATCHD_PID_PATH     "/tmp_bt/prism/watchd.pid"
 
 /* Feature flags reported in status.json */
 #define PL_DBG_OFF           0u
@@ -195,6 +204,19 @@ typedef struct {
     uint32_t seq;
     char     arg[44];
 } PlUiCmd;
+
+typedef struct {
+    uint32_t magic;         /* PL_HB_MAGIC ("PLHB") */
+    uint32_t version;       /* PL_HB_VER (1) */
+    uint32_t pid;           /* im.elf PID */
+    uint32_t ui_tid;        /* Sony UI thread TID */
+    uint32_t helper_tid;    /* PrismLink helper thread TID */
+    uint32_t ui_hb_seq;     /* incremented on Sony UI thread (PL_UI_PING / UI drain) */
+    uint32_t helper_hb_seq; /* incremented on helper thread tick */
+    uint32_t flags;         /* bit0=ml_ctrl_en, bit1=suspending, bit2=live_view */
+} PlHeartbeat;
+
+_Static_assert(sizeof(PlHeartbeat) == 32u, "PlHeartbeat ABI");
 
 typedef struct {
     /* Fixed offsets read/written by prism_link_hooks.S */
@@ -332,6 +354,17 @@ typedef struct {
     volatile uint32_t last_uptime_ms;
     volatile uint32_t sync_lock;
     volatile uint32_t boot_want_pc;
+
+    /* Phase 2 freeze-detection & telemetry fields (appended at end) */
+    volatile uint32_t ui_hb_seq;
+    volatile uint32_t ui_hb_ms;
+    volatile uint32_t helper_hb_seq;
+    volatile uint32_t suspending;
+    uint32_t watch_active;
+    uint32_t last_mem_avail_kb;
+    uint32_t hb_ping_ms;
+    char     last_cmd[24];
+    char     boot_id[40];
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");

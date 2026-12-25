@@ -924,6 +924,9 @@ def main():
     state=sub.add_parser('usb-state'); state.add_argument('--output',type=Path)
     maps=sub.add_parser('maps'); maps.add_argument('pid',type=int)
     threads=sub.add_parser('threads'); threads.add_argument('pid',type=int)
+    t_mode=threads.add_mutually_exclusive_group()
+    t_mode.add_argument('--wchan',action='store_true',help='Include state, utime, comm, and wchan (arg1=1)')
+    t_mode.add_argument('--stuck',action='store_true',help='Filter to active/stuck threads with wchan (arg1=2)')
     read=sub.add_parser('read'); read.add_argument('path'); read.add_argument('--output',type=Path)
     read.add_argument('--limit',type=int,default=2*1024*1024)
     memory=sub.add_parser('mem'); memory.add_argument('pid',type=int)
@@ -977,7 +980,10 @@ def main():
             print(debugger.ping(), end='')
         elif args.operation in ('info','ps','stop','threads','usb-state'):
             op={'info':OP_INFO,'ps':OP_PS,'stop':OP_STOP,'threads':OP_THREADS,'usb-state':OP_USB_STATE}[args.operation]
-            result=debugger.request(op,arg0=getattr(args,'pid',0))
+            arg1=0
+            if args.operation=='threads':
+                arg1=2 if getattr(args,'stuck',False) else (1 if getattr(args,'wchan',False) else 0)
+            result=debugger.request(op,arg0=getattr(args,'pid',0),arg1=arg1)
             text=result['payload'].decode(errors='replace')
             output=getattr(args,'output',None)
             if output:

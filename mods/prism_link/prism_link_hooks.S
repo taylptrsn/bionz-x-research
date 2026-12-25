@@ -99,12 +99,11 @@ pl_get_bkup_write_wrap:
     .balign 4
 1:  .word   pl_bkup_write_wrap - (2b + 4)
 
-@ Helper: return Thumb entry pointer to isolated-child SIGBUS exit(7) handler (PIC, zero relocs).
+@ Helper: return Thumb entry pointer to isolated-child fault exit(signum) handler (PIC, zero relocs).
     .type pl_sigbus_exit, %function
     .thumb_func
 pl_sigbus_exit:
-    movs    r0, #7                  @ PL_SIGBUS
-    movs    r7, #1                  @ __NR_exit
+    movs    r7, #1                  @ __NR_exit (r0 holds signum: 7=SIGBUS, 11=SIGSEGV)
     svc     #0
 
     .global pl_get_sigbus_handler

@@ -269,6 +269,7 @@ def _format_status_brief(st: dict[str, Any]) -> dict[str, Any]:
     keys = (
         "body", "ver", "pid", "uptime_ms", "bus_caps", "usb_mode",
         "debugger", "hud_mode", "mod_count", "fps_x10", "rss_kb", "threads", "last_rc",
+        "boot_id", "ui_hb_seq", "helper_hb_seq", "suspending", "last_cmd", "mem_avail_kb",
     )
     return {k: st.get(k) for k in keys if k in st}
 
@@ -419,6 +420,8 @@ def _run_health_check(
     json_mode: bool = False,
     quiet: bool = False,
     doctor_mode: bool = True,
+    watchd_status: str | None = None,
+    freeze_report_present: bool | None = None,
 ) -> int:
     """Shared doctor/preflight evaluation across PTP and Senser transports."""
     from tools.camera_telemetry import LOW_MEM_FLOOR_KIB, parse_meminfo
@@ -426,7 +429,11 @@ def _run_health_check(
     rebooted = check_warm_reboot(st, state_file)
     if rebooted and not quiet:
         print("WARM_REBOOT_DETECTED", file=sys.stderr)
-    avail_kib = parse_meminfo(mem_txt).get("avail_kib")
+    st_mem_avail = st.get("mem_avail_kb")
+    if isinstance(st_mem_avail, int) and st_mem_avail > 0:
+        avail_kib: int | None = st_mem_avail
+    else:
+        avail_kib = parse_meminfo(mem_txt).get("avail_kib")
     tmp_bt_ok = " /tmp_bt tmpfs " in mounts_txt
     mem_ok = avail_kib is not None and int(avail_kib) >= LOW_MEM_FLOOR_KIB
     ok = mem_ok and tmp_bt_ok and not rebooted
@@ -439,18 +446,108 @@ def _run_health_check(
         "tmp_bt_mounted": tmp_bt_ok,
         "status": st if (full or not doctor_mode) else _format_status_brief(st),
     }
+    for k in ("boot_id", "ui_hb_seq", "helper_hb_seq", "suspending", "last_cmd"):
+        if k in st:
+            obj[k] = st.get(k)
+    if watchd_status is not None:
+        obj["watchd_status"] = watchd_status
+    if freeze_report_present is not None:
+        obj["freeze_report_present"] = freeze_report_present
     if pid_label is not None:
         obj[pid_label] = f"{pid_value:#06x}" if pid_value is not None else None
     if json_mode or not doctor_mode:
         print(json.dumps(obj, indent=2))
     else:
         b = obj["status"]
+        extra = ""
+        if "boot_id" in obj:
+            extra += f" boot_id={obj['boot_id']}"
+        if "ui_hb_seq" in obj or "helper_hb_seq" in obj:
+            extra += f" hb={obj.get('ui_hb_seq', '-')}/{obj.get('helper_hb_seq', '-')}"
+        if freeze_report_present:
+            extra += " freeze_report=PRESENT"
         print(
             f"DOCTOR {'OK' if ok else 'WARN'} transport={transport} "
             f"pid={b.get('pid')} uptime_ms={b.get('uptime_ms')} bus_caps={b.get('bus_caps')} "
-            f"avail_kib={avail_kib}/{LOW_MEM_FLOOR_KIB} tmp_bt={tmp_bt_ok} reboot={rebooted}"
+            f"avail_kib={avail_kib}/{LOW_MEM_FLOOR_KIB} tmp_bt={tmp_bt_ok} reboot={rebooted}{extra}"
         )
     return 0 if ok else 1
+
+
+KLOG_MARKERS = (
+    "WARMBOOT",
+    "Entering exception monitor",
+    "Oops",
+    "BUG",
+    "SysRq",
+)
+
+
+def _scan_klog_flags(text: str) -> list[str]:
+    """Return matched crash/reboot markers from kernel klog text."""
+    return [m for m in KLOG_MARKERS if m in text]
+
+
+def _chunked_read_proc(
+    read_chunk_fn: Any,
+    path: str,
+    *,
+    chunk_size: int = 65536,
+    max_bytes: int = 262144,
+) -> bytes:
+    """Read a finite /proc file in bounded chunks until EOF or ``max_bytes``."""
+    out = bytearray()
+    off = 0
+    while off < max_bytes:
+        want = min(chunk_size, max_bytes - off)
+        chunk = read_chunk_fn(path, off, want)
+        if not chunk:
+            break
+        out.extend(chunk)
+        off += len(chunk)
+        if len(chunk) < want:
+            break
+    return bytes(out)
+
+
+def _emit_proc_dump(
+    data: bytes,
+    *,
+    source: str,
+    tail: int | None = None,
+    out_path: Path | None = None,
+    scan_flags: bool = False,
+    json_mode: bool = False,
+) -> int:
+    text = data.decode("utf-8", errors="replace")
+    flags = _scan_klog_flags(text) if scan_flags else []
+    if tail is not None and tail > 0:
+        lines = text.splitlines()
+        text = "\n".join(lines[-tail:]) + ("\n" if lines else "")
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+    if json_mode:
+        obj: dict[str, Any] = {
+            "ok": True,
+            "source": source,
+            "bytes": len(data),
+            "out": str(out_path) if out_path is not None else None,
+        }
+        if scan_flags:
+            obj["flags"] = flags
+        if out_path is None:
+            obj["text"] = text
+        print(json.dumps(obj, indent=2))
+    else:
+        if out_path is not None:
+            suffix = f" flags={','.join(flags)}" if flags else ""
+            print(f"WROTE {out_path} ({len(data)} bytes from {source}){suffix}")
+        else:
+            if flags:
+                print(f"KLOG_FLAGS: {','.join(flags)}", file=sys.stderr)
+            print(text, end="" if text.endswith("\n") or not text else "\n")
+    return 0
 
 
 def _collect_watch_paths(mod_abs: Path, src_dir: Path, build_dir: Path) -> list[Path]:
@@ -737,13 +834,15 @@ def frame_cmd(lines: list[str], seq: int | None = None) -> bytes:
 
 
 def check_warm_reboot(status: dict[str, Any], state_file: Path = DEFAULT_STATE_FILE) -> bool:
-    """Compare `(body, pid, uptime_ms)` against prior call and atomically update state file.
+    """Compare `(boot_id, body, pid, uptime_ms)` against prior call and atomically update state file.
 
-    Returns True if a warm reboot was detected (same body, PID changed or uptime went backward).
+    Returns True if a warm reboot was detected (boot_id changed, or same body/boot with
+    PID changed or uptime went backward).
     """
     pid = int(status.get("pid", 0))
     uptime_ms = int(status.get("uptime_ms", 0))
     body = str(status.get("body") or "")
+    boot_id = str(status.get("boot_id") or "").strip()
     prev: dict[str, Any] | None = None
     if state_file.is_file():
         try:
@@ -751,11 +850,15 @@ def check_warm_reboot(status: dict[str, Any], state_file: Path = DEFAULT_STATE_F
         except Exception:
             prev = None
     rebooted = False
-    if prev and pid > 0 and int(prev.get("pid", 0)) > 0:
-        prev_body = str(prev.get("body") or "")
-        if not (prev_body and body and prev_body != body):
-            if pid != int(prev["pid"]) or uptime_ms < int(prev.get("uptime_ms", 0)):
-                rebooted = True
+    if prev:
+        prev_boot_id = str(prev.get("boot_id") or "").strip()
+        if boot_id and prev_boot_id and boot_id != prev_boot_id:
+            rebooted = True
+        elif pid > 0 and int(prev.get("pid", 0)) > 0:
+            prev_body = str(prev.get("body") or "")
+            if not (prev_body and body and prev_body != body):
+                if pid != int(prev["pid"]) or uptime_ms < int(prev.get("uptime_ms", 0)):
+                    rebooted = True
     try:
         atomic_write_text(
             state_file,
@@ -764,6 +867,7 @@ def check_warm_reboot(status: dict[str, Any], state_file: Path = DEFAULT_STATE_F
                     "pid": pid,
                     "uptime_ms": uptime_ms,
                     "body": status.get("body"),
+                    "boot_id": status.get("boot_id"),
                     "ts_utc": utc_now_iso(),
                     "warm_reboot": rebooted,
                 },
@@ -1442,7 +1546,7 @@ def wait_for_usb_reconnect(
     return result
 _UI_VERBS = frozenset({
     "mods", "mod-on", "mod-off", "mod-set", "reload",
-    "unload-all", "prepare-off", "widget", "emit", "tap",
+    "unload-all", "prepare-off", "ui-ping", "widget", "emit", "tap",
 })
 _CHAN_BY_CMD: dict[str, tuple[int, str]] = {
     "status": (PL_CH_STATUS, "json"),
@@ -2743,6 +2847,13 @@ def main(argv: list[str] | None = None) -> int:
     p_read.add_argument("offset", type=int, nargs="?", default=0)
     p_read.add_argument("length", type=int, nargs="?", default=65536)
     p_read.add_argument("--out", type=Path, default=None, help="Write read bytes to file")
+    _add_sub("ui-ping", help="Queue a silent UI-thread heartbeat ping (PL_UI_PING)")
+    p_klog = _add_sub("klog", help="Read /proc/klog in 64 KiB chunks and scan reboot/crash markers")
+    p_klog.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
+    p_klog.add_argument("--out", type=Path, default=None, help="Write /proc/klog dump to file")
+    p_tmon = _add_sub("tmonitor", help="Read /proc/tmonitor trace ring in 64 KiB chunks")
+    p_tmon.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
+    p_tmon.add_argument("--out", type=Path, default=None, help="Write /proc/tmonitor dump to file")
     p_wgt = _add_sub("widget", help="Inspect a UI widget object by (grp, lay, wid)")
     p_wgt.add_argument("grp", type=int)
     p_wgt.add_argument("lay", type=int)
@@ -3241,6 +3352,19 @@ def main(argv: list[str] | None = None) -> int:
                     st = sess_p.get_status()
                     mem_txt = sess_p.read_file("/proc/meminfo", 0, 4096).decode("utf-8", errors="replace")
                     mounts_txt = sess_p.read_file("/proc/mounts", 0, 4096).decode("utf-8", errors="replace")
+                    watchd_status: str | None = None
+                    freeze_present = False
+                    try:
+                        ws = sess_p.read_file("/tmp_bt/prism/watchd.status", 0, 512).decode("utf-8", errors="replace").strip()
+                        if ws:
+                            watchd_status = ws
+                    except Exception:
+                        pass
+                    try:
+                        fr = sess_p.read_file("/tmp_bt/prism/freeze_report.txt", 0, 64)
+                        freeze_present = len(fr) > 0
+                    except Exception:
+                        pass
                     return _run_health_check(
                         transport="qemu" if args.qemu_socket is not None else "ptp",
                         st=st,
@@ -3253,6 +3377,8 @@ def main(argv: list[str] | None = None) -> int:
                         json_mode=args.json,
                         quiet=args.quiet,
                         doctor_mode=True,
+                        watchd_status=watchd_status,
+                        freeze_report_present=freeze_present,
                     )
                 if args.command == "key":
                     rc = sess_p.press_key(args.name, count=args.count, delay_s=args.delay)
@@ -4016,6 +4142,19 @@ def main(argv: list[str] | None = None) -> int:
                     if not ok_rd:
                         return 1
                     return _emit_binary_or_save(sess_p.read_channel(PL_CH_READ), args.out, "bytes", json_mode=args.json)
+                if args.command == "ui-ping":
+                    return _emit_reply_or_err(sess_p.ui_cmd("ui-ping", auto_menu=auto_menu, wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+                if args.command in ("klog", "tmonitor"):
+                    src = "/proc/klog" if args.command == "klog" else "/proc/tmonitor"
+                    blob = _chunked_read_proc(sess_p.read_file, src)
+                    return _emit_proc_dump(
+                        blob,
+                        source=src,
+                        tail=args.tail,
+                        out_path=args.out,
+                        scan_flags=(args.command == "klog"),
+                        json_mode=args.json,
+                    )
                 if args.command == "widget":
                     return _emit_reply_or_err(sess_p.ui_cmd(f"widget {args.grp} {args.lay} {args.wid}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
                 if args.command == "emit":
@@ -4365,6 +4504,17 @@ def main(argv: list[str] | None = None) -> int:
                 if not parse_cmd_reply(rep_mnt)[0]:
                     return _emit_reply_or_err(rep_mnt, json_mode=args.json, quiet=args.quiet)
                 mounts_txt = _senser_read_text(sess, PL_READ)
+                watchd_status_s: str | None = None
+                freeze_present_s = False
+                rep_ws = _senser_cmd(sess, ["read /tmp_bt/prism/watchd.status 0 512"], wait_s=0.8)
+                if parse_cmd_reply(rep_ws)[0]:
+                    ws = _senser_read_text(sess, PL_READ).strip()
+                    if ws:
+                        watchd_status_s = ws
+                rep_fr = _senser_cmd(sess, ["read /tmp_bt/prism/freeze_report.txt 0 64"], wait_s=0.8)
+                if parse_cmd_reply(rep_fr)[0]:
+                    st_fr, fr_b = _senser_read_bytes(sess, PL_READ)
+                    freeze_present_s = (st_fr == 0 and len(fr_b) > 0)
                 return _run_health_check(
                     transport="senser",
                     st=st,
@@ -4377,6 +4527,8 @@ def main(argv: list[str] | None = None) -> int:
                     json_mode=args.json,
                     quiet=args.quiet,
                     doctor_mode=(args.command == "doctor"),
+                    watchd_status=watchd_status_s,
+                    freeze_report_present=freeze_present_s,
                 )
             if args.command == "peek":
                 va_p = int(args.va, 0)
@@ -4508,6 +4660,27 @@ def main(argv: list[str] | None = None) -> int:
                 if st != 0:
                     return 1
                 return _emit_binary_or_save(data, args.out, "bytes", json_mode=args.json)
+            if args.command == "ui-ping":
+                return _emit_reply_or_err(_senser_cmd(sess, ["ui-ping"], wait_s=1.5), json_mode=args.json, quiet=args.quiet)
+            if args.command in ("klog", "tmonitor"):
+                src = "/proc/klog" if args.command == "klog" else "/proc/tmonitor"
+                def _s_read(p: str, off: int, want: int) -> bytes:
+                    rep = _senser_cmd(sess, [f"read {p} {off} {want}"], wait_s=1.5)
+                    if not parse_cmd_reply(rep)[0]:
+                        raise RuntimeError(rep.strip())
+                    st_r, buf = _senser_read_bytes(sess, PL_READ)
+                    if st_r != 0:
+                        raise RuntimeError(f"read failed: 0x{st_r:08x}")
+                    return buf
+                blob = _chunked_read_proc(_s_read, src)
+                return _emit_proc_dump(
+                    blob,
+                    source=src,
+                    tail=args.tail,
+                    out_path=args.out,
+                    scan_flags=(args.command == "klog"),
+                    json_mode=args.json,
+                )
             if args.command == "widget":
                 return _emit_reply_or_err(_senser_cmd(sess, [f"widget {args.grp} {args.lay} {args.wid}"]), json_mode=args.json, quiet=args.quiet)
             if args.command == "emit":

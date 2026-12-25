@@ -760,8 +760,9 @@ class PrismLinkUnicorn:
                 assert self.in_fork_child, "/dev/mem mmap2 only allowed in forked child!"
                 pfn = a5 & 0xFFFFF
                 if pfn in self.phys_sigbus_pages:
-                    # Simulate SIGBUS by redirecting child to its installed SIGBUS handler.
+                    # Simulate Linux SIGBUS delivery: signum=7 in r0 -> handler.
                     assert self.fork_sigbus_handler, "SIGBUS with no handler!"
+                    uc.reg_write(A.UC_ARM_REG_R0, 7)
                     uc.reg_write(A.UC_ARM_REG_PC, self.fork_sigbus_handler | 1)
                     return
                 va = self.phys_mmap_va
@@ -788,7 +789,14 @@ class PrismLinkUnicorn:
         uc.reg_write(A.UC_ARM_REG_R0, res & 0xFFFFFFFF)
 
     def call(self, addr: int, *args: int, max_insns: int = 500000) -> int:
-        self.uc.reg_write(A.UC_ARM_REG_SP, self.STACK + 0x18000)
+        sp = self.STACK + 0x18000
+        if len(args) > 4:
+            extra = args[4:]
+            sp -= len(extra) * 4
+            sp &= ~7
+            for i, val in enumerate(extra):
+                self.uc.mem_write(sp + i * 4, struct.pack("<I", val & 0xFFFFFFFF))
+        self.uc.reg_write(A.UC_ARM_REG_SP, sp)
         self.uc.reg_write(A.UC_ARM_REG_LR, self.STOP | 1)
         regs = (A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3)
         for reg, val in zip(regs, args):
@@ -820,7 +828,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
     def test_header_and_tgt1_contract(self) -> None:
         raw = MOD_PATH.read_bytes()
         self.assertLess(len(raw), 32768)
-        self.assertLessEqual(len(raw), 29600)  # Phase 1 + trims #1/#2 (saved 3,168 B vs 32,568 B)
+        self.assertLessEqual(len(raw), 30600)  # Phase 2 hardening (2,168 B headroom to 32 KiB)
         self.assertEqual(struct.unpack_from("<I", raw, 44)[0] % 8, 0)  # code_size aligned 8 (E2600006)
         info = parse_mod_header_and_tgt1(raw)
         self.assertEqual(info["name"], "Prism Link (Dev)")
@@ -1504,7 +1512,7 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         ]
         expected_full = expected_base + [
             "mods", "mod-on", "mod-off", "mod-set", "reload", "unload-all", "prepare-off",
-            "emit", "tap", "widget",
+            "emit", "tap", "widget", "ui-ping",
         ]
         # Full BUS1 v2 + UI API reports all 26 commands with no duplicates
         h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
@@ -1695,6 +1703,106 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
         self.assertIn(640 * 480 * 2, [sz for _va, sz in h.munmap_calls])
+
+    def test_phase2_allowlist_heartbeat_and_power_off(self) -> None:
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=2, ev_tid=157)
+        h.files["/proc/sys/kernel/random/boot_id"] = b"5586f0db-45f0-4f31-acfb-4ea687d0b31a\n"
+        h.files["/proc/meminfo"] = (
+            b"MemTotal:         128796 kB\n"
+            b"MemFree:            5652 kB\n"
+            b"Inactive(file):    40248 kB\n"
+        )
+        h.files["/proc/klog"] = b"[ 0.017174] WARMBOOT klog test\n"
+        h.files["/proc/cmdline"] = b"exception.reboot=1 wdt.timeout=500\n"
+        h.files["/proc/tmonitor"] = b"cpu=0 task=im.elf\n"
+        h.files["/proc/osal/uipc"] = b"GMSGQ\n13A 1078 0\n"
+        h.files["/proc/udm/dmm_info"] = b"dmm ok\n"
+        h.files["/proc/udm/dmm_rule"] = b"rule ok\n"
+        h.files["/proc/kmsg"] = b"SHOULD_NOT_READ\n"
+        h.files["/proc/wdt"] = b"SHOULD_NOT_READ\n"
+        h.files["/proc/osal/minfo"] = b"SHOULD_NOT_READ\n"
+        h.files["/proc/osal/ulogio"] = b"SHOULD_NOT_READ\n"
+        h.files["/proc/udm/dmm_global_que"] = b"SHOULD_NOT_READ\n"
+        h.files["/proc/udm/dmm_local_que"] = b"SHOULD_NOT_READ\n"
+
+        h.call(h.sym("pl_on"), 1)
+        st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st["boot_id"], "5586f0db-45f0-4f31-acfb-4ea687d0b31a")
+        self.assertEqual(st["mem_avail_kb"], 5652 + 40248)
+
+        # 1. Phase 2 allowlist matrix
+        for p in (
+            "/proc/klog",
+            "/proc/cmdline",
+            "/proc/tmonitor",
+            "/proc/sys/kernel/random/boot_id",
+            "/proc/osal/uipc",
+            "/proc/udm/dmm_info",
+            "/proc/udm/dmm_rule",
+        ):
+            h.files["/tmp_bt/prism/cmd"] = f"@1 read {p}\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+            res = h.files["/tmp_bt/prism/results.txt"].decode()
+            self.assertIn("OK read ", res, f"{p} -> {res!r}")
+
+        for p in (
+            "/proc/kmsg",
+            "/proc/wdt",
+            "/proc/osal/minfo",
+            "/proc/osal/ulogio",
+            "/proc/udm/dmm_global_que",
+            "/proc/udm/dmm_local_que",
+        ):
+            h.files["/tmp_bt/prism/cmd"] = f"@2 read {p}\n@end\n".encode()
+            h.call(h.sym("pl_test_tick"))
+            res = h.files["/tmp_bt/prism/results.txt"].decode()
+            self.assertIn("ERR_RANGE read_denied", res, f"{p} -> {res!r}")
+
+        # 2. Without watchd.pid: no hb.bin written on idle tick
+        h.files.pop("/tmp_bt/prism/hb.bin", None)
+        h.files["/proc/uptime"] = b"100.00 200.00\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertNotIn("/tmp_bt/prism/hb.bin", h.files)
+
+        # 3. ui-ping queues PL_UI_PING, drains on UI thread, updates ui_hb_seq & last_cmd
+        _o, drain_cb, drain_user = next(iter(h.ui_drains.values()))
+        h.files["/tmp_bt/prism/cmd"] = b"@3 ui-ping\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        h.call(drain_cb, drain_user)
+        h.files["/tmp_bt/prism/cmd"] = b"@4 status\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        st2 = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertGreaterEqual(st2["ui_hb_seq"], 1)
+        self.assertEqual(st2["last_cmd"], "status")
+
+        # 4. With watchd.pid present: helper writes 32 B PLHB hb.bin
+        h.files["/tmp_bt/prism/watchd.pid"] = b"999\n"
+        h.files["/proc/uptime"] = b"103.00 206.00\n"
+        h.call(h.sym("pl_test_tick"))
+        hb_raw = h.files["/tmp_bt/prism/hb.bin"]
+        self.assertEqual(len(hb_raw), 32)
+        magic, ver, pid, _ut, _ht, ui_seq, hl_seq, flags = struct.unpack("<8I", hb_raw)
+        self.assertEqual((magic, ver), (0x42484C50, 1))
+        self.assertGreater(pid, 0)
+        self.assertGreaterEqual(ui_seq, 1)
+        self.assertGreaterEqual(hl_seq, 1)
+        self.assertEqual(flags & 2, 0)
+
+        # 5. PL_KEY_POWER_OFF (0x15010012) sets suspending=1 in status.json and hb.bin
+        h.call(h.sym("pl_ev_cb"), 0x15010012, 0, 0, 0, h.bss)
+        h.files["/proc/uptime"] = b"106.00 212.00\n"
+        h.call(h.sym("pl_test_tick"))
+        hb_susp = struct.unpack("<8I", h.files["/tmp_bt/prism/hb.bin"])
+        self.assertEqual(hb_susp[7] & 2, 2)
+        h.files["/tmp_bt/prism/cmd"] = b"@5 status\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        st3 = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertTrue(st3["suspending"])
+
+        # 6. pl_off() removes hb.bin
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
+        self.assertNotIn("/tmp_bt/prism/hb.bin", h.files)
 
 
 if __name__ == "__main__":

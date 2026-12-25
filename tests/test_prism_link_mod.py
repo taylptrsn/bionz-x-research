@@ -1764,6 +1764,81 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             self.assertEqual(reopen_kwargs[0]["allow_port_reset"], False)
             self.assertEqual(reopen_kwargs[1]["allow_port_reset"], True)
 
+    def test_phase2_cli_klog_tmonitor_uiping_bootid_and_threads(self) -> None:
+        import sys
+        from unittest import mock
+        from tools import camera_debugger
+        from tools.research import prism_link
+
+        # 1. check_warm_reboot tracks boot_id (same boot_id + monotonic uptime -> False; mismatch -> True)
+        with tempfile.TemporaryDirectory() as td:
+            sf = Path(td) / "state.json"
+            self.assertFalse(prism_link.check_warm_reboot(
+                {"body": "a7c_203", "pid": 162, "uptime_ms": 10000, "boot_id": "boot-aaa"}, sf
+            ))
+            self.assertFalse(prism_link.check_warm_reboot(
+                {"body": "a7c_203", "pid": 162, "uptime_ms": 15000, "boot_id": "boot-aaa"}, sf
+            ))
+            self.assertTrue(prism_link.check_warm_reboot(
+                {"body": "a7c_203", "pid": 162, "uptime_ms": 20000, "boot_id": "boot-bbb"}, sf
+            ))
+
+        # 2. _run_health_check prefers st["mem_avail_kb"] and surfaces Phase 2 fields
+        with tempfile.TemporaryDirectory() as td:
+            sf = Path(td) / "state.json"
+            buf = io.StringIO()
+            st = {
+                "body": "a7c_203", "pid": 162, "uptime_ms": 5000, "bus_caps": 127,
+                "boot_id": "boot-aaa", "mem_avail_kb": 42000,
+                "ui_hb_seq": 7, "helper_hb_seq": 9, "suspending": False, "last_cmd": "status",
+            }
+            with contextlib.redirect_stdout(buf):
+                rc = prism_link._run_health_check(
+                    transport="ptp", st=st, mem_txt="MemFree: 100 kB\n",
+                    mounts_txt="tmpfs /tmp_bt tmpfs rw 0 0\n",
+                    state_file=sf, json_mode=True, quiet=True,
+                    watchd_status="state=ok", freeze_report_present=True,
+                )
+            self.assertEqual(rc, 0)
+            out = json.loads(buf.getvalue())
+            self.assertEqual(out["avail_kib"], 42000)
+            self.assertEqual(out["boot_id"], "boot-aaa")
+            self.assertEqual(out["ui_hb_seq"], 7)
+            self.assertEqual(out["watchd_status"], "state=ok")
+            self.assertTrue(out["freeze_report_present"])
+
+        # 3. _chunked_read_proc and _scan_klog_flags
+        data_src = b"line1\nWARMBOOT start\nOops: bad\nline4\n" * 2000
+        def _fake_read(_path: str, off: int, want: int) -> bytes:
+            return data_src[off : off + want]
+        got = prism_link._chunked_read_proc(_fake_read, "/proc/klog", chunk_size=16384)
+        self.assertEqual(got, data_src)
+        flags = prism_link._scan_klog_flags(got.decode())
+        self.assertIn("WARMBOOT", flags)
+        self.assertIn("Oops", flags)
+
+        # 4. camera_debugger.py threads --wchan (arg1=1) and --stuck (arg1=2)
+        seen_reqs: list[tuple[int, int, int]] = []
+        class _FakeDbg:
+            def __enter__(self): return self
+            def __exit__(self, *_a): pass
+            def request(self, op, arg0=0, arg1=0):
+                seen_reqs.append((op, arg0, arg1))
+                return {"payload": b"162 S 12 im.elf wchan0\n", "flags": 0}
+
+        for argv, expect_arg1 in (
+            (["camera_debugger.py", "threads", "162"], 0),
+            (["camera_debugger.py", "threads", "162", "--wchan"], 1),
+            (["camera_debugger.py", "threads", "162", "--stuck"], 2),
+        ):
+            with (
+                mock.patch.object(camera_debugger, "connect", return_value=_FakeDbg()),
+                mock.patch.object(sys, "argv", argv),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                camera_debugger.main()
+            self.assertEqual(seen_reqs[-1], (camera_debugger.OP_THREADS, 162, expect_arg1))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

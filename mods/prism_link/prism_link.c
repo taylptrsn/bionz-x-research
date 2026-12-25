@@ -19,7 +19,7 @@ static const char k_cmds[] =
     "status\0selftest\0maps\0peek\0phys-peek\0read\0truncate\0dump\0"
     "shot\0breadcrumbs\0hud\0events\0keypad\0debugger\0usb\0"
     "mods\0mod-on\0mod-off\0mod-set\0reload\0unload-all\0prepare-off\0"
-    "emit\0tap\0widget\0";
+    "emit\0tap\0widget\0ui-ping\0";
 
 static void pl_lock(volatile uint32_t *lk) {
     while (__atomic_exchange_n(lk, 1u, __ATOMIC_ACQUIRE) != 0u) {
@@ -392,15 +392,23 @@ static int usb_got_target(uint32_t idx, UsbGotTarget *out) {
     return 1;
 }
 
+/* Shared bounded non-blocking file reader for small /proc files. */
+__attribute__((noinline))
+static int read_file_head(const char *path, char *buf, uint32_t cap) {
+    if (!cap) return 0;
+    int fd = ml_open(path, ML_O_RDONLY | PL_O_NONBLOCK);
+    if (fd < 0) { buf[0] = 0; return 0; }
+    int n = ml_read(fd, buf, cap - 1u);
+    ml_close(fd);
+    if (n <= 0) { buf[0] = 0; return 0; }
+    buf[n] = 0;
+    return n;
+}
+
 /* ---------------- /proc helpers ---------------- */
 static uint32_t read_uptime_ms(void) {
-    int fd = ml_open("/proc/uptime", ML_O_RDONLY | PL_O_NONBLOCK);
-    if (fd < 0) return 0;
     char buf[64];
-    int n = ml_read(fd, buf, sizeof(buf) - 1u);
-    ml_close(fd);
-    if (n <= 0) return 0;
-    buf[n] = 0;
+    if (!read_file_head("/proc/uptime", buf, sizeof(buf))) return 0;
     const char *p = buf;
     uint32_t sec = pl_parse_dec_adv(&p), cs = 0;
     if (*p == '.') {
@@ -411,25 +419,45 @@ static uint32_t read_uptime_ms(void) {
     return sec * 1000u + cs * 10u;
 }
 
-static void read_rss_threads(PrismLinkState *st) {
-    int fd = ml_open("/proc/self/status", ML_O_RDONLY | PL_O_NONBLOCK);
-    if (fd < 0) return;
+static void read_proc_kv2(const char *path, uint32_t cap,
+                          const char *k1, uint32_t l1, uint32_t *v1,
+                          const char *k2, uint32_t l2, uint32_t *v2) {
     char buf[1024];
-    int n = ml_read(fd, buf, sizeof(buf) - 1u);
-    ml_close(fd);
-    if (n <= 0) return;
-    buf[n] = 0;
+    if (cap > sizeof(buf)) cap = sizeof(buf);
+    if (!read_file_head(path, buf, cap)) return;
     const char *p = buf;
     while (*p) {
-        if (pl_starts(p, "VmRSS:")) {
-            const char *q = skip_ws(p + 6);
-            st->last_rss_kb = pl_parse_dec_adv(&q);
-        } else if (pl_starts(p, "Threads:")) {
-            const char *q = skip_ws(p + 8);
-            st->last_threads = pl_parse_dec_adv(&q);
+        if (pl_starts(p, k1)) {
+            const char *q = skip_ws(p + l1);
+            *v1 = pl_parse_dec_adv(&q);
+        } else if (pl_starts(p, k2)) {
+            const char *q = skip_ws(p + l2);
+            *v2 = pl_parse_dec_adv(&q);
         }
         while (*p && *p != '\n') p++;
         if (*p == '\n') p++;
+    }
+}
+
+static void read_rss_threads(PrismLinkState *st) {
+    read_proc_kv2("/proc/self/status", 1024u,
+                  "VmRSS:", 6u, &st->last_rss_kb,
+                  "Threads:", 8u, &st->last_threads);
+}
+
+/* MemFree + Inactive(file) per ram-app-runtime / ILCE-7C FW 2.03 live telemetry. */
+static uint32_t read_mem_avail_kb(void) {
+    uint32_t mem_free = 0u, inactive_file = 0u;
+    read_proc_kv2("/proc/meminfo", 512u,
+                  "MemFree:", 8u, &mem_free,
+                  "Inactive(file):", 15u, &inactive_file);
+    return mem_free + inactive_file;
+}
+
+static void read_boot_id(char *out, uint32_t cap) {
+    int n = read_file_head("/proc/sys/kernel/random/boot_id", out, cap);
+    for (int i = 0; i < n; i++) {
+        if (out[i] == '\r' || out[i] == '\n') { out[i] = 0; break; }
     }
 }
 
@@ -600,16 +628,17 @@ static int is_read_allowed(const char *path) {
     static const char k_exact[] =
         "/proc/uptime\0/proc/meminfo\0/proc/loadavg\0/proc/mounts\0/proc/modules\0"
         "/proc/interrupts\0/proc/kallsyms\0/proc/self/maps\0/proc/self/status\0"
-        "/proc/self/stat\0";
+        "/proc/self/stat\0/proc/klog\0/proc/cmdline\0/proc/tmonitor\0"
+        "/proc/sys/kernel/random/boot_id\0/proc/osal/uipc\0";
     if (pl_lookup_pool(path, k_exact) >= 0) return 1;
     if (pl_starts(path, "/tmp_bt/")) return 1;
     if (pl_starts(path, "/proc/udm/")) {
-        const char *rest = path + 10;
-        return *rest != 0 && !pl_contains(rest, "/");
-    }
-    if (pl_starts(path, "/proc/osal/")) {
-        const char *rest = path + 11;
-        return *rest != 0 && !pl_contains(rest, "/");
+        static const char k_udm_safe[] =
+            "dmm_info\0dmm_rule\0dmm_units\0dmm_units2\0dmm_extents\0dmm_log\0"
+            "dmm_powersave\0dmm_reserve\0dmm_timer\0input\0gpio\0"
+            "ma_memspace_info\0usb_buspwr\0usb_darwin\0usb_portMonitor\0"
+            "upm_bootmode\0devices\0fusb\0";
+        return pl_lookup_pool(path + 10, k_udm_safe) >= 0;
     }
     if (pl_starts(path, "/proc/self/task/")) {
         const char *rest = path + 16;
@@ -730,6 +759,7 @@ static void pl_write_status(PrismLinkState *st) {
     MlUiApi *ui = (MlUiApi *)st->ui_api_va;
     uint32_t up = read_uptime_ms();
     read_rss_threads(st);
+    st->last_mem_avail_kb = read_mem_avail_kb();
     st->last_tmp_free_kb = read_tmp_free_kb();
     int lv = (bus && bus->query_live_view) ? bus->query_live_view() : -1;
     st->last_live_view = (lv == 1) ? 1u : 0u;
@@ -742,7 +772,8 @@ static void pl_write_status(PrismLinkState *st) {
         "evt_mode\0evt_count\0last_uxc\0breadcrumbs\0usb_got\0usb_hits\0debugger\0"
         "dbg_pid\0shot_state\0shot_count\0shot_ready\0shot_bytes\0ptp_io_hits\0"
         "cmd_drops\0plu0_errs\0render_hits\0last_msg\0ppf_frames\0fps_x10\0"
-        "rss_kb\0threads\0tmp_free_kb\0";
+        "rss_kb\0threads\0tmp_free_kb\0ui_hb_seq\0helper_hb_seq\0suspending\0"
+        "mem_avail_kb\0last_cmd\0boot_id\0";
     static const PlStatusField k_fields[] = {
         { PL_SF_PACK(tgt_idx,           PL_SF_U32) },
         { PL_SF_PACK(ui_tid,            PL_SF_U32) },
@@ -780,6 +811,12 @@ static void pl_write_status(PrismLinkState *st) {
         { PL_SF_PACK(last_rss_kb,       PL_SF_U32) },
         { PL_SF_PACK(last_threads,      PL_SF_U32) },
         { PL_SF_PACK(last_tmp_free_kb,  PL_SF_U32) },
+        { PL_SF_PACK(ui_hb_seq,         PL_SF_U32) },
+        { PL_SF_PACK(helper_hb_seq,     PL_SF_U32) },
+        { PL_SF_PACK(suspending,        PL_SF_BOOL) },
+        { PL_SF_PACK(last_mem_avail_kb, PL_SF_U32) },
+        { PL_SF_PACK(last_cmd,          PL_SF_STR) },
+        { PL_SF_PACK(boot_id,           PL_SF_STR) },
     };
 
     PlBuf b = { st->io_buf, sizeof(st->io_buf), 0 };
@@ -812,6 +849,7 @@ static void pl_write_status(PrismLinkState *st) {
     pb_str(&b, ",\"cmds\":[");
     uint32_t cmask = 0x00007fffu;
     if (st->ml_ctrl_en) {
+        cmask |= (1u << 25); /* ui-ping */
         if (ui) cmask |= 0x003f8000u;
         if (bus) {
             if (caps & MLV2_BUS_CAP_EV) cmask |= (1u << 22);
@@ -973,9 +1011,9 @@ static void pl_run_selftest(PrismLinkState *st) {
     st_row(&b, t4, tgt_has_hooks(st->tgt_idx) ? "4_hooks keypad_en=" : "4_tools_only keypad_en=");
     pb_u32(&b, st->keypad_en); pb_ch(&b, '\n');
 
-    /* 5. Read allowlist fail-closed */
-    int t5 = is_read_allowed("/proc/uptime") && !is_read_allowed("/dev/mem") &&
-             !is_read_allowed("/dev/stream") && !is_read_allowed("/sys/class/a");
+    /* 5. Read allowlist fail-closed (full matrix verified in Unicorn test suite) */
+    int t5 = is_read_allowed("/proc/uptime") && is_read_allowed("/proc/klog") &&
+             !is_read_allowed("/dev/mem") && !is_read_allowed("/proc/kmsg");
     pass += t5;
     st_row(&b, t5, "5_read_guard\n");
 
@@ -1111,6 +1149,11 @@ static void pl_drain_ui_queue(PrismLinkState *st);
 static int pl_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
     PrismLinkState *st = (PrismLinkState *)user;
     if (!st->ev_tid) st->ev_tid = pl_gettid();
+    if (event_id == PL_KEY_POWER_OFF) {
+        __atomic_store_n(&st->suspending, 1u, __ATOMIC_RELEASE);
+    } else if (__atomic_load_n(&st->suspending, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&st->suspending, 0u, __ATOMIC_RELEASE);
+    }
     if (st->evt_mode & 1u) evt_push(st, 1u, event_id, notify);
 #if PL_ENABLE_ML_CTRL
     if (st->ml_ctrl_en && st->ui_head != st->ui_tail && pl_gettid() == st->ui_tid) {
@@ -1236,7 +1279,7 @@ static void pl_sync_bus_subs(PrismLinkState *st) {
     MlBusApi *bus = (MlBusApi *)st->bus_api_va;
     if (!bus) return;
     pl_lock(&st->sync_lock);
-    int need_ev = (st->evt_mode & 1u) || (PL_ENABLE_ML_CTRL && st->ml_ctrl_en && st->ui_drain_h < 0);
+    int need_ev = (st->evt_mode & 1u) || st->watch_active || (PL_ENABLE_ML_CTRL && st->ml_ctrl_en && st->ui_drain_h < 0);
     if (need_ev && st->ev_h < 0 && (bus->caps & MLV2_BUS_CAP_EV)) {
         st->ev_h = bus->ev_subscribe(st->owner_tok, 120, pl_ev_cb, st);
     } else if (!need_ev && st->ev_h >= 0) {
@@ -1544,12 +1587,18 @@ static void pl_drain_ui_queue(PrismLinkState *st) {
             pl_boot_check_pc_now(st);
             silent = 1;
             break;
+        case PL_UI_PING:
+            msg = "ui_pong";
+            break;
         default:
             silent = 1;
             break;
         }
+        __atomic_fetch_add(&st->ui_hb_seq, 1u, __ATOMIC_RELEASE);
+        st->ui_hb_ms = __atomic_load_n(&st->last_uptime_ms, __ATOMIC_RELAXED);
+        __atomic_store_n(&st->suspending, 0u, __ATOMIC_RELEASE);
         if (!silent && msg) pl_write_result(st, q->seq, rc, msg);
-        st->ui_need_status = 1u;
+        if (!silent) st->ui_need_status = 1u;
         __atomic_store_n(&st->ui_tail, tail + 1u, __ATOMIC_RELEASE);
     }
 }
@@ -1635,6 +1684,7 @@ static void cmd_phys_peek(PrismLinkState *st, uint32_t pa, uint32_t len, uint32_
         ml_close(fds[0]);
         uint32_t sa[4] = { pl_get_sigbus_handler(), 0u, 0u, 0u };
         pl_rt_sigaction(PL_SIGBUS, sa, 0, 8u);
+        pl_rt_sigaction(PL_SIGSEGV, sa, 0, 8u);
         int fd = ml_open("/dev/mem", ML_O_RDONLY | PL_O_SYNC);
         if (fd < 0) pl_exit(2);
         uint32_t va = pl_mmap_ro_sync(fd, 4096u, pa >> 12);
@@ -1670,6 +1720,7 @@ static void cmd_phys_peek(PrismLinkState *st, uint32_t pa, uint32_t len, uint32_
     pl_wait4(pid, &ws, 0);
     int code = ((ws & 0x7f) == 0) ? ((ws >> 8) & 0xff) : (ws & 0x7f);
     if (code == PL_SIGBUS) { pl_res(st, PL_RC_ERR_IO, "phys_peek_sigbus"); return; }
+    if (code == PL_SIGSEGV) { pl_res(st, PL_RC_ERR_IO, "phys_peek_sigsegv"); return; }
     if (code != 0 || got != len) { pl_res(st, PL_RC_ERR_IO, "phys_peek_io"); return; }
     if (pl_atomic_write_prism("read.bin", out_buf, len) != 0) {
         pl_res(st, PL_RC_ERR_IO, "phys_write");
@@ -2428,6 +2479,7 @@ static void exec_line(PrismLinkState *st, const char *raw) {
     }
     p = next_tok(p, tok, sizeof(tok));
     if (!tok[0]) return;
+    pl_copy_str(st->last_cmd, sizeof(st->last_cmd), tok);
     p = next_tok(p, a, sizeof(a));
     p = next_tok(p, b, sizeof(b));
     next_tok(p, c, sizeof(c));
@@ -2568,6 +2620,9 @@ static void exec_line(PrismLinkState *st, const char *raw) {
         if (!parse_u32(a, &u0) || !parse_u32(b, &u1) || !parse_u32(c, &u2)) err_msg = "widget_args";
         else pl_queue_ui(st, PL_UI_WIDGET, u0, u1, u2, "");
         break;
+    case 25: /* ui-ping */
+        pl_queue_ui(st, PL_UI_PING, 0, 0, 0, "");
+        break;
     default:
         err_msg = "unknown_cmd";
         break;
@@ -2649,10 +2704,37 @@ static void poll_cmd_file(PrismLinkState *st) {
     }
 }
 
+static void pl_hb_tick(PrismLinkState *st, uint32_t now_tick) {
+    int wfd = ml_open(PL_WATCHD_PID_PATH, ML_O_RDONLY | PL_O_NONBLOCK);
+    uint32_t wa = (wfd >= 0) ? 1u : 0u;
+    if (wfd >= 0) ml_close(wfd);
+    if (wa != st->watch_active) {
+        st->watch_active = wa;
+        pl_sync_bus_subs(st);
+    }
+    if (!wa || !now_tick || (st->hb_ping_ms && now_tick - st->hb_ping_ms < 2000u)) return;
+    st->hb_ping_ms = now_tick;
+    uint32_t susp = __atomic_load_n(&st->suspending, __ATOMIC_ACQUIRE);
+    if (st->ml_ctrl_en && !susp &&
+        __atomic_load_n(&st->ui_head, __ATOMIC_RELAXED) ==
+        __atomic_load_n(&st->ui_tail, __ATOMIC_ACQUIRE)) {
+        pl_queue_ui(st, PL_UI_PING | PL_UI_FLAG_SILENT, 0, 0, 0, "");
+    }
+    PlHeartbeat hb = {
+        PL_HB_MAGIC, PL_HB_VER, pl_getpid(), st->ui_tid, st->thread_tid,
+        __atomic_load_n(&st->ui_hb_seq, __ATOMIC_ACQUIRE),
+        __atomic_load_n(&st->helper_hb_seq, __ATOMIC_ACQUIRE),
+        (st->ml_ctrl_en ? 1u : 0u) | (susp ? 2u : 0u) | (st->last_live_view ? 4u : 0u),
+    };
+    pl_atomic_write_prism("hb.bin", &hb, sizeof(hb));
+}
+
 static void pl_helper_tick(PrismLinkState *st) {
     __atomic_store_n(&st->cmd_kick, 0u, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&st->helper_hb_seq, 1u, __ATOMIC_RELEASE);
     uint32_t now_tick = read_uptime_ms();
     if (now_tick) __atomic_store_n(&st->last_uptime_ms, now_tick, __ATOMIC_RELEASE);
+    pl_hb_tick(st, now_tick);
     if (__atomic_load_n(&st->ptp_rd_armed, __ATOMIC_ACQUIRE) && now_tick &&
         now_tick - st->ptp_rd_armed_ms >= 5000u) {
         __atomic_store_n(&st->ptp_rd_armed, 0u, __ATOMIC_RELEASE);
@@ -2768,6 +2850,7 @@ void pl_on(int arg) {
     st->boot_uptime_ms = read_uptime_ms();
     st->last_uptime_ms = st->boot_uptime_ms;
     st->ppf_win_ms = st->boot_uptime_ms;
+    read_boot_id(st->boot_id, sizeof(st->boot_id));
     st->gfx_ctx_off = 0u; /* Opt-in via gfx-off <hex>; 0x013f0118 read 0xffffffff on sony-a6400 QEMU. */
 
     pl_mkdir(PL_DIR, 0755);
@@ -2847,7 +2930,7 @@ void pl_off(int arg) {
     st->ev_h = st->ppf_h = st->tch_h = st->rnd_h = st->uxc_h = st->ui_drain_h = -1;
     uint32_t alive = __atomic_load_n(&st->thread_alive, __ATOMIC_ACQUIRE);
     static const char k_cleanup_leaves[] =
-        "maps.txt\0peek.bin\0read.bin\0events.txt\0mods.json\0shot.ppm\0shot.bin\0";
+        "maps.txt\0peek.bin\0read.bin\0events.txt\0mods.json\0shot.ppm\0shot.bin\0hb.bin\0";
     for (const char *leaf = k_cleanup_leaves; *leaf; leaf += pl_strlen(leaf) + 1u) {
         char p[64];
         pl_prism_path(p, sizeof(p), leaf, 0);

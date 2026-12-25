@@ -179,22 +179,22 @@
     },
     {
       "mod_path": "mods/prism_link/PrismLink.mod",
-      "mod_sha256": "8a48b147d7b71e40e3c5da31a07bfe5cf034bc8299496ef2727871db29544935",
+      "mod_sha256": "9393201c68c463c8348ea0da340233ff4af955e296dba8950675fc5786d1c427",
       "sources": {
-        "mods/prism_link/prism_link.c": "5ec69ef0b18240f38fc69c1edcdc20dedb02f314c830c7d167b7c74eb9858537",
-        "mods/prism_link/prism_link.h": "a072a9ad27a7a6fa1e10075bd7d1f1597e567c4c58502ee5951cbe5f7e1b9deb",
-        "mods/prism_link/prism_link_hooks.S": "87dce5360354d8d0d900825d6bf928e0f76f305cb93ba61a3548c3f24c0abb70",
+        "mods/prism_link/prism_link.c": "b8a808c47f6c823654db13aaa263bab827eeecb345bfa70cebf80ad5301e039b",
+        "mods/prism_link/prism_link.h": "9dbe81fd62fba45daa085a6c30a03ed2a3aebba1a92788d9429591b3e68ef573",
+        "mods/prism_link/prism_link_hooks.S": "f2f051c6130a27d442e70642aaa04b4deaffbe063615b9fd4b7b0f1d2f52236f",
         "mods/prism_link/build_macos.sh": "c3a5b39940dbae96bb4a850d804ede727e0969aa332e22679bc580cffe85b02f"
       },
       "rebuild_cmd": "bash mods/prism_link/build_macos.sh artifacts/tests/prism-link-build"
     },
     {
       "mod_path": "mods/ilce_7c_203/PrismLink.mod",
-      "mod_sha256": "8a48b147d7b71e40e3c5da31a07bfe5cf034bc8299496ef2727871db29544935",
+      "mod_sha256": "9393201c68c463c8348ea0da340233ff4af955e296dba8950675fc5786d1c427",
       "sources": {
-        "mods/prism_link/prism_link.c": "5ec69ef0b18240f38fc69c1edcdc20dedb02f314c830c7d167b7c74eb9858537",
-        "mods/prism_link/prism_link.h": "a072a9ad27a7a6fa1e10075bd7d1f1597e567c4c58502ee5951cbe5f7e1b9deb",
-        "mods/prism_link/prism_link_hooks.S": "87dce5360354d8d0d900825d6bf928e0f76f305cb93ba61a3548c3f24c0abb70",
+        "mods/prism_link/prism_link.c": "b8a808c47f6c823654db13aaa263bab827eeecb345bfa70cebf80ad5301e039b",
+        "mods/prism_link/prism_link.h": "9dbe81fd62fba45daa085a6c30a03ed2a3aebba1a92788d9429591b3e68ef573",
+        "mods/prism_link/prism_link_hooks.S": "f2f051c6130a27d442e70642aaa04b4deaffbe063615b9fd4b7b0f1d2f52236f",
         "mods/prism_link/build_macos.sh": "c3a5b39940dbae96bb4a850d804ede727e0969aa332e22679bc580cffe85b02f"
       },
       "rebuild_cmd": "bash mods/prism_link/build_macos.sh artifacts/tests/prism-link-build"

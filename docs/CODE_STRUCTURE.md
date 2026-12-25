@@ -421,7 +421,7 @@ Cross-cutting tools worth knowing (all under `tools/research/`): `knowledge_map.
 
 | Path | Contents |
 | --- | --- |
-| `tools/native_camera/` | C/ARM helpers pushed to the camera (`ro_page.c`, `prism_usb_debugd.c` + `build_prism_usb_debugd_macos.sh`, debugger patches, `mlv2/`, `hook/`, `emunand/`, `zve10/`), WSL/macOS build scripts. |
+| `tools/native_camera/` | C/ARM helpers pushed to the camera (`ro_page.c`, `prism_usb_debugd.c` + `build_prism_usb_debugd_macos.sh`, `prism_watchd.c` + `build_prism_watchd_macos.sh`, debugger patches, `mlv2/`, `hook/`, `emunand/`, `zve10/`), WSL/macOS build scripts. |
 | `tools/kits/` | Installable diagnostic kits (`camera_lab.py`, `opengate_a6400.py`). |
 | `tools/fw_profiles/` | Firmware profile ingest/resolve/report plus `profiles/*.json` per body/build (e.g. `ilce6400-fw200-8257.json`). |
 | `tools/codec10/` | High-bit-depth Cortex-A5 codec work (E0758). |
@@ -468,7 +468,7 @@ Runtime camera mods (RAM-only; no firmware flashing). Two organizing axes:
   `film_sims/`, `menu_touch_full/`, `arri_isp/arrivederci/`, `open_gate/`, `opengate_v3/` (`OpenGate.mod` Path A unified 5.1K / `ILCE-7C` FW 2.03 Tier C 6K `8,572 B` `9bb29377...` `E1300007`), `cine422/`,
   `pp_unlock/`, `photon_bin_6mp/`, `silent_shutter_unlock/`, `silent_flash_unlock/`,
   `wifisync/`, `bitrate_boost/`, `movie_nr/`, `dcv_soft/`, `slog3_ext/`, `mods_tab_look/`,
-  `mods_ui/`, `remote_keypad/`, `prism_link/` (`PrismLink.mod` promoted developer/agent backplane: `mods/prism_link/README.md`, `E2600002`–`E2600008` / `E2600010`–`E2600012` verified physical `ILCE-7C` FW 2.03 only; Phase 1 + Trims #1/#2 build `29,400 B`, `code_bytes=25,768`, `sha256: 8a48b147...` offline Unicorn/host/sim-verified with table-driven `exec_line`, raw `PLSH` `RGBA4444` shots, concurrency/safety fixes, host PTP anti-freeze draining and default `allow_port_reset=False`, bidirectional PC Remote `0x9203`/`0x9205`/`0x9207`/`0x9209` — Data-In channel reads, Data-Out `PLS0`/`PLW0`/`PLU0`, op/arg control, and Data-In streaming — silent `ui_drain` `MLV2_BUS_CAP_UI_DISPATCH`, active front-buffer HUD `osd_src=3` + static-menu `250 ms` CAS `shot --buf` fallback, live USB re-enumeration + MSC `prism_usb_debugd.elf`, `PLU0` `.uxc`/`.uxd` into `/tmp_bt/mods/uxc/`, `PL_CH_RELOAD_RES`/`PL_CH_AUTOBOOT_LOG`, `cmd_drops`, `plu0_errs`, `shot cancel`/timeout, deterministic `menu-goto`/`ntsc-pal-swap`/`key-seq`/`wait-reboot`, full `prepare-off`/`pl_off` cleanup, CLI `tools/research/prism_link.py`, quick ref `docs/PRISM_LINK_QUICKREF.md`), `liveview_quality/`, `rear_lcd_60fps/`, `hd_comp0/`,
+  `mods_ui/`, `remote_keypad/`, `prism_link/` (`PrismLink.mod` promoted developer/agent backplane: `mods/prism_link/README.md`, `E2600002`–`E2600008` / `E2600010`–`E2600012` verified physical `ILCE-7C` FW 2.03 only; Phase 2 hardening build `30,600 B`, `code_bytes=26,968`, `sha256: 9393201c68c463c8348ea0da340233ff4af955e296dba8950675fc5786d1c427` offline Unicorn/host/sim-verified with `PL_UI_PING` heartbeat, `MLV2_KEY_POWER_OFF` `suspending` flag, `boot_id` warm-reboot tracking, tightened `/proc` allowlist incl. `/proc/klog` & `/proc/tmonitor`, `SIGSEGV` guard in `phys-peek`, report-only `prism_watchd.c`, `OP_THREADS --wchan/--stuck` in `prism_usb_debugd.c`, table-driven `exec_line`, raw `PLSH` `RGBA4444` shots, concurrency/safety fixes, host PTP anti-freeze draining and default `allow_port_reset=False`, bidirectional PC Remote `0x9203`/`0x9205`/`0x9207`/`0x9209` — Data-In channel reads, Data-Out `PLS0`/`PLW0`/`PLU0`, op/arg control, and Data-In streaming — silent `ui_drain` `MLV2_BUS_CAP_UI_DISPATCH`, active front-buffer HUD `osd_src=3` + static-menu `250 ms` CAS `shot --buf` fallback, live USB re-enumeration + MSC `prism_usb_debugd.elf`, `PLU0` `.uxc`/`.uxd` into `/tmp_bt/mods/uxc/`, `PL_CH_RELOAD_RES`/`PL_CH_AUTOBOOT_LOG`, `cmd_drops`, `plu0_errs`, `shot cancel`/timeout, deterministic `menu-goto`/`ntsc-pal-swap`/`key-seq`/`wait-reboot`, full `prepare-off`/`pl_off` cleanup, CLI `tools/research/prism_link.py`, quick ref `docs/PRISM_LINK_QUICKREF.md`), `liveview_quality/`, `rear_lcd_60fps/`, `hd_comp0/`,
   `iso_min_ss/`, `perf_fix/`, `focus_bracket_a6100/`, `focus_bracket_a7c/`, ...
   (`mlv2.h`/`core.c` support `EXC1` mutual exclusion and the `MlBusApi` `"BUS1"` shared
   event/render/PPF/touch/widget/UXC bus (`CTX_VERSION 7`, `SMOD_V2_FLAG_BUS = 256`, `E9905`);
@@ -660,8 +660,12 @@ Rules that save time here:
 - **Never read `/dev/stream`:** triggers an immediate camera reboot (`E0297`). Capture
   OSD A/B frames only through `im.elf` process memory (`OP_MEM`, `E0298`,
   `camera_debugger.py snapshot --osd-png`).
-- **Never read `/proc/klog` in `OP_EXEC`:** `/proc/klog` is a blocking, destructive stream
-  with no EOF. Use protocol-v2 `OP_DMESG` (`camera_debugger.py dmesg`) or
+- **Never read `/proc/kmsg` (or `/proc/wdt`, `/proc/osal/minfo`, `/proc/osal/ulogio`,
+  `/proc/udm/dmm_global_que`, `/proc/udm/dmm_local_que`) in `OP_EXEC`:** `/proc/kmsg` is
+  a blocking, destructive stream with no EOF (note: `/dev/kmsg` is absent on `ILCE-7C` FW 2.03).
+  By contrast, `/proc/klog` on `ILCE-7C` FW 2.03 is a finite, non-destructive reader over
+  the warm-boot-persistent logging buffer (`0x00020000@0x035a5000`); read it via
+  `prism_link klog` (bounded 64 KiB chunks), `OP_DMESG` (`camera_debugger.py dmesg`), or
   `busybox dmesg`.
 - **Never bulk-scan or `read()` `/dev/mem`:** unmapped/device physical pages trigger
   external aborts that Sony's exception monitor turns into a warm reboot (`E0314`,
