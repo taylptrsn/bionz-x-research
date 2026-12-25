@@ -3,8 +3,8 @@
 | | |
 | :--- | :--- |
 | **Author** | [taylptrsn](https://github.com/taylptrsn) |
-| **Status** | **Verified on camera** (`ILCE-7C` FW 2.03 `a7c_203` via [E2600003](../../docs/evidence/2600003-prism-link-physical-a7c-203.md)–[E2600008](../../docs/evidence/2600008-prism-link-audit-hardening-and-physical-a7c-verification.md); promoted `31,432 B` `7395029d...` verified on live `ILCE-7C` FW 2.03 `054C:0D2B`)<br>**Emulator only** (`ILCE-6400` FW 2.00 `8.2.5.7` via Unicorn dual-base + `sony-a6400` QEMU in [E2600002](../../docs/evidence/2600002-prism-link-dev-backplane.md) and [E2600004](../../docs/evidence/2600004-prism-link-phase2-busv2-and-targets.md); never run on physical `ILCE-6400`)<br>**Not run on a camera yet** (tools-only / offline-checked `TGT1` targets: `ILCE-6400` `8.2.6.0`, `ILCE-7M3` `4.04`, `ILCE-6400A`, `ILCE-7RM4A` `1.13`, `ZV-E10` `2.03`; `ZV-E10` `2.02` omitted pending local unpack) |
-| **Tested on** | `ILCE-7C` FW 2.03 (2026-12-21..2026-12-23); `ILCE-6400` `8.2.5.7` in QEMU & Unicorn only |
+| **Status** | **Verified on camera** (`ILCE-7C` FW 2.03 `a7c_203` via [E2600003](../../docs/evidence/2600003-prism-link-physical-a7c-203.md)–[E2600008](../../docs/evidence/2600008-prism-link-audit-hardening-and-physical-a7c-verification.md), [E2600010](../../docs/evidence/2600010-ilce-7c-203-seven-mod-effect-verification.md)–[E2600012](../../docs/evidence/2600012-ilce-7c-203-opengate-endurance-and-hd-50p-60p.md); promoted `31,656 B` `c427bde4...` verified on live `ILCE-7C` FW 2.03 `054C:0D2B`)<br>**Emulator only** (`ILCE-6400` FW 2.00 `8.2.5.7` via Unicorn dual-base + `sony-a6400` QEMU in [E2600002](../../docs/evidence/2600002-prism-link-dev-backplane.md) and [E2600004](../../docs/evidence/2600004-prism-link-phase2-busv2-and-targets.md); never run on physical `ILCE-6400`)<br>**Not run on a camera yet** (tools-only / offline-checked `TGT1` targets: `ILCE-6400` `8.2.6.0`, `ILCE-7M3` `4.04`, `ILCE-6400A`, `ILCE-7RM4A` `1.13`, `ZV-E10` `2.03`; `ZV-E10` `2.02` omitted pending local unpack) |
+| **Tested on** | `ILCE-7C` FW 2.03 (2026-12-21..2026-12-24); `ILCE-6400` `8.2.5.7` in QEMU & Unicorn only |
 | **Known issues** | `usb` (`Bkup_Read`/`Bkup_Write` GOT override) and `debugger` (`prism_usb_debugd.elf`) are live-verified on `ILCE-7C` FW 2.03 only (fail-closed `ERR_UNSUPPORTED` on unverified bodies); `liveview`/`composite`/`shoot`/`pull-latest`/`snapshot-bundle` require PC Remote PTP (`--ptp` or `--qemu-socket`); bare `debugger on` over Senser (`054C:0336`) is refused by default (`E2600008`). |
 | **Not tested yet** | Physical `ILCE-6400` (`8.2.5.7` / `8.2.6.0`), `ILCE-7M3` `4.04`, `ILCE-6400A`, `ILCE-7RM4A` `1.13`, `ZV-E10` `2.03` |
 | **How to revert** | Run `python -m tools.research.prism_link teardown` (or toggle `OFF` in `MENU -> Mods`, or power-off / battery pull — volatile `/tmp_bt` clears on cold boot) |
@@ -14,13 +14,13 @@ Single ON/OFF developer & agent backplane for Mod Loader v2 (`SMOD v2`, `flags=0
 
 ## Packaged Binary & Targets
 
-- **Artifact:** `PrismLink.mod` (`31,432 B`, `code_bytes=27,800` mod 8 == 0, SHA-256 `7395029dc7d47ea996f8f433a0f60adbb86df6092dfd3916a1414ddb7463439a`)
+- **Artifact:** `PrismLink.mod` (`31,656 B`, `code_bytes=28,024` mod 8 == 0, `1,112 B` headroom to 32 KiB, SHA-256 `c427bde43c25237fb3d076a89dd865afdf8fe23525098c7a8b7da5615e5307dc`; includes unconditional `/proc/self/maps` OSD refresh, Linux 3.0 `VM_IO` pipe-probe guard, and CAS-guarded `250 ms` static-menu `shot --buf` fallback)
 - **Identical copies:**
   - `mods/prism_link/PrismLink.mod`
   - `mods/ilce_7c_203/PrismLink.mod`
   - `mods/ilce_6400_8257/PrismLink.mod`
   - `mods/ilce_7m3/PrismLink.mod`
-- **SMOD name note:** Although Prism Link is promoted as a full mod, the packaged `SMOD v2` header name remains `"Prism Link (Dev)"` so the verified `31,432 B` binary (`7395029d...`), self-unload guard (`prism_link.c`), host CLI, and `tests/test_prism_link_mod.py` remain bit-exact and compatible.
+- **SMOD name note:** Although Prism Link is promoted as a full mod, the packaged `SMOD v2` header name remains `"Prism Link (Dev)"` so the self-unload guard (`prism_link.c`), host CLI, and `tests/test_prism_link_mod.py` remain compatible.
 - **7 `TGT1` entries (`libInfraRemote.so`):**
   - `0`: `ILCE-7C` FW 2.03 (`0x64588400`, `0x000CA5C4`) — `MrpwDeviceManager` (`Verified on camera`)
   - `1`: `ILCE-6400` FW 2.00 `8.2.6.0` (`0x644F1000`, `0x000D0798`, `aux=0xFA005A12`) — `CtrlCode2InputKey` (`Not run on a camera yet`)
@@ -36,10 +36,10 @@ See [docs/PRISM_LINK_QUICKREF.md](../../docs/PRISM_LINK_QUICKREF.md) for the ful
 
 | Group | Capabilities & Subcommands |
 | :--- | :--- |
-| **Health & lifecycle** | `doctor`, `status [--brief]`, `preflight`, `stage` (volatile `/tmp_bt` + touchless `a2` cold-boot / auto-hop to PC Remote), `rebootstrap`, `prepare-off`, `teardown`, `selftest --mode unicorn\|qemu\|live`, `recover` |
+| **Health & lifecycle** | `doctor`, `status [--brief]`, `preflight`, `stage` (volatile `/tmp_bt` + touchless `a2` cold-boot / auto-hop to PC Remote), `rebootstrap`, `wait-reboot`, `prepare-off`, `teardown`, `selftest --mode unicorn\|qemu\|live`, `recover` |
 | **Mod dev & reload** | `push [--watch \| --wifi \| --if-changed \| --unload-first \| --no-reload]`, `reload [mod\|all]`, `unload-all` (self-protected), `mods`, `enable`, `disable`, `set`, `uxc-push` (`PLU0` `.uxc`/`.uxd` upload into `/tmp_bt/mods/uxc/`) |
 | **Inspect & capture** | `maps`, `peek [--fmt\|--symbolicate]`, `diff`, `watch`, `read`, `truncate`, `logs [--loader\|--mod\|--dmesg]`, `phys-peek`, `phys-diff`, `phys-watch`, `reg-dump`, `phys-ring`, `shot [--buf\|--ram\|--half\|--ppm]` (`RGBA4444` over `0x9209` chan 8 or `/tmp_bt/prism/shot.ppm`), `liveview`, `record`, `composite`, `shoot`, `pull-latest`, `snapshot-bundle`, `dump` |
-| **Control & debug** | `cmd`, `batch`, `shell [--jsonl]`, `sweep`, `key` (`0xD2F1..0xD2FD`), `wheel`, `props`, `prop-set`, `wait-dial-cycle`, `events` (`uxc`), `hud` (active front-buffer overlay), `keypad`, `breadcrumbs`, `gfx-off`, `widget`, `emit`, `tap`, `usb [--apply\|--debugger]` (RAM-only `Bkup_Read`/`Bkup_Write` GOT override), `debugger`, `dbg-ping`, `usb-state` |
+| **Control & debug** | `cmd`, `batch`, `shell [--jsonl]`, `sweep`, `key` (`0xD2F1..0xD2FD`), `key-seq`, `menu-goto`, `ntsc-pal-swap`, `wheel`, `props`, `prop-set`, `wait-dial-cycle`, `events` (`uxc`), `hud` (active front-buffer overlay), `keypad`, `breadcrumbs`, `gfx-off`, `widget`, `emit`, `tap`, `usb [--apply\|--debugger]` (RAM-only `Bkup_Read`/`Bkup_Write` GOT override), `debugger`, `dbg-ping`, `usb-state` |
 | **Wi-Fi LCC** | `lcc-bank`, `lcc-bypass`, `lcc-stat` |
 
 ## Safety Boundaries
