@@ -348,6 +348,7 @@ class TestSmodParser(unittest.TestCase):
             parse_smod(b"BAD!" + good[4:])
         with self.assertRaises(SmodError):
             parse_smod(good[:-1] + bytes([good[-1] ^ 0xFF]))
+        self.assertEqual(validate_mod_filename("PRISMLNK.MOD"), "PRISMLNK.MOD")
         with self.assertRaises(SmodError):
             validate_mod_filename("../evil.mod")
         with self.assertRaises(SmodError):

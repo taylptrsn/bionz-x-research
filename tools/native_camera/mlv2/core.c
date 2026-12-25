@@ -361,7 +361,20 @@ struct dirent64 { uint64_t ino; int64_t off; uint16_t reclen; uint8_t type; char
 static int ends_with_mod(const char *s) {
     int n = 0;
     while (s[n]) n++;
-    return n > 4 && s[n - 4] == '.' && s[n - 3] == 'm' && s[n - 2] == 'o' && s[n - 1] == 'd';
+    return n > 4 && s[n - 4] == '.' &&
+           (s[n - 3] == 'm' || s[n - 3] == 'M') &&
+           (s[n - 2] == 'o' || s[n - 2] == 'O') &&
+           (s[n - 1] == 'd' || s[n - 1] == 'D');
+}
+
+static int eq_ci(const char *a, const char *b) {
+    while (*a && *b) {
+        char ca = *a++, cb = *b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + ('a' - 'A'));
+        if (ca != cb) return 0;
+    }
+    return *a == *b;
 }
 
 static void join(char *out, uint32_t cap, const char *dir, const char *file) {
@@ -1974,7 +1987,7 @@ static void reload_result(const char *msg, uint32_t val) {
  * with fresh (zeroed) bss, so no gesture or other state crosses versions. */
 static void reload_mod(Ctx *c, const char *name) {
     uint32_t i = 0;
-    while (i < c->mod_count && ml_strcmp(base_name(c->mods[i].path), name)) i++;
+    while (i < c->mod_count && !eq_ci(base_name(c->mods[i].path), name)) i++;
     if (i >= c->mod_count || !c->mods[i].enabled) { reload_result("reload_scan", i < c->mod_count); return; }
     Mod *m = &c->mods[i], *n = &c->tmp;
     if (m->invalid) { reload_result("reload_err_state", 0); return; }
@@ -2058,7 +2071,7 @@ static int process_reload(Ctx *c) {
             continue;
         }
         uint32_t pre_i = 0;
-        while (pre_i < c->mod_count && ml_strcmp(base_name(c->mods[pre_i].path), name)) pre_i++;
+        while (pre_i < c->mod_count && !eq_ci(base_name(c->mods[pre_i].path), name)) pre_i++;
         reload_mod(c, name);
         if (pre_i < c->mod_count && c->mods[pre_i].enabled) {
             reload_result_named("reload_mod_tag", name, c->mods[pre_i].addr);

@@ -1839,6 +1839,105 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
                 camera_debugger.main()
             self.assertEqual(seen_reqs[-1], (camera_debugger.OP_THREADS, 162, expect_arg1))
 
+    def test_watchd_cli_and_uppercase_mod_validation(self) -> None:
+        from unittest import mock
+        from src.a6400.mod_manager.smod import SmodError, validate_mod_filename
+        from tools import camera_debugger
+        from tools.research import prism_link
+
+        # 1. Case-insensitive .mod / .MOD filename validation
+        self.assertEqual(validate_mod_filename("PRISMLNK.MOD"), "PRISMLNK.MOD")
+        self.assertEqual(validate_mod_filename("PrismLink.mod"), "PrismLink.mod")
+        with self.assertRaises(SmodError):
+            validate_mod_filename("PRISMLNK.Mod")
+        with self.assertRaises(SmodError):
+            validate_mod_filename("../PRISMLNK.MOD")
+
+        # 2. _parse_hb_bin decodes 32 B PlHeartbeat
+        hb_raw = struct.pack("<8I", prism_link.PL_HB_MAGIC, 1, 162, 404, 774, 11, 320, 5)
+        hb = prism_link._parse_hb_bin(hb_raw)
+        self.assertEqual((hb["pid"], hb["ui_tid"], hb["ui_hb_seq"], hb["helper_hb_seq"]), (162, 404, 11, 320))
+        self.assertTrue(hb["ml_ctrl_en"])
+        self.assertFalse(hb["suspending"])
+        self.assertTrue(hb["live_view"])
+        self.assertIsNone(prism_link._parse_hb_bin(b"short"))
+
+        # 3. watchd start / stop via mocked camera_debugger
+        exec_cmds: list[str] = []
+        pushed: list[tuple[str, int]] = []
+
+        class _FakeDbgW:
+            def __enter__(self): return self
+            def __exit__(self, *_a): pass
+            def push(self, remote, data):
+                pushed.append((remote, len(data)))
+            def request(self, op, payload=b""):
+                txt = payload.decode("ascii")
+                exec_cmds.append(txt)
+                out = b"PID=923\nSTATUS=state=ok\n" if "prism_watchd.elf" in txt else b"STOPPED\n"
+                return {"status": 0, "payload": out}
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = Path(td) / "prism_watchd.elf"
+            fake_bin.write_bytes(b"\x7fELF" + b"\x00" * 60)
+            buf = io.StringIO()
+            with (
+                mock.patch.object(camera_debugger, "connect", return_value=_FakeDbgW()),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc_start = prism_link.main([
+                    "--no-auto-usb-switch", "--json", "watchd", "start",
+                    "--thresh", "20", "--bin", str(fake_bin), "--sysrq",
+                ])
+            self.assertEqual(rc_start, 0)
+            self.assertEqual(pushed, [("/tmp_bt/prism_watchd.elf", 64)])
+            self.assertIn("watchd.sysrq", exec_cmds[-1])
+            self.assertIn("/tmp_bt/prism_watchd.elf 20", exec_cmds[-1])
+            self.assertTrue(json.loads(buf.getvalue())["ok"])
+
+            buf2 = io.StringIO()
+            with (
+                mock.patch.object(camera_debugger, "connect", return_value=_FakeDbgW()),
+                contextlib.redirect_stdout(buf2),
+            ):
+                rc_stop = prism_link.main(["--no-auto-usb-switch", "--json", "watchd", "stop"])
+            self.assertEqual(rc_stop, 0)
+            self.assertTrue(json.loads(buf2.getvalue())["ok"])
+
+            # Invalid threshold returns exit 2
+            rc_bad = prism_link.main(["--no-auto-usb-switch", "watchd", "start", "--thresh", "2"])
+            self.assertEqual(rc_bad, 2)
+
+        # 4. watchd status & report over SimulatedPtpWire
+        from tools.research.camlink import transport
+        wire = transport.SimulatedPtpWire()
+        wire.files["/tmp_bt/prism/watchd.pid"] = b"923\n"
+        wire.files["/tmp_bt/prism/watchd.status"] = b"pid=923 im_pid=162 state=ok dumps=0\n"
+        wire.files["/tmp_bt/prism/hb.bin"] = hb_raw
+        wire.files["/tmp_bt/prism/freeze_report.txt"] = b"PRISM_FREEZE_REPORT v1\nreason=ui_stall\n"
+        real_ptp_cls = prism_link.PtpLinkSession
+        buf3 = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", side_effect=lambda **_kw: real_ptp_cls(wire=wire)),
+            contextlib.redirect_stdout(buf3),
+        ):
+            rc_st = prism_link.main(["--ptp", "--json", "watchd", "status"])
+        self.assertEqual(rc_st, 0)
+        st_out = json.loads(buf3.getvalue())
+        self.assertTrue(st_out["running"])
+        self.assertEqual(st_out["watchd_pid"], 923)
+        self.assertEqual(st_out["heartbeat"]["ui_hb_seq"], 11)
+        self.assertTrue(st_out["freeze_report_present"])
+
+        buf4 = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", side_effect=lambda **_kw: real_ptp_cls(wire=wire)),
+            contextlib.redirect_stdout(buf4),
+        ):
+            rc_rep = prism_link.main(["--ptp", "--json", "watchd", "report"])
+        self.assertEqual(rc_rep, 0)
+        self.assertIn("PRISM_FREEZE_REPORT v1", json.loads(buf4.getvalue())["text"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

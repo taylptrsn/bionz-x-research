@@ -57,7 +57,7 @@ _TARGET_HOOK = struct.Struct("<24sIBBH16s16s")
 _TARGET_WORD = struct.Struct("<I24sI")
 _EXCL_TRAILER = struct.Struct("<IB3xI")
 
-_SAFE_MOD_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.mod$")
+_SAFE_MOD_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:mod|MOD)$")
 
 
 class SmodError(ValueError):

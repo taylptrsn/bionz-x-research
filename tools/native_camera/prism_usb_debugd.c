@@ -476,7 +476,10 @@ static int is_idle_wchan(const char *wc) {
         str_eq(wc, "pipe_wait") ||
         str_eq(wc, "do_select") ||
         str_eq(wc, "sigsuspend") ||
-        str_eq(wc, "rt_sigtimedwait")) return 1;
+        str_eq(wc, "rt_sigtimedwait") ||
+        str_eq(wc, "osal_rcv_msg_tmo") ||
+        str_eq(wc, "__k_4u_wait_cb") ||
+        str_eq(wc, "utimer_res_sleep")) return 1;
     return 0;
 }
 

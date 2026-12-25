@@ -344,7 +344,10 @@ static int is_idle_wchan(const char *wc) {
            seq_str(wc, "pipe_wait") ||
            seq_str(wc, "do_select") ||
            seq_str(wc, "sigsuspend") ||
-           seq_str(wc, "rt_sigtimedwait");
+           seq_str(wc, "rt_sigtimedwait") ||
+           seq_str(wc, "osal_rcv_msg_tmo") ||
+           seq_str(wc, "__k_4u_wait_cb") ||
+           seq_str(wc, "utimer_res_sleep");
 }
 
 static char parse_stat_state(const char *stat_line) {
@@ -442,6 +445,7 @@ static uint32_t append_uipc_highlights(char *dst, uint32_t pos, uint32_t cap) {
 
 static void record_one_thread(char *dst, uint32_t *pos, uint32_t cap,
                               const char *tdir, const char *tid_name,
+                              uint32_t ui_tid, uint32_t helper_tid,
                               uint32_t *total_out, uint32_t *stuck_out) {
     char base[96], path[112], comm[48], stat_buf[192], wchan[64];
     uint32_t bp = 0u;
@@ -451,6 +455,9 @@ static void record_one_thread(char *dst, uint32_t *pos, uint32_t cap,
     base[bp] = 0;
 
     (*total_out)++;
+    uint32_t tid_num = parse_u32(tid_name);
+    int force_keep = (ui_tid && tid_num == ui_tid) || (helper_tid && tid_num == helper_tid);
+
     uint32_t pp = app_str(path, 0u, 111u, base);
     pp = app_str(path, pp, 111u, "/comm");
     path[pp] = 0;
@@ -470,7 +477,7 @@ static void record_one_thread(char *dst, uint32_t *pos, uint32_t cap,
     strip_nl(wchan);
     if (!wchan[0]) { wchan[0] = '0'; wchan[1] = 0; }
 
-    if (st == 'S' && is_idle_wchan(wchan)) return;
+    if (!force_keep && st == 'S' && is_idle_wchan(wchan)) return;
     (*stuck_out)++;
     if (*pos + 160u < cap) {
         *pos = app_str(dst, *pos, cap, tid_name);
@@ -480,11 +487,14 @@ static void record_one_thread(char *dst, uint32_t *pos, uint32_t cap,
         *pos = app_str(dst, *pos, cap, comm[0] ? comm : "?");
         *pos = app_ch(dst, *pos, cap, ' ');
         *pos = app_str(dst, *pos, cap, wchan);
+        if (ui_tid && tid_num == ui_tid) *pos = app_str(dst, *pos, cap, " [UI]");
+        else if (helper_tid && tid_num == helper_tid) *pos = app_str(dst, *pos, cap, " [HELPER]");
         *pos = app_ch(dst, *pos, cap, '\n');
     }
 }
 
-static uint32_t append_threads(char *dst, uint32_t pos, uint32_t cap, uint32_t im_pid) {
+static uint32_t append_threads(char *dst, uint32_t pos, uint32_t cap, uint32_t im_pid,
+                               uint32_t ui_tid, uint32_t helper_tid) {
     if (!im_pid) return app_str(dst, pos, cap, "(no im_pid)\n");
     char tdir[48];
     uint32_t tp = 0u;
@@ -500,7 +510,7 @@ static uint32_t append_threads(char *dst, uint32_t pos, uint32_t cap, uint32_t i
     struct dirent *de;
     while ((de = readdir(d))) {
         if (is_digits(de->d_name)) {
-            record_one_thread(dst, &pos, cap, tdir, de->d_name, &total, &stuck);
+            record_one_thread(dst, &pos, cap, tdir, de->d_name, ui_tid, helper_tid, &total, &stuck);
         }
     }
     closedir(d);
@@ -515,7 +525,7 @@ static uint32_t append_threads(char *dst, uint32_t pos, uint32_t cap, uint32_t i
             const struct linux_dirent64 *ent = (const struct linux_dirent64 *)(g_dirbuf + off);
             if (ent->d_reclen == 0u) break;
             if (is_digits(ent->d_name)) {
-                record_one_thread(dst, &pos, cap, tdir, ent->d_name, &total, &stuck);
+                record_one_thread(dst, &pos, cap, tdir, ent->d_name, ui_tid, helper_tid, &total, &stuck);
             }
             off += ent->d_reclen;
         }
@@ -573,7 +583,8 @@ static void write_freeze_report(const struct wd_ctx *c, const char *reason,
     p = app_str(g_report, p, cap, " sysrq_w=");
     p = app_u32(g_report, p, cap, (uint32_t)sr);
     p = app_str(g_report, p, cap, "\n\n=== THREADS (active/stuck) ===\n");
-    p = append_threads(g_report, p, cap, hb ? hb->pid : c->last_im_pid);
+    p = append_threads(g_report, p, cap, hb ? hb->pid : c->last_im_pid,
+                       hb ? hb->ui_tid : 0u, hb ? hb->helper_tid : 0u);
     p = app_str(g_report, p, cap, "\n=== OSAL UIPC ===\n");
     p = append_uipc_highlights(g_report, p, cap);
     p = app_str(g_report, p, cap, "\n=== DMM INFO ===\n");

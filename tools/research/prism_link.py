@@ -510,6 +510,67 @@ def _chunked_read_proc(
     return bytes(out)
 
 
+PL_HB_MAGIC = 0x42484C50  # "PLHB"
+PL_HB_STRUCT = struct.Struct("<8I")
+
+
+def _parse_hb_bin(data: bytes) -> dict[str, Any] | None:
+    """Decode a 32-byte ``PlHeartbeat`` record from ``/tmp_bt/prism/hb.bin``."""
+    if len(data) < PL_HB_STRUCT.size:
+        return None
+    magic, ver, pid, ui_tid, helper_tid, ui_hb, hl_hb, flags = PL_HB_STRUCT.unpack_from(data, 0)
+    if magic != PL_HB_MAGIC or ver != 1:
+        return None
+    return {
+        "version": ver,
+        "pid": pid,
+        "ui_tid": ui_tid,
+        "helper_tid": helper_tid,
+        "ui_hb_seq": ui_hb,
+        "helper_hb_seq": hl_hb,
+        "flags": flags,
+        "ml_ctrl_en": bool(flags & 1),
+        "suspending": bool(flags & 2),
+        "live_view": bool(flags & 4),
+    }
+
+
+def _emit_watchd_status(
+    *,
+    transport: str,
+    pid_txt: str | None,
+    status_txt: str | None,
+    hb_raw: bytes | None,
+    freeze_present: bool,
+    json_mode: bool = False,
+) -> int:
+    pid_val: int | None = None
+    if pid_txt:
+        try:
+            pid_val = int(pid_txt.strip().split()[0])
+        except Exception:
+            pid_val = None
+    hb = _parse_hb_bin(hb_raw) if hb_raw else None
+    running = pid_val is not None and pid_val > 0
+    obj: dict[str, Any] = {
+        "ok": True,
+        "transport": transport,
+        "running": running,
+        "watchd_pid": pid_val,
+        "watchd_status": status_txt.strip() if status_txt else None,
+        "heartbeat": hb,
+        "freeze_report_present": freeze_present,
+    }
+    if json_mode:
+        print(json.dumps(obj, indent=2))
+    else:
+        print(
+            f"WATCHD running={running} pid={pid_val} freeze_report={freeze_present} "
+            f"status={obj['watchd_status'] or '(none)'}"
+        )
+    return 0
+
+
 def _emit_proc_dump(
     data: bytes,
     *,
@@ -2854,6 +2915,12 @@ def main(argv: list[str] | None = None) -> int:
     p_tmon = _add_sub("tmonitor", help="Read /proc/tmonitor trace ring in 64 KiB chunks")
     p_tmon.add_argument("--tail", type=int, default=None, help="Show only the last N lines")
     p_tmon.add_argument("--out", type=Path, default=None, help="Write /proc/tmonitor dump to file")
+    p_wd = _add_sub("watchd", help="Manage or inspect the report-only prism_watchd freeze watchdog")
+    p_wd.add_argument("action", choices=["start", "status", "stop", "report"])
+    p_wd.add_argument("--thresh", type=int, default=15, help="Stall threshold seconds (5..300) for start")
+    p_wd.add_argument("--bin", dest="watchd_bin", type=Path, default=None, help="Optional local prism_watchd.elf to stage before start")
+    p_wd.add_argument("--sysrq", action="store_true", help="Enable opt-in /tmp_bt/prism/watchd.sysrq ('w' dump) on start")
+    p_wd.add_argument("--out", type=Path, default=None, help="Write freeze_report.txt to local file (report)")
     p_wgt = _add_sub("widget", help="Inspect a UI widget object by (grp, lay, wid)")
     p_wgt.add_argument("grp", type=int)
     p_wgt.add_argument("lay", type=int)
@@ -3122,6 +3189,61 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(txt_dm)
         return 0
+    if args.command == "watchd" and args.action in ("start", "stop"):
+        if args.action == "start" and not (5 <= args.thresh <= 300):
+            print("watchd --thresh must be between 5 and 300 seconds.", file=sys.stderr)
+            return 2
+        if args.action == "start" and args.watchd_bin is not None and not args.watchd_bin.is_file():
+            print(f"watchd binary not found: {args.watchd_bin}", file=sys.stderr)
+            return 2
+        if not args.no_auto_usb_switch:
+            _ensure_msc_mode(
+                args.msc_pid, start_debugger=True, quiet=args.quiet,
+                dbg_host=args.dbg_host, dbg_port=args.dbg_port, dbg_socket=args.dbg_socket,
+            )
+        from tools import camera_debugger
+
+        try:
+            with camera_debugger.connect(**dbg_kwargs) as dbg:
+                if args.action == "start":
+                    if args.watchd_bin is not None:
+                        dbg.push("/tmp_bt/prism_watchd.elf", args.watchd_bin.read_bytes())
+                    sysrq_cmd = "echo 1 > /tmp_bt/prism/watchd.sysrq; " if args.sysrq else "rm -f /tmp_bt/prism/watchd.sysrq; "
+                    launch = (
+                        f"chmod 755 /tmp_bt/prism_watchd.elf && {sysrq_cmd}"
+                        f"/tmp_bt/prism_watchd.elf {int(args.thresh)} </dev/null >/dev/null 2>&1 & "
+                        "sleep 2; echo PID=$(cat /tmp_bt/prism/watchd.pid 2>/dev/null); "
+                        "echo STATUS=$(cat /tmp_bt/prism/watchd.status 2>/dev/null)"
+                    )
+                    res = dbg.request(camera_debugger.OP_EXEC, launch.encode("ascii"))
+                    txt = res["payload"].decode("utf-8", errors="replace").strip()
+                    ok_w = res["status"] == 0 and "PID=" in txt
+                    if args.json:
+                        print(json.dumps({"ok": ok_w, "action": "start", "thresh_s": args.thresh, "sysrq": bool(args.sysrq), "output": txt}, indent=2))
+                    else:
+                        print(txt)
+                    return 0 if ok_w else 1
+                else:
+                    stop_cmd = (
+                        'PID=$(cat /tmp_bt/prism/watchd.pid 2>/dev/null); '
+                        '[ -n "$PID" ] && kill -TERM "$PID" 2>/dev/null; '
+                        'sleep 2; rm -f /tmp_bt/prism/watchd.sysrq; '
+                        'if [ -f /tmp_bt/prism/watchd.pid ]; then echo STILL_RUNNING; else echo STOPPED; fi'
+                    )
+                    res = dbg.request(camera_debugger.OP_EXEC, stop_cmd.encode("ascii"))
+                    txt = res["payload"].decode("utf-8", errors="replace").strip()
+                    ok_s = "STOPPED" in txt
+                    if args.json:
+                        print(json.dumps({"ok": ok_s, "action": "stop", "output": txt}, indent=2))
+                    else:
+                        print(txt)
+                    return 0 if ok_s else 1
+        except Exception as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "action": args.action, "error": f"{type(exc).__name__}: {exc}"}, indent=2))
+            else:
+                print(f"WATCHD_{args.action.upper()}_FAILED: {exc}", file=sys.stderr)
+            return 1
     if args.command in ("usb-state", "dbg-ping"):
         if not args.no_auto_usb_switch:
             _ensure_msc_mode(
@@ -4155,6 +4277,32 @@ def main(argv: list[str] | None = None) -> int:
                         scan_flags=(args.command == "klog"),
                         json_mode=args.json,
                     )
+                if args.command == "watchd":
+                    if args.action == "report":
+                        blob = _chunked_read_proc(sess_p.read_file, "/tmp_bt/prism/freeze_report.txt")
+                        return _emit_proc_dump(
+                            blob,
+                            source="/tmp_bt/prism/freeze_report.txt",
+                            out_path=args.out,
+                            json_mode=args.json,
+                        )
+                    def _ptp_try_read(path: str, n: int) -> bytes | None:
+                        try:
+                            return sess_p.read_file(path, 0, n)
+                        except Exception:
+                            return None
+                    pid_b = _ptp_try_read("/tmp_bt/prism/watchd.pid", 64)
+                    st_b = _ptp_try_read("/tmp_bt/prism/watchd.status", 512)
+                    hb_b = _ptp_try_read("/tmp_bt/prism/hb.bin", 64)
+                    fr_b = _ptp_try_read("/tmp_bt/prism/freeze_report.txt", 64)
+                    return _emit_watchd_status(
+                        transport="qemu" if args.qemu_socket is not None else "ptp",
+                        pid_txt=pid_b.decode("utf-8", errors="replace") if pid_b else None,
+                        status_txt=st_b.decode("utf-8", errors="replace") if st_b else None,
+                        hb_raw=hb_b,
+                        freeze_present=bool(fr_b),
+                        json_mode=args.json,
+                    )
                 if args.command == "widget":
                     return _emit_reply_or_err(sess_p.ui_cmd(f"widget {args.grp} {args.lay} {args.wid}", auto_menu=auto_menu), json_mode=args.json, quiet=args.quiet)
                 if args.command == "emit":
@@ -4679,6 +4827,41 @@ def main(argv: list[str] | None = None) -> int:
                     tail=args.tail,
                     out_path=args.out,
                     scan_flags=(args.command == "klog"),
+                    json_mode=args.json,
+                )
+            if args.command == "watchd":
+                def _sen_try_read(p: str, n: int) -> bytes | None:
+                    rep = _senser_cmd(sess, [f"read {p} 0 {n}"], wait_s=1.0)
+                    if not parse_cmd_reply(rep)[0]:
+                        return None
+                    st_r, buf = _senser_read_bytes(sess, PL_READ)
+                    return buf if st_r == 0 else None
+                if args.action == "report":
+                    def _s_rep(p: str, off: int, want: int) -> bytes:
+                        rep = _senser_cmd(sess, [f"read {p} {off} {want}"], wait_s=1.5)
+                        if not parse_cmd_reply(rep)[0]:
+                            raise RuntimeError(rep.strip())
+                        st_r, buf = _senser_read_bytes(sess, PL_READ)
+                        if st_r != 0:
+                            raise RuntimeError(f"read failed: 0x{st_r:08x}")
+                        return buf
+                    blob = _chunked_read_proc(_s_rep, "/tmp_bt/prism/freeze_report.txt")
+                    return _emit_proc_dump(
+                        blob,
+                        source="/tmp_bt/prism/freeze_report.txt",
+                        out_path=args.out,
+                        json_mode=args.json,
+                    )
+                pid_b = _sen_try_read("/tmp_bt/prism/watchd.pid", 64)
+                st_b = _sen_try_read("/tmp_bt/prism/watchd.status", 512)
+                hb_b = _sen_try_read("/tmp_bt/prism/hb.bin", 64)
+                fr_b = _sen_try_read("/tmp_bt/prism/freeze_report.txt", 64)
+                return _emit_watchd_status(
+                    transport="senser",
+                    pid_txt=pid_b.decode("utf-8", errors="replace") if pid_b else None,
+                    status_txt=st_b.decode("utf-8", errors="replace") if st_b else None,
+                    hb_raw=hb_b,
+                    freeze_present=bool(fr_b),
                     json_mode=args.json,
                 )
             if args.command == "widget":

@@ -128,14 +128,19 @@ int main(int argc, char **argv) {
             fake_root = td_p / "root"
             t1 = fake_root / "proc/162/task/101"
             t2 = fake_root / "proc/162/task/102"
+            t3 = fake_root / "proc/162/task/103"
             t1.mkdir(parents=True)
             t2.mkdir(parents=True)
+            t3.mkdir(parents=True)
             (t1 / "comm").write_text("idle_thr\n")
             (t1 / "stat").write_text("101 (idle_thr) S 1 1 1 0 -1 0 0 0 0 0 5 0 0 0\n")
             (t1 / "wchan").write_text("futex_wait_queue_me\n")
             (t2 / "comm").write_text("stuck_thr\n")
             (t2 / "stat").write_text("102 (stuck_thr) D 1 1 1 0 -1 0 0 0 0 0 77 0 0 0\n")
             (t2 / "wchan").write_text("vpool_alloc\n")
+            (t3 / "comm").write_text("osal_idle\n")
+            (t3 / "stat").write_text("103 (osal_idle) S 1 1 1 0 -1 0 0 0 0 0 9 0 0 0\n")
+            (t3 / "wchan").write_text("osal_rcv_msg_tmo\n")
 
             subprocess.run(
                 [
@@ -154,6 +159,7 @@ int main(int argc, char **argv) {
             self.assertIn("101 S 5 idle_thr futex_wait_queue_me", m1)
             self.assertIn("102 D 77 stuck_thr vpool_alloc", m1)
             self.assertNotIn("101 ", m2)
+            self.assertNotIn("103 ", m2)
             self.assertIn("102 D 77 stuck_thr vpool_alloc", m2)
 
     def test_watchd_host_state_machine_and_report(self) -> None:
@@ -223,6 +229,8 @@ int main(int argc, char **argv) {
                 "tmp_bt/prism",
                 "proc/162/task/101",
                 "proc/162/task/102",
+                "proc/162/task/103",
+                "proc/162/task/157",
                 "proc/osal",
                 "proc/udm",
                 "proc/sys/kernel/random",
@@ -238,6 +246,12 @@ int main(int argc, char **argv) {
             (fake_root / "proc/162/task/102/comm").write_text("vpool_thr\n")
             (fake_root / "proc/162/task/102/stat").write_text("102 (vpool_thr) D 1\n")
             (fake_root / "proc/162/task/102/wchan").write_text("vpool_alloc\n")
+            (fake_root / "proc/162/task/103/comm").write_text("uipc_idle\n")
+            (fake_root / "proc/162/task/103/stat").write_text("103 (uipc_idle) S 1\n")
+            (fake_root / "proc/162/task/103/wchan").write_text("__k_4u_wait_cb\n")
+            (fake_root / "proc/162/task/157/comm").write_text("Appframework\n")
+            (fake_root / "proc/162/task/157/stat").write_text("157 (Appframework) S 1\n")
+            (fake_root / "proc/162/task/157/wchan").write_text("osal_rcv_msg_tmo\n")
             (fake_root / "proc/osal/uipc").write_text(
                 "HEADER\nGMSGQ\n13A 1078 0\n13B 0 0\n01C 0 F=1 vblock\n"
             )
@@ -265,7 +279,9 @@ int main(int argc, char **argv) {
             self.assertIn("reason=ui_stall", rep)
             self.assertIn("sysrq_w=1", rep)
             self.assertIn("102 D vpool_thr vpool_alloc", rep)
+            self.assertIn("157 S Appframework osal_rcv_msg_tmo [UI]", rep)
             self.assertNotIn("101 S idle_thr", rep)
+            self.assertNotIn("103 S uipc_idle", rep)
             self.assertIn("13A 1078 0", rep)
             self.assertIn("01C 0 F=1 vblock", rep)
             self.assertIn("dmm_rule_line", rep)
