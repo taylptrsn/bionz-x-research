@@ -2581,7 +2581,22 @@ static void pl_helper_tick(PrismLinkState *st) {
         flush_shot_ppm(st);
     } else if (__atomic_load_n(&st->shot_state, __ATOMIC_ACQUIRE) == 1u) {
         uint32_t now_s = read_uptime_ms();
-        if (now_s - st->shot_armed_ms >= 5000u) {
+        if (now_s - st->shot_armed_ms >= 250u && st->shot_buf_va && st->osd_va &&
+            st->shot_bytes && st->shot_bytes <= st->shot_buf_cap) {
+            /* Static Menu screen: neither render_cb nor ppf_cb ticked for 250 ms.
+             * Re-validate /proc/self/maps and CAS shot_state 1->3 to copy safely. */
+            probe_maps_osd(st);
+            if (st->osd_va && (st->osd_src < 2u || osd_va_in_maps(st, st->osd_va, st->shot_bytes))) {
+                uint32_t exp = 1u;
+                if (__atomic_compare_exchange_n(&st->shot_state, &exp, 3u, 0,
+                                                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    pl_copy_shot_words(st, st->osd_va, st->shot_bytes, 0u, 0u, 0u);
+                    flush_shot_ppm(st);
+                }
+            }
+        }
+        if (__atomic_load_n(&st->shot_state, __ATOMIC_ACQUIRE) == 1u &&
+            now_s - st->shot_armed_ms >= 5000u) {
             __atomic_store_n(&st->shot_state, 0u, __ATOMIC_RELEASE);
             pl_sync_bus_subs(st);
             pl_res(st, PL_RC_ERR_IO, "shot_timeout");
