@@ -1716,23 +1716,23 @@ static void cmd_shot(PrismLinkState *st, uint32_t mode) {
             pl_res(st, PL_RC_ERR_RANGE, "shot_geom");
             return;
         }
-        /* Validate OSD backing mapping and pipe-probe readability before arming capture. */
-        uint32_t probe_w = 0u;
+        /* Validate OSD backing mapping; pipe-probe only normal RAM (osd_src==1),
+         * since Linux 3.0.27 pipe_write() returns EFAULT on /dev/stream VM_IO PFNMAP. */
         if (st->osd_src >= 2u) {
             if (!osd_va_in_maps(st, st->osd_va, bytes)) {
                 pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
                 return;
             }
-        } else if (!maps_allow_peek(st, st->osd_va, bytes <= PL_MAX_PEEK ? bytes : PL_MAX_PEEK)) {
-            pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
-            return;
-        }
-        if (!safe_read_u32(st, st->osd_va, &probe_w) ||
-            !safe_read_u32(st, st->osd_va + bytes - 4u, &probe_w)) {
-            st->osd_va = 0u;
-            st->osd_src = 0u;
-            pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
-            return;
+        } else {
+            uint32_t probe_w = 0u;
+            if (!maps_allow_peek(st, st->osd_va, bytes <= PL_MAX_PEEK ? bytes : PL_MAX_PEEK) ||
+                !safe_read_u32(st, st->osd_va, &probe_w) ||
+                !safe_read_u32(st, st->osd_va + bytes - 4u, &probe_w)) {
+                st->osd_va = 0u;
+                st->osd_src = 0u;
+                pl_res(st, PL_RC_ERR_RANGE, "shot_osd_stale");
+                return;
+            }
         }
         need_cap = (bytes + 0xfffu) & ~0xfffu;
     } else if (render_cap) {
