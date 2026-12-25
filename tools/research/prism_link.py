@@ -1179,8 +1179,106 @@ def validate_safe_rel_filename(name: str, *, suffixes: tuple[str, ...], max_len:
 _PLU0_MAX_BYTES = 65536
 _PTP_ONLY_COMMANDS = frozenset({
     "liveview", "composite", "shoot", "pull-latest", "snapshot-bundle",
-    "key", "key-seq", "wheel", "shell", "props", "prop-set",
+    "key", "key-seq", "menu-goto", "ntsc-pal-swap", "wheel", "shell", "props", "prop-set",
 })
+SONY_MENU_TABS: tuple[str, ...] = ("cam1", "cam2", "network", "playback", "setup", "mymenu", "mods")
+
+
+def detect_sony_menu_state(
+    blob: bytes,
+    *,
+    width: int = 640,
+    height: int = 480,
+    on_mods_tab: int = 0,
+) -> dict[str, Any]:
+    """Classify the active Sony 640x480 menu `(tab, page, row)` from a `PLSH` or raw RGBA8888 frame.
+
+    Uses fixed Sony OSD geometry verified on ILCE-7C FW 2.03 (zero OCR / Pillow dependency):
+    - Top tab bar: 7 equally spaced tab headers across 640 px (`y = 6..18`), active tab has high luminance.
+    - Row highlight: orange bar along `x = 22`, `y = 120..425` (`row = (y_mid - 125) // 50`, `0..5`).
+    - Page dots: 11 px opaque squares along `y = 450` (`x = 140..500`, 18 px pitch); the orange dot is active.
+    """
+    if len(blob) >= 16 and struct.unpack_from("<I", blob, 0)[0] == PL_SHOT_RAW_MAGIC:
+        width, height, rgba = decode_plsh_rgba4444(blob)
+    else:
+        rgba = blob
+    if width != 640 or height != 480 or len(rgba) < width * height * 4:
+        return {"in_menu": False, "tab": None, "tab_name": None, "page": None, "total_pages": 0, "row": None}
+
+    def _px(x: int, y: int) -> tuple[int, int, int, int]:
+        o = (y * 640 + x) * 4
+        return rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]
+
+    # Menu header bar at (30, 90) is opaque dark/black; LiveView is transparent.
+    hr, hg, hb, ha = _px(30, 90)
+    header_dark = ha > 200 and hr < 45 and hg < 45 and hb < 45
+
+    # Active orange row highlight at x = 22, y = 120..425.
+    orange_ys = [
+        y for y in range(120, 426)
+        if (lambda p: p[3] > 200 and p[0] > 140 and p[1] < 115 and p[2] < 45)(_px(22, y))
+    ]
+    row: int | None = None
+    if len(orange_ys) >= 10:
+        y_mid = (orange_ys[0] + orange_ys[-1]) // 2
+        row = max(0, min(5, (y_mid - 125) // 50))
+
+    # Page indicator dots along y = 450, x = 150..470 (clear of bottom-right help/MENU icons).
+    dots: list[tuple[int, bool]] = []
+    in_run = False
+    run_start = 0
+    run_orange = 0
+    for x in range(150, 471):
+        r, g, b, a = _px(x, 450)
+        is_dot = a > 200 and (r > 70 or g > 70 or b > 70)
+        if is_dot:
+            if not in_run:
+                in_run = True
+                run_start = x
+                run_orange = 0
+            if r > 150 and b < 55:
+                run_orange += 1
+        elif in_run:
+            if x - run_start >= 5:
+                dots.append(((run_start + x - 1) // 2, run_orange >= 3))
+            in_run = False
+    if in_run and (471 - run_start) >= 5:
+        dots.append(((run_start + 470) // 2, run_orange >= 3))
+
+    page: int | None = None
+    for idx, (_cx, is_org) in enumerate(dots, start=1):
+        if is_org:
+            page = idx
+            break
+
+    in_menu = bool(header_dark and (row is not None or bool(dots) or on_mods_tab))
+    if not in_menu:
+        return {"in_menu": False, "tab": None, "tab_name": None, "page": None, "total_pages": 0, "row": None}
+
+    if on_mods_tab:
+        tab = 6
+    else:
+        tab_xs = (45, 137, 228, 320, 411, 502, 594)
+        scores: list[int] = []
+        for tx in tab_xs:
+            tot = 0
+            for y in range(6, 18):
+                for x in range(tx - 15, tx + 15):
+                    r, g, b, a = _px(x, y)
+                    tot += (r + g + b) // 3 if a > 128 else 0
+            scores.append(tot // (12 * 30))
+        tab = max(range(len(scores)), key=lambda i: scores[i])
+        if scores[tab] < 50:
+            tab = 6 if (row is not None and not dots) else tab
+
+    return {
+        "in_menu": True,
+        "tab": tab,
+        "tab_name": SONY_MENU_TABS[tab] if 0 <= tab < len(SONY_MENU_TABS) else None,
+        "page": page,
+        "total_pages": len(dots),
+        "row": row,
+    }
 
 
 def parse_key_seq(spec: str) -> list[tuple[str, int, float]]:
@@ -2014,6 +2112,91 @@ class PtpLinkSession:
         self._set_prop_u8(PTP_MENU_CODE, 1)
         time.sleep(0.35)
 
+    def _find_filmsim_mod_idx(self) -> int | None:
+        """Return the loaded mod index of Film Simulations if currently ON, else None."""
+        try:
+            rep = self.ui_cmd("mods", auto_menu=False, wait_s=1.0, silent_wait_s=0.6)
+            if not parse_cmd_reply(rep)[0]:
+                return None
+            mods_obj = json.loads(self.read_channel(PL_CH_MODS).decode("utf-8", errors="replace"))
+            for m in mods_obj.get("mods") or []:
+                name = str(m.get("name", "")).lower()
+                if "film sim" in name and m.get("on"):
+                    return int(m["idx"])
+        except Exception:
+            return None
+        return None
+
+    def menu_goto(
+        self,
+        tab: str | int,
+        page: int,
+        *,
+        row: int | None = None,
+        delay_s: float = 0.30,
+        max_steps: int = 24,
+    ) -> dict[str, Any]:
+        """Deterministically home Sony's menu via `shot --buf` and navigate to `(tab, page, row)`."""
+        if isinstance(tab, int):
+            target_tab = tab
+        else:
+            t_low = tab.strip().lower()
+            if t_low not in SONY_MENU_TABS:
+                raise ValueError(f"unknown menu tab {tab!r}; expected one of {SONY_MENU_TABS}")
+            target_tab = SONY_MENU_TABS.index(t_low)
+        if page < 1:
+            raise ValueError("page must be >= 1")
+        if row is not None and not (0 <= row <= 5):
+            raise ValueError("row must be in 0..5")
+
+        def _snap_state() -> dict[str, Any]:
+            st_cur = self.get_status()
+            blob = self.capture_shot_buf(wait_s=2.0)
+            return detect_sony_menu_state(blob, on_mods_tab=int(st_cur.get("on_mods_tab", 0)))
+
+        state = _snap_state()
+        if not state["in_menu"]:
+            self.press_key("menu")
+            time.sleep(0.65)
+            state = _snap_state()
+            if not state["in_menu"]:
+                raise RuntimeError("failed to open Sony MENU (ensure Film Simulations is OFF or dial allows MENU)")
+
+        for _ in range(max_steps):
+            if not state["in_menu"]:
+                self.press_key("menu")
+                time.sleep(0.65)
+                state = _snap_state()
+                continue
+            cur_tab = state["tab"]
+            cur_page = state["page"]
+            cur_row = state["row"]
+            if cur_tab != target_tab:
+                fwd = (target_tab - (cur_tab or 0)) % len(SONY_MENU_TABS)
+                direction = "right" if fwd <= 3 else "left"
+                self.press_key(direction)
+                time.sleep(delay_s)
+                state = _snap_state()
+                continue
+            if cur_page is not None and cur_page != page:
+                direction = "right" if cur_page < page else "left"
+                self.press_key(direction)
+                time.sleep(delay_s)
+                state = _snap_state()
+                continue
+            if row is None or cur_row == row:
+                return state
+            if cur_row is None:
+                self.press_key("down")
+            else:
+                self.press_key("down" if cur_row < row else "up")
+            time.sleep(delay_s)
+            state = _snap_state()
+
+        raise RuntimeError(
+            f"menu_goto({SONY_MENU_TABS[target_tab]}, page={page}, row={row}) did not converge; last={state}"
+        )
+
     def ui_cmd(self, line: str, *, auto_menu: bool = True, wait_s: float = 1.0, silent_wait_s: float = 0.6) -> str:
         """Send a UI-thread command, waiting briefly for silent ui_dispatch drain before Menu fallback."""
         res = self.cmd([line], wait_s=wait_s)
@@ -2435,6 +2618,18 @@ def main(argv: list[str] | None = None) -> int:
     p_kseq.add_argument("spec", help="Comma/space-separated tokens: <key>, <key>:<count>, or wait:<seconds>")
     p_kseq.add_argument("--delay", type=float, default=0.25, help="Delay between keypresses in seconds (default: 0.25)")
     p_kseq.add_argument("--shot-after", type=Path, default=None, help="Capture OSD shot (--buf) to this path after the sequence")
+    p_mg = _add_sub("menu-goto", help="Deterministically home Sony MENU via shot --buf and navigate to <tab> <page> [--row N]")
+    p_mg.add_argument("tab", choices=SONY_MENU_TABS, help="Target top-level menu tab")
+    p_mg.add_argument("page", type=int, help="1-indexed page number within the tab (e.g. 2 for Setup2)")
+    p_mg.add_argument("--row", type=int, default=None, help="0-indexed row to highlight (0..5)")
+    p_mg.add_argument("--enter", action="store_true", help="Press Enter once the target row is verified")
+    p_mg.add_argument("--delay", type=float, default=0.30, help="Delay between navigation steps in seconds")
+    p_mg.add_argument("--keep-filmsim", action="store_true", help="Do not temporarily disable Film Simulations before opening MENU")
+    p_mg.add_argument("--shot-after", type=Path, default=None, help="Save final OSD screenshot to this path")
+    p_np = _add_sub("ntsc-pal-swap", help="Touchlessly home to Setup2 -> NTSC/PAL Selector, confirm reboot, and wait for reconnect")
+    p_np.add_argument("--no-wait-reboot", action="store_true", help="Return immediately after confirming reboot without waiting for USB reconnect")
+    p_np.add_argument("--timeout-s", type=float, default=45.0, help="USB reconnect timeout in seconds (default: 45)")
+    p_np.add_argument("--delay", type=float, default=0.30, help="Delay between menu navigation steps in seconds")
     p_wr = _add_sub("wait-reboot", help="Wait for camera USB disconnect (optional), re-enumeration, and Prism Link readiness")
     p_wr.add_argument("--mode", choices=("any", "ptp", "msc"), default="any", help="Expected USB mode after reconnect (default: any)")
     p_wr.add_argument("--expect-disconnect", action="store_true", help="Wait for USB disconnect first before polling for reconnect")
@@ -3059,6 +3254,69 @@ def main(argv: list[str] | None = None) -> int:
                         extra = f" shot={shot_info['saved']} ({shot_info['bytes']} B)" if shot_info else ""
                         print(f"KEY_SEQ_OK steps={len(ran)}{extra}")
                     return 0
+                if args.command == "menu-goto":
+                    fs_idx = None if args.keep_filmsim else sess_p._find_filmsim_mod_idx()
+                    if fs_idx is not None:
+                        sess_p.ui_cmd(f"mod-off {fs_idx}", auto_menu=False, wait_s=1.5)
+                    try:
+                        state_mg = sess_p.menu_goto(args.tab, args.page, row=args.row, delay_s=args.delay)
+                        if args.enter:
+                            sess_p.press_key("enter")
+                            time.sleep(0.6)
+                        shot_info_mg: dict[str, Any] | None = None
+                        if args.shot_after is not None:
+                            data_mg = sess_p.capture_shot_buf(wait_s=2.0)
+                            payload_mg, fmt_mg = save_shot_output(data_mg, args.shot_after, raw_ppm=False)
+                            shot_info_mg = {"saved": str(args.shot_after), "bytes": len(payload_mg), "format": fmt_mg}
+                    finally:
+                        if fs_idx is not None and not args.enter:
+                            try:
+                                sess_p.ui_cmd(f"mod-on {fs_idx}", auto_menu=False, wait_s=1.5)
+                            except Exception:
+                                pass
+                    if args.json:
+                        out_mg: dict[str, Any] = {"ok": True, "state": state_mg}
+                        if shot_info_mg is not None:
+                            out_mg["shot"] = shot_info_mg
+                        print(json.dumps(out_mg, indent=2))
+                    elif not args.quiet:
+                        print(f"MENU_GOTO_OK tab={state_mg['tab_name']} page={state_mg['page']}/{state_mg['total_pages']} row={state_mg['row']}")
+                    return 0
+                if args.command == "ntsc-pal-swap":
+                    fs_idx = sess_p._find_filmsim_mod_idx()
+                    if fs_idx is not None:
+                        sess_p.ui_cmd(f"mod-off {fs_idx}", auto_menu=False, wait_s=1.5)
+                    state_np = sess_p.menu_goto("setup", 2, row=3, delay_s=args.delay)
+                    sess_p.press_key("enter")
+                    time.sleep(0.8)
+                    # Confirm dialog opened (Setup2 menu row/dots replaced by modal prompt)
+                    dlg_blob = sess_p.capture_shot_buf(wait_s=2.0)
+                    dlg_st = detect_sony_menu_state(dlg_blob)
+                    if dlg_st["in_menu"] and dlg_st["tab_name"] == "setup" and dlg_st["page"] == 2:
+                        raise RuntimeError("NTSC/PAL Selector dialog did not open; aborting before confirm")
+                    sess_p.press_key("up")
+                    time.sleep(0.3)
+                    sess_p.press_key("enter")
+                    if args.no_wait_reboot:
+                        if args.json:
+                            print(json.dumps({"ok": True, "triggered": True, "from_state": state_np}, indent=2))
+                        else:
+                            print("NTSC_PAL_SWAP_TRIGGERED")
+                        return 0
+                    sess_p.close()
+                    res_np = wait_for_usb_reconnect(
+                        mode="ptp",
+                        expect_disconnect=True,
+                        timeout_s=args.timeout_s,
+                        probe_status=True,
+                    )
+                    if args.json:
+                        print(json.dumps({"ok": bool(res_np.get("ok")), "reconnect": res_np}, indent=2))
+                    elif res_np.get("ok"):
+                        print(f"NTSC_PAL_SWAP_OK pid={res_np.get('pid')} elapsed_s={res_np.get('elapsed_s')}")
+                    else:
+                        print(f"NTSC_PAL_SWAP_RECONNECT_FAILED error={res_np.get('error')}", file=sys.stderr)
+                    return 0 if res_np.get("ok") else 1
                 if args.command == "wheel":
                     rc = sess_p.turn_wheel(args.which, args.steps)
                     ok = rc == PTP_RC_OK

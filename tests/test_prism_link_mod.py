@@ -1504,6 +1504,92 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             self.assertTrue(any("usb pcremote apply" in c for c in senser_cmds))
             self.assertEqual(ptp_ui_cmds, ["reload PrismLink.mod"])
 
+    def test_menu_goto_and_detect_sony_menu_state(self) -> None:
+        from unittest import mock
+        from tools.research import prism_link
+
+        def _make_menu_rgba(tab: int, page: int, total_pages: int, row: int | None) -> bytes:
+            buf = bytearray(640 * 480 * 4)
+            # Dark menu header at (30, 90)
+            o_hdr = (90 * 640 + 30) * 4
+            buf[o_hdr : o_hdr + 4] = bytes([10, 10, 10, 255])
+            # Active tab highlight patch
+            tab_xs = (45, 137, 228, 320, 411, 502, 594)
+            tx = tab_xs[tab]
+            for y in range(6, 18):
+                for x in range(tx - 15, tx + 15):
+                    o = (y * 640 + x) * 4
+                    buf[o : o + 4] = bytes([110, 95, 85, 255])
+            # Orange row highlight at x=22
+            if row is not None:
+                y0 = 127 + row * 50
+                for y in range(y0, y0 + 30):
+                    o = (y * 640 + 22) * 4
+                    buf[o : o + 4] = bytes([200, 80, 10, 255])
+            # Page indicator dots at y=450
+            start_x = 320 - (total_pages * 18) // 2
+            for p_i in range(1, total_pages + 1):
+                x0 = start_x + (p_i - 1) * 18
+                col = bytes([220, 90, 10, 255]) if p_i == page else bytes([120, 120, 120, 255])
+                for x in range(x0, x0 + 10):
+                    o = (450 * 640 + x) * 4
+                    buf[o : o + 4] = col
+            return bytes(buf)
+
+        # 1. Verify classifier on Setup2 row 3, Playback2 row 0, MODS, and LiveView
+        st_s2 = prism_link.detect_sony_menu_state(_make_menu_rgba(4, 2, 7, 3))
+        self.assertEqual((st_s2["in_menu"], st_s2["tab_name"], st_s2["page"], st_s2["total_pages"], st_s2["row"]), (True, "setup", 2, 7, 3))
+        st_pb = prism_link.detect_sony_menu_state(_make_menu_rgba(3, 2, 3, 0))
+        self.assertEqual((st_pb["in_menu"], st_pb["tab_name"], st_pb["page"], st_pb["row"]), (True, "playback", 2, 0))
+        st_mods = prism_link.detect_sony_menu_state(_make_menu_rgba(6, 1, 1, 0), on_mods_tab=1)
+        self.assertEqual((st_mods["in_menu"], st_mods["tab_name"]), (True, "mods"))
+        st_lv = prism_link.detect_sony_menu_state(bytes(640 * 480 * 4))
+        self.assertFalse(st_lv["in_menu"])
+
+        # 2. Verify PtpLinkSession.menu_goto homes from MODS -> Setup2 row 3 cleanly
+        sess = object.__new__(prism_link.PtpLinkSession)
+        nav_state = {"in_menu": False, "tab": 6, "page": 1, "total_pages": 1, "row": 0}
+        keys_sent: list[str] = []
+
+        def fake_status() -> dict[str, int]:
+            return {"on_mods_tab": 1 if (nav_state["in_menu"] and nav_state["tab"] == 6) else 0}
+
+        def fake_shot(wait_s: float = 2.0) -> bytes:
+            if not nav_state["in_menu"]:
+                return bytes(640 * 480 * 4)
+            return _make_menu_rgba(nav_state["tab"], nav_state["page"], nav_state["total_pages"], nav_state["row"])
+
+        def fake_press(name: str, count: int = 1, delay_s: float = 0.15) -> int:
+            keys_sent.append(name)
+            if name == "menu":
+                nav_state["in_menu"] = not nav_state["in_menu"]
+            elif name == "left":
+                nav_state["tab"] = (nav_state["tab"] - 1) % 7
+                nav_state["total_pages"] = 7 if nav_state["tab"] == 4 else 1
+                nav_state["page"] = 1
+                nav_state["row"] = 0
+            elif name == "right":
+                if nav_state["page"] < nav_state["total_pages"]:
+                    nav_state["page"] += 1
+                else:
+                    nav_state["tab"] = (nav_state["tab"] + 1) % 7
+                    nav_state["page"] = 1
+            elif name == "down":
+                nav_state["row"] = min(5, nav_state["row"] + 1)
+            elif name == "up":
+                nav_state["row"] = max(0, nav_state["row"] - 1)
+            return prism_link.PTP_RC_OK
+
+        sess.get_status = fake_status  # type: ignore[method-assign]
+        sess.capture_shot_buf = fake_shot  # type: ignore[method-assign]
+        sess.press_key = fake_press  # type: ignore[method-assign]
+
+        with mock.patch.object(prism_link.time, "sleep", lambda _s: None):
+            final = sess.menu_goto("setup", 2, row=3, delay_s=0.0)
+        self.assertEqual((final["tab_name"], final["page"], final["row"]), ("setup", 2, 3))
+        # Shortest wrap from MODS (6) -> Setup (4) is left x2, then right to page 2, then down x3
+        self.assertEqual(keys_sent, ["menu", "left", "left", "right", "down", "down", "down"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
