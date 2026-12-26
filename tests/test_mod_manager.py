@@ -2651,8 +2651,14 @@ class TestIlce7cTargets(unittest.TestCase):
             self.assertTrue(by_id_203["mods_tab_look"]["default_enabled"])
             for fuji_id in ("film_simulations", "film_post"):
                 self.assertTrue(by_id_203[fuji_id]["flagship"])
-                self.assertFalse(by_id_203[fuji_id]["device_tested"])
                 self.assertEqual(by_id_203[fuji_id]["author"], "taylptrsn")
+            self.assertTrue(by_id_203["film_simulations"]["device_tested"])
+            self.assertFalse(by_id_203["film_post"]["device_tested"])
+            self.assertIn("6K Tier C", by_id_203["open_gate"]["target_note"])
+            self.assertTrue(by_id_203["cine422"]["device_tested"])
+            self.assertTrue(by_id_203["arrivederci"]["device_tested"])
+            self.assertIn("B6/B8", by_id_203["arrivederci"]["target_note"])
+            self.assertIn("E2600016", by_id_203["wifisync"]["target_note"])
 
     def test_validate_and_resolve_mlv2_build_for_a7c_targets(self) -> None:
         for tid in ("ilce_7c", "ilce_7c_203"):

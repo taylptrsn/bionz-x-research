@@ -26,6 +26,14 @@ wsl.exe --exec bash mods/cine422/build_wsl.sh artifacts/tests/cine422-8257 -DTAR
 bash mods/cine422/build_macos.sh artifacts/tests/cine422-8257 -DTARGET_ILCE6400_8257=1
 ```
 
+## ILCE-7C FW 2.03 build (`ilce_7c_203/Cine422.mod`)
+
+Hardware-verified on physical `ILCE-7C` FW 2.03 (`av-cam.bin` `0c77df57...`, `taylptrsn`, [E2600010](../../docs/evidence/2600010-ilce-7c-203-cine422-bitrate-slog3-movienr-physical.md), [E2600016](../../docs/evidence/2600016-ilce-7c-203-cine422-200m-arrivederci-b8-wifisync-5ghz-and-catalog-hygiene.md); `ILCE-6400` / other bodies untested for the `mode == 1` clamp lift):
+
+- `mode == 1` (`4K 10b 422 I`) clamp lifted from `100M` to `<= 200M` (`tier > 2 ? 2 : tier`); `mode == 2` (`4K 8b 422`) remains capped at `100M`.
+- Live `phys-peek` verified `cfg=12211` patched `row0` (`0x03EA59A8`) to `M=1, N=1`, `High 4:2:2 (122) L5.1 10-bit`, `0x002E40D1` (`200 Mbps`), and restored stock `0x00172068` (`M=3, N=15`) on `OFF`.
+- Recorded `C0038.MP4` verified via `mp4_verify`: `1920x1080 | High 4:2:2 L5.1 10-bit 4:2:2 | gop=60 | 4.004s 240f (59.94 fps, const=True) | 100.58 Mbps` (camera File Format was set to `1080p60`; 4K-dial `200 Mbps` All-Intra `.MP4` recording proof remains open).
+
 ## ILCE-7M3 FW 4.04 build (`ilce_7m3/Cine422.mod`)
 
 Same mod built with `--target ilce_7m3` for `av-cam.bin` `e1b0f84e...` (`ORIL_DATA_VA = 0x64696C80`,

@@ -113,6 +113,10 @@ words differ), so the content compare would accept it. The unproven part is an o
 8.2.5.7, and `COLOR_PA` stays unset (no B8 write) until one is recorded. `GAMMA_ARRI` and
 `COLOR_ARRI` are the look itself, not build data. Use the default build on the captured image.
 
+### ILCE-7C FW 2.03 package (Gamma + IMX410 `B6`/`B8` ARRI Classic color matrix)
+
+`build_v3_macos.sh NEW_DIR --from-v5-mod --target ilce_7c_203` (`--a7c-203 --no-sabin --no-refadr`, `taylptrsn`) builds [`mods/ilce_7c_203/Arrivederci.mod`](../../ilce_7c_203/Arrivederci.mod) (`2,164 B`, SHA-256 `73e47a5f3849cbf5e331549b5d8882d0c3a190ffc7e279eae51301377b043cc4`). Swaps S-Log3 `u32[96]` EC gamma (`0x03EBF190`) and the IMX410 ARRI Classic Q10 matrix at both `B6` (`0x044DFC4A`, live relax target) and `B8` (`0x044DFC6E`) from stock `(1229, -50, -155, -17, 1060, -19, 35, -209, 1198)` to `(1800, -491, -285, -185, 1412, -203, 2, -321, 1343)`. Verified in Unicorn (`6/6`) and on physical `ILCE-7C` FW 2.03 (`ILCE-7C FW 2.03 only; ILCE-6400 / other bodies untested`, [E2600016](../../../docs/evidence/2600016-ilce-7c-203-cine422-200m-arrivederci-b8-wifisync-5ghz-and-catalog-hygiene.md)): ON `gamma=w color=w sabin=n lut3d=n`, OFF `gamma=w color=w sabin=n lut3d=n` with 100% byte-exact restore of `GAMMA`, `B6`, and `B8`. Turn `Arrivederci` **OFF before power-off** so `/setting/Backup.bin` does not persist the `B6`/`B8` matrix across restarts.
+
 ### ILCE-6400 8.2.5.7 package (tone curve only)
 
 `build_v3_wsl.sh NEW_DIR --from-v5-mod --target ilce_6400_8257` builds

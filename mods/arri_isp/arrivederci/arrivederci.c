@@ -52,6 +52,8 @@
 #elif defined(TARGET_A7C_203)
 #define GAMMA_PA      0x03ebf190u
 #define GAMMA_ELEM_SZ 4
+#define COLOR_PA      0x044dfc6eu /* B8 (S-Gamut3.Cine, 9 int16 Q10; verified live on ILCE-7C 2.03) */
+#define COLOR_B6_PA   0x044dfc4au /* B6 (S-Gamut3.Cine live relax target, 9 int16 Q10; verified live) */
 #define ARRI_NO_SABIN 1
 #elif defined(TARGET_ILCE7RM4A_113)
 /* ILCE-7RM4A 1.13 (av-cam.bin 44e0c17b...): EC record 31 at VA 0x63eb41fc, the only record behind
@@ -276,6 +278,12 @@ void arri_life(int on) {
 #ifdef COLOR_PA
     char c = on ? swap(COLOR_PA, 2, 9, COLOR_STOCK, legacy, COLOR_ARRI)
                 : swap(COLOR_PA, 2, 9, COLOR_ARRI, legacy, COLOR_STOCK);
+#ifdef COLOR_B6_PA
+    char c_b6 = on ? swap(COLOR_B6_PA, 2, 9, COLOR_STOCK, legacy, COLOR_ARRI)
+                   : swap(COLOR_B6_PA, 2, 9, COLOR_ARRI, legacy, COLOR_STOCK);
+    if (c_b6 != 'w' && c_b6 != 'a' && c_b6 != 'l') c = c_b6;
+    else if (c == 'a' && (c_b6 == 'w' || c_b6 == 'l')) c = c_b6;
+#endif
 #ifdef COLOR_HAS_WB
     const int16_t *wb_legacy =
 #ifdef COLOR_HAS_LEGACY

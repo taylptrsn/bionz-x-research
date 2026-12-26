@@ -3,7 +3,7 @@
  * All-in-one RAM-only cinema video mod for ILCE-6400 (2.00, av-cam.bin dd8f8d0c...):
  *   1. Video Mode (cfg[0]):
  *        0 = 4K 10b 420   (High 10 L5.1 10-bit 4:2:0, PredMode=1, EbcMode=(4,6), <= 240M)
- *        1 = 4K 10b 422 I (High 4:2:2 L5.1 10-bit 4:2:2, PredMode=0 All-Intra, EbcMode=(6,6), capped at 100M)
+ *        1 = 4K 10b 422 I (High 4:2:2 L5.1 10-bit 4:2:2, PredMode=0 All-Intra, EbcMode=(6,6), <= 200M)
  *        2 = 4K 8b 422    (High 4:2:2 L5.1 8-bit 4:2:2, PredMode=1, EbcMode=(5,7), capped at 100M)
  *        3 = 6K-1080 10b  (6K-oversampled -> 1080p 10-bit 4:2:2, APL0 bypass -> 0x2d9, PredMode=3, EbcMode=(4,6))
  *        4 = Stock 420    (stock 8-bit 4:2:0)
@@ -751,7 +751,10 @@ static int apply_video(long fd, int on, uint8_t mode, uint8_t tier, uint8_t gop)
         want_hd_10b = (on && mode < 3u);
         k4_all_i = (on && mode == 1u);
         k4_no_b = (on && (mode == 0u || mode == 2u));
-        use_tier = !on ? 0u : (mode == 1u || mode == 2u) ? 0u : (tier < 4u ? tier : 0u);
+        use_tier = !on ? 0u
+                 : (mode == 1u) ? (tier > 2u ? 2u : tier)
+                 : (mode == 2u) ? 0u
+                 : (tier < 4u ? tier : 0u);
         prof_4k = (!on || mode >= 4u) ? PROF_4K_STK
                 : (mode == 0u)        ? PROF_4K_10B_420
                 : (mode == 1u)        ? PROF_4K_10B_422_I
@@ -765,7 +768,10 @@ static int apply_video(long fd, int on, uint8_t mode, uint8_t tier, uint8_t gop)
         want_6k1080 = (on && mode == 3u);
         k4_all_i = (on && mode == 1u);
         k4_no_b = (on && (mode == 0u || mode == 2u));
-        use_tier = !on ? 0u : (mode == 1u || mode == 2u) ? 0u : (tier < 4u ? tier : 0u);
+        use_tier = !on ? 0u
+                 : (mode == 1u) ? (tier > 2u ? 2u : tier)
+                 : (mode == 2u) ? 0u
+                 : (tier < 4u ? tier : 0u);
         prof_4k = (!on || mode >= 4u) ? PROF_4K_STK
                 : (mode == 0u)        ? PROF_4K_10B_420
                 : (mode == 1u)        ? PROF_4K_10B_422_I
@@ -806,7 +812,8 @@ static int apply_video(long fd, int on, uint8_t mode, uint8_t tier, uint8_t gop)
     int k4_all_i = (on && mode == 1u);
     int k4_no_b = (on && (mode == 0u || mode == 2u));
     uint8_t use_tier = !on ? 0u
-                     : (mode == 1u || mode == 2u) ? 0u
+                     : (mode == 1u) ? (tier > 2u ? 2u : tier)
+                     : (mode == 2u) ? 0u
                      : (tier < 4u ? tier : 0u);
     uint8_t use_gop = on ? (gop < 3u ? gop : 0u) : 2u;
     const uint8_t *prof_4k = (!on || mode >= 3u) ? PROF_4K_STK
@@ -823,7 +830,8 @@ static int apply_video(long fd, int on, uint8_t mode, uint8_t tier, uint8_t gop)
     int k4_all_i = (on && mode == 1u);
     int k4_no_b = (on && (mode == 0u || mode == 2u));
     uint8_t use_tier = !on ? 0u
-                     : (mode == 1u || mode == 2u) ? 0u
+                     : (mode == 1u) ? (tier > 2u ? 2u : tier)
+                     : (mode == 2u) ? 0u
                      : (tier < 4u ? tier : 0u);
     uint8_t use_gop = on ? (gop < 3u ? gop : 0u) : 2u;
     const uint8_t *prof_4k = (!on || mode >= 4u) ? PROF_4K_STK

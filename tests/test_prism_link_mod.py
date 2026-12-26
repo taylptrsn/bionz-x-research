@@ -2338,6 +2338,57 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         self.assertEqual(wboots[1]["flags"], ["WARMBOOT"])
         self.assertTrue(wboots[1]["kept_previous_buffer"])
 
+    def test_usb_wifi_active_and_dbg_no_msc_guards(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+        from unittest import mock
+        from tools.research import prism_link
+
+        # 1. Hints exist for both on-camera guard tokens
+        self.assertIn("usb_wifi_active", prism_link.FIRMWARE_ERROR_HINTS)
+        self.assertIn("dbg_no_msc", prism_link.FIRMWARE_ERROR_HINTS)
+
+        # 2. On-camera binary embeds both guard tokens
+        mod_bytes = (PROJECT_ROOT / "mods/ilce_7c_203/PrismLink.mod").read_bytes()
+        self.assertIn(b"usb_wifi_active", mod_bytes)
+        self.assertIn(b"dbg_no_msc", mod_bytes)
+
+        # 3. Host-side usb msc --apply refuses when WiFiSync is ON (unless --force)
+        class _FakePtpWifi:
+            def __init__(self, pid=None, wire=None) -> None:
+                self.cmds: list[str] = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def ui_cmd(self, line: str, auto_menu: bool = False, wait_s: float = 1.0, silent_wait_s: float = 0.6) -> str:
+                return "1 OK mods"
+
+            def read_channel(self, ch: int) -> bytes:
+                assert ch == prism_link.PL_CH_MODS
+                return json.dumps({"mods": [{"idx": 15, "name": "WiFiSync", "on": True}]}).encode("utf-8")
+
+            def cmd(self, lines: list[str], wait_s: float = 1.5) -> str:
+                self.cmds.append(lines[0])
+                return "1 OK usb_apply_started"
+
+            def close(self) -> None:
+                pass
+
+        fake = _FakePtpWifi()
+        err = io.StringIO()
+        with (
+            mock.patch.object(prism_link, "PtpLinkSession", return_value=fake),
+            redirect_stderr(err),
+        ):
+            rc = prism_link.main(["--ptp", "usb", "msc", "--apply"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(fake.cmds, [])
+        self.assertIn("WiFiSync is ON", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

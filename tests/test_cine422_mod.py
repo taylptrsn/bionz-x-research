@@ -356,7 +356,7 @@ class TestCine422Mod(unittest.TestCase):
         self.assertEqual(m.read_avcam_u32(CS_PTR_NR_PA), BK_LIVE_NTSC_PA + 0x60000000)
 
         # 2. Switch via submenu: 4K 10b 422 I (mode=1, PredMode=0, EbcMode=(6,6), All-Intra)
-        #    with tier=3 (240M requested) -> capped at 100M (0x00172068), MN=0x00010001, IDR=0x08000001
+        #    with tier=3 (240M requested) -> clamped to 200M (0x002E40D1), MN=0x00010001, IDR=0x08000001
         m.set_cfg(1, 3, 2, 0, 0)
         m.call(m.smod.cfg_off, 2)
         log_m1 = m.files["/tmp_bt/mods/cine422.log"].decode("ascii").splitlines()[-1]
@@ -364,9 +364,15 @@ class TestCine422Mod(unittest.TestCase):
         for r in range(6):
             self.assertEqual(m.read_avcam_bytes(0x03E36BD0 + r * 0x64 + 0x25, 6), b"\x7a\x33\x02\x01\x06\x06")
             self.assertEqual(m.read_avcam_bytes(0x03E3B570 + r * 0x28, 6), b"\x01\x02\x01\x00\x06\x06")
-        self.assertEqual(m.read_avcam_u32(0x03E36BD0 + 0x38), 0x00172068)  # capped at 100M
+        self.assertEqual(m.read_avcam_u32(0x03E36BD0 + 0x38), 0x002E40D1)  # clamped at 200M
         self.assertEqual(m.read_avcam_u32(0x03E36BD0 + 0x1C), 0x00010001)  # M=1, N=1 (All-Intra)
         self.assertEqual(m.read_avcam_u32(0x03E36BD0 + 0x20), 0x08000001)  # Nd=1, 8 slices
+        m.set_cfg(1, 0, 2, 0, 0)
+        m.call(m.smod.cfg_off, 2)
+        self.assertEqual(m.read_avcam_u32(0x03E36BD0 + 0x38), 0x00172068)  # 100M
+        m.set_cfg(1, 2, 2, 0, 0)
+        m.call(m.smod.cfg_off, 2)
+        self.assertEqual(m.read_avcam_u32(0x03E36BD0 + 0x38), 0x002E40D1)  # 200M
 
         # 3. Switch via submenu: 4K 8b 422 (mode=2) with 200M requested (tier=2) + GOP=Stock (2)
         #    -> caps bitrate at 100M (0x00172068), forces M=1 on 4K rows, keeps M=3 on HD rows
@@ -478,11 +484,17 @@ class TestCine422Mod8257(unittest.TestCase):
         self.assertEqual(m.read_avcam_bytes(NR_WORK_8257_PA, 6), b"\x00\x00\x00\x00\x00\x00")
         self.assertEqual(m.read_avcam_u32(CS_PTR_NR_8257_PA), BK_LIVE_NTSC_PA + 0x60000000)
 
-        # 2. Switch to 4K 10b 422 I (All-Intra, capped at 100M)
+        # 2. Switch to 4K 10b 422 I (All-Intra, clamped to <= 200M)
         m.set_cfg(1, 3, 2, 0, 0)
         m.call(m.smod.cfg_off, 2)
-        self.assertEqual(m.read_avcam_u32(0x03E24648 + 0x38), 0x00172068)
+        self.assertEqual(m.read_avcam_u32(0x03E24648 + 0x38), 0x002E40D1)
         self.assertEqual(m.read_avcam_u32(0x03E24648 + 0x1C), 0x00010001)
+        m.set_cfg(1, 0, 2, 0, 0)
+        m.call(m.smod.cfg_off, 2)
+        self.assertEqual(m.read_avcam_u32(0x03E24648 + 0x38), 0x00172068)
+        m.set_cfg(1, 2, 2, 0, 0)
+        m.call(m.smod.cfg_off, 2)
+        self.assertEqual(m.read_avcam_u32(0x03E24648 + 0x38), 0x002E40D1)
 
         # 3. Switch to 4K 8b 422 (capped at 100M, M=1 on 4K rows)
         m.set_cfg(2, 2, 2, 0, 0)
@@ -596,11 +608,17 @@ class TestCine422ModA7c203(unittest.TestCase):
         self.assertEqual(m.read_avcam_bytes(NR_WORK_A7C203_PA, 6), b"\x00\x00\x00\x00\x00\x00")
         self.assertEqual(m.read_avcam_u32(CS_PTR_NR_A7C203_PA), BK_LIVE_NTSC_A7C203_PA + 0x60000000)
 
-        # 2. Switch to 4K 10b 422 I (All-Intra, capped at 100M)
+        # 2. Switch to 4K 10b 422 I (All-Intra, clamped to <= 200M)
         m.set_cfg(1, 3, 2, 0, 0)
         m.call(m.smod.cfg_off, 2)
-        self.assertEqual(m.read_avcam_u32(0x03EA59A8 + 0x38), 0x00172068)
+        self.assertEqual(m.read_avcam_u32(0x03EA59A8 + 0x38), 0x002E40D1)
         self.assertEqual(m.read_avcam_u32(0x03EA59A8 + 0x1C), 0x00010001)
+        m.set_cfg(1, 0, 2, 0, 0)
+        m.call(m.smod.cfg_off, 2)
+        self.assertEqual(m.read_avcam_u32(0x03EA59A8 + 0x38), 0x00172068)
+        m.set_cfg(1, 2, 2, 0, 0)
+        m.call(m.smod.cfg_off, 2)
+        self.assertEqual(m.read_avcam_u32(0x03EA59A8 + 0x38), 0x002E40D1)
 
         # 3. Switch to 4K 8b 422 (capped at 100M, M=1 on 4K rows)
         m.set_cfg(2, 2, 2, 0, 0)

@@ -929,10 +929,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary="Switch 13 Fujifilm & Kodak film looks live in Photo & Movie Live View.",
         details=(
             "SMOD v2 + LVT1 Live Picker built for ILCE-7C FW 2.03 (E0833/E0834) with verified "
-            "IMX410 matrices and pa_to_va_va = 0x0649F221."
+            "IMX410 matrices and pa_to_va_va = 0x0649F221. Modal controls, cancel-revert, and "
+            "1080p60 MP4 color parity verified on physical ILCE-7C FW 2.03 (E0888/E2600015)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Offline-verified",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E0888/E2600015)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/FilmSimulations.mod",
             "mods/ilce_7c_203/FilmSimulations.mod",
@@ -947,11 +949,13 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="FilmPost.mod",
         summary="Real-time 35mm/16mm halation and Fuji-style film grain on recorded JPEGs.",
         details=(
-            "Universal SMOD v2 + TGT1 build covering ILCE-7C FW 2.03 (WriteStill+10 0x60794608, "
-            "Unicorn-verified, zero NEON)."
+            "Universal SMOD v2 + TGT1 ALIGN(8) build covering ILCE-7C FW 2.03 (WriteStill+10 "
+            "0x60794608, Unicorn-verified, zero NEON). Hot-push, submenu, and SD-save checks passed "
+            "on physical ILCE-7C FW 2.03 (E2600015), but the JPEG hook was not entered on that "
+            "capture path."
         ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Unicorn-verified",
+        target_note="ILCE-7C (FW 2.03) · Loader/menu verified (E2600015; JPEG hook not entered)",
         candidate_paths=(
             "bundled_mods/FilmPost.mod",
             "mods/film_sims/film_post_mod/FilmPost.mod",
@@ -965,10 +969,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="SLog3Ext.mod",
         summary="Extends S-Log3 Movie tone curve headroom in LIRO RAM.",
         details=(
-            "RAM-only SMOD v2 build for ILCE-7C FW 2.03 (SLOT63_PA = 0x04620B0C, u32[96], zero NEON)."
+            "RAM-only SMOD v2 build for ILCE-7C FW 2.03 (SLOT63_PA = 0x04620B0C, u32[96], zero NEON). "
+            "Verified on physical ILCE-7C FW 2.03 (E2600010)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Zero-NEON build",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600010)",
         candidate_paths=(
             "bundled_mods/SLog3Ext.mod",
             "mods/slog3_ext/SLog3Ext.mod",
@@ -982,10 +988,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="BitrateBoost.mod",
         summary="Raises XAVC S 4K (up to 240 Mbps) and HD (100 Mbps) recording bitrates.",
         details=(
-            "RAM-only SMOD v2 + SMNU build for ILCE-7C FW 2.03 (BB_ROW_BASE_PA = 0x03EA59A8, zero NEON)."
+            "RAM-only SMOD v2 + SMNU build for ILCE-7C FW 2.03 (BB_ROW_BASE_PA = 0x03EA59A8, zero NEON). "
+            "Verified on physical ILCE-7C FW 2.03 (E2600010)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Zero-NEON build",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600010)",
         candidate_paths=(
             "bundled_mods/BitrateBoost.mod",
             "mods/bitrate_boost/BitrateBoost.mod",
@@ -1021,10 +1029,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="ModsTabLook.mod",
         summary="Replaces the recycled tab 7 icon with a dedicated teal MODS icon.",
         details=(
-            "SMOD v2 + RLC1 auto-ON artwork mod for ILCE-7C FW 2.03 (libObj.so + 0x85321e)."
+            "SMOD v2 + RLC1 auto-ON artwork mod for ILCE-7C FW 2.03 (libObj.so + 0x85321e). "
+            "Cold-boot verified on physical ILCE-7C FW 2.03 (PR #26 / E2600016)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03)",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (PR #26)",
         default_enabled=True,
         candidate_paths=(
             "bundled_mods/ModsTabLook.mod",
@@ -1037,17 +1047,21 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         id="arrivederci",
         title="Arrivederci (ARRI Classic)",
         filename="Arrivederci.mod",
-        summary="Applies ARRI Classic S-Log3 EC tone curve in LIRO RAM.",
+        summary="Applies ARRI Classic S-Log3 EC tone curve and IMX410 B8/B6 color matrix in LIRO RAM.",
         details=(
-            "RAM-only SMOD v2 mod for ILCE-7C FW 2.03: patches S-Log3 u32[96] EC gamma at "
-            "0x03EBF190 in LIRO RAM without touching Backup.bin."
+            "RAM-only SMOD v2 mod for ILCE-7C FW 2.03 (E2600016): patches S-Log3 u32[96] EC gamma at "
+            "0x03EBF190 and the IMX410 ARRI Classic Q10 matrix at B6 (0x044DFC4A) and B8 (0x044DFC6E). "
+            "Verified ON (gamma=w color=w) and byte-exact OFF restore on physical ILCE-7C FW 2.03."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Gamma only",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (Gamma + B6/B8, E2600016)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/Arrivederci.mod",
             "mods/ilce_7c_203/Arrivederci.mod",
         ),
+        requires_ack=True,
+        warning="Turn Arrivederci OFF in MENU -> Mods before power-off (B6/B8 color matrix is saved in /setting/Backup.bin).",
     ),
     BuiltinModSpec(
         id="rear_lcd_60fps",
@@ -1055,10 +1069,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="RearLcd60fps.mod",
         summary="Selects the 60fps rear LCD refresh backup setting (Backup_read hook).",
         details=(
-            "SMOD v2 Backup_read hook port for ILCE-7C FW 2.03 (libbackup.so + 0x1204, Unicorn-verified)."
+            "SMOD v2 Backup_read hook port for ILCE-7C FW 2.03 (libbackup.so + 0x1204, Unicorn-verified). "
+            "Live hook install/remove passed cleanly on physical ILCE-7C FW 2.03 (E2600016); "
+            "0x01071489 override trigger remains pending Display Quality = High."
         ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Unicorn-verified",
+        target_note="ILCE-7C (FW 2.03) · Hook verified live (E2600016; override pending High)",
         candidate_paths=(
             "bundled_mods/RearLcd60fps.mod",
             "mods/rear_lcd_60fps/RearLcd60fps.mod",
@@ -1073,10 +1089,11 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary="60 FPS animated dark card UI & touch controls for the Mods tab (preserves Sony top tab bar).",
         details=(
             "SMOD v2 InfraInput::SendAttachEvent hook port for ILCE-7C FW 2.03 (libObj.so + 0x8c2490, "
-            "OSD 0x22AB2000/0x22B48000, Unicorn-verified)."
+            "OSD 0x22AB2000/0x22B48000, Unicorn-verified). Hot-push and ON/OFF lifecycle verified on "
+            "physical ILCE-7C FW 2.03 (E2600016); visual Tab-7 capture pending physical MENU."
         ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Unicorn-verified",
+        target_note="ILCE-7C (FW 2.03) · Hot-push & ON/OFF verified (E2600016)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/ModsUI.mod",
             "mods/ilce_7c_203/ModsUI.mod",
@@ -1089,11 +1106,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="MovieNR.mod",
         summary="Disables Movie Noise Reduction (CAMNRMOV) and optionally the 2nd NR block via /dev/mem.",
         details=(
-            "Hookless SMOD v2 + SMNU submenu mod for ILCE-7C FW 2.03 (E0839/E0840, Unicorn-verified "
-            "against live LIRO dump + Backup.bin; zero NEON). Turn OFF in MENU -> Mods before power-off."
+            "Hookless SMOD v2 + SMNU submenu mod for ILCE-7C FW 2.03 (E0839/E0840/E2600010, verified "
+            "on physical ILCE-7C FW 2.03; zero NEON). Turn OFF in MENU -> Mods before power-off."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Unicorn-verified",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600010)",
         candidate_paths=(
             "bundled_mods/MovieNR.mod",
             "mods/movie_nr/MovieNR.mod",
@@ -1108,14 +1126,17 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         id="cine422",
         title="Cine422 (4K 10-bit / 6K-1080p / DCV / NR)",
         filename="Cine422.mod",
-        summary="All-in-one cinema video suite: 4K 10b 4:2:0/4:2:2 All-I, 6K->1080p 10b, up to 240 Mbps, DCV Soft 50%, Movie NR Off.",
+        summary="All-in-one cinema video suite: 4K 10b 4:2:0/4:2:2 All-I (<= 200M), 6K->1080p 10b, up to 240 Mbps, DCV Soft 50%, Movie NR Off.",
         details=(
             "SMOD v2 + 5-row SMNU submenu mod for ILCE-7C FW 2.03 (av-cam.bin 0c77df57..., "
-            "Unicorn-verified): patches config_start_param_avc, create_ch, SSYC/APL0/IMOLA (6K-1080p), "
-            "DCV Soft 50% bind-mounts, and CAMNRMOV with CamShadow Backup-redirect guard."
+            "E2600010/E2600016): patches config_start_param_avc, create_ch, SSYC/APL0/IMOLA (6K-1080p), "
+            "DCV Soft 50% bind-mounts, and CAMNRMOV with CamShadow Backup-redirect guard. Mode 1 "
+            "(4K 10b 422 I) lifted to <= 200M (live row0 0x002E40D1 patch/restore + C0038.MP4 1080p60 "
+            "10-bit 4:2:2 @ 100.58 Mbps verified in E2600016; 4K-dial 200M All-Intra MP4 pending)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Unicorn-verified",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600010/E2600016)",
         candidate_paths=(
             "bundled_mods/Cine422.mod",
             "mods/cine422/Cine422.mod",
@@ -1124,8 +1145,8 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         ),
         requires_ack=True,
         warning=(
-            "ILCE-7C FW 2.03 Unicorn-verified (not yet tested on physical hardware). "
-            "Turn Cine422 OFF in MENU -> Mods before power-off."
+            "Turn Cine422 OFF in MENU -> Mods before power-off. 4K-dial 200 Mbps All-Intra MP4 "
+            "recording proof remains pending Movie File Format = XAVC S 4K."
         ),
         default_enabled=False,
     ),
@@ -1139,19 +1160,21 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         ),
         details=(
             "RAM-only SMOD v2 port for ILCE-7C FW 2.03 (ExcMgr libObj.so + 0x00c8bd80, "
-            "strobe gate + 0x00b4de34, DefInh::sm_refTbl + 0x00021e98, Unicorn-verified): bypasses ExcMgr "
+            "strobe gate + 0x00b4de34, DefInh::sm_refTbl + 0x00021e98): bypasses ExcMgr "
             "exclusion checks, clears 341 DefInh grey-out bits, and opens the libObj.so strobe-OFF gate. "
-            "Restores all DefInh bits and the strobe gate on OFF."
+            "Software unlock and clean restore verified on physical ILCE-7C FW 2.03 (E2600016: "
+            "inh=0x155, gate=w, 10 live ExcMgr bypasses out of 1,976 checks)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Unicorn-verified",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Software unlock verified (E2600016)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/SilentShutterUnlock.mod",
             "mods/ilce_7c_203/SilentShutterUnlock.mod",
         ),
         requires_ack=True,
         warning=(
-            "ILCE-7C FW 2.03 Unicorn-verified (not yet tested on physical hardware). "
+            "Physical hotshoe strobe firing remains untested on ILCE-7C FW 2.03. "
             "Do not load together with SilentFlashUnlock."
         ),
         default_enabled=False,
@@ -1192,29 +1215,38 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         title="WiFiSync (Auto 5 GHz Photo Transfer)",
         filename="WiFiSync.mod",
         summary=_WIFISYNC_SUMMARY,
-        details=_WIFISYNC_DETAILS,
+        details=(
+            _WIFISYNC_DETAILS
+            + " Physical ILCE-7C FW 2.03 (E2600016, allow_untested=1): 5 GHz ch 36/80 AP up "
+            "(ap_health 15, shadow_same 0, pin 7,5, DHCP listening, card_watcher 99 files). "
+            "OTA phone throughput and clean OFF log verification remain open."
+        ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Profile verified offline",
+        target_note="ILCE-7C (FW 2.03) · 5 GHz AP live with allow_untested=1 (E2600016)",
         candidate_paths=_WIFISYNC_PATHS,
         artifact_globs=_WIFISYNC_BUILD_GLOBS,
         requires_ack=True,
-        warning=_WIFISYNC_WARNING,
+        warning=(
+            _WIFISYNC_WARNING
+            + " Never switch USB to MSC while WiFiSync is ON (causes CUsbSvc::unregisterGadget "
+            "warm reboot; guarded in PrismLink E2600016)."
+        ),
         default_enabled=False,
     ),
     BuiltinModSpec(
         id="open_gate",
-        title="Open Gate 3:2 (Tier A 4K)",
+        title="Open Gate 3:2 (6K Tier C / 5.1K)",
         filename="OpenGate.mod",
-        summary="Records 4K video tagged with exact 3:2 DAR (3840x2560) and 3:2 LCD/EVF framing (no letterbox).",
+        summary="Records 6K/5.1K Open Gate 3:2 video tagged with exact 3:2 DAR (3840x2560) and 3:2 LCD/EVF framing.",
         details=(
-            "RAM-only SMOD v2 + RLC1 + 2-row SMNU build for ILCE-7C FW 2.03 (E1300005, "
-            "av-cam.bin 0c77df57..., libmpr.so 1ea528de...): 4 static sites (SyncRCCalc tbb[0] "
-            "and VphCalcPanelAutoAspectBars LCD/EVF/3:2 LCD) plus 1 libmpr.so tkhd hook. "
-            "Verified on live physical ILCE-7C FW 2.03 silicon (C0007.MP4: coded 3840x2160, "
-            "tkhd 3840x2560 = 1.5000 DAR, playback confirmed)."
+            "RAM-only SMOD v2 + RLC1 + 2-row SMNU build for ILCE-7C FW 2.03 (E1300007/E2600012, "
+            "av-cam.bin 0c77df57..., libmpr.so 1ea528de...): 4K 5.1K OpenGate, NTSC 6K 24p "
+            "(6000x4000), PAL 6K 25p (6000x3920), 50p/60p HD pass-through endurance, LCD/EVF 3:2 "
+            "framing, and live libmpr.so tkhd 3840x2560 DAR hook."
         ),
         status="verified",
-        target_note="ILCE-7C (FW 2.03) · Camera Verified (Tier A)",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (6K Tier C, E1300007/E2600012)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/OpenGate.mod",
             "mods/ilce_7c_203/OpenGate.mod",

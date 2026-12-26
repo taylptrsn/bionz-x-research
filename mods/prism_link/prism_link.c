@@ -2437,6 +2437,22 @@ static void usb_send_jack(PrismLinkState *st, uint32_t connect) {
     }
 }
 
+typedef struct {
+    int has_vbus;
+    int has_gadget;
+    int has_msc;
+    int has_wifi;
+} PlUsbModScan;
+
+static int cb_scan_usb_mods(const char *line, void *vctx) {
+    PlUsbModScan *s = (PlUsbModScan *)vctx;
+    if (pl_starts(line, "usb_buspwr ")) s->has_vbus = 1;
+    else if (pl_starts(line, "usbg_storage ")) { s->has_gadget = 1; s->has_msc = 1; }
+    else if (pl_starts(line, "usbg_stillimage ")) s->has_gadget = 1;
+    else if (pl_starts(line, "bcmdhd ")) s->has_wifi = 1;
+    return 0;
+}
+
 __attribute__((noinline))
 static void run_usb_apply(PrismLinkState *st, uint32_t req) {
     UsbGotTarget t;
@@ -2464,23 +2480,25 @@ static void run_usb_apply(PrismLinkState *st, uint32_t req) {
     usb_send_jack(st, 1u);        /* synthetic USB reconnect -> Bkup_Read re-eval */
     if (want_dbg && base == 2u) {
         flight_push(st, PL_FLT_USB_STEP, req, 5u);
-        pl_nanosleep(2u, 500000000u); /* let stock MSC 054C:0D29 bind before USB_REG */
-        cmd_debugger(st, 1);
+        pl_nanosleep(1u, 500000000u);
+        PlUsbModScan ms = { 0, 0, 0, 0 };
+        for (int wi = 0; wi < 16; wi++) {
+            ms.has_msc = 0;
+            for_each_line(st, "/proc/modules", cb_scan_usb_mods, &ms);
+            if (ms.has_msc) break;
+            pl_nanosleep(0u, 250000000u);
+        }
+        if (ms.has_msc) {
+            pl_nanosleep(0u, 500000000u); /* let stock MSC 054C:0D29 finish binding */
+            cmd_debugger(st, 1);
+        } else {
+            st->dbg_state = PL_DBG_ERR;
+            flight_push(st, PL_FLT_DBG, 1u, PL_DBG_ERR);
+            pl_res(st, PL_RC_ERR_BUSY, "dbg_no_msc");
+        }
     }
     flight_push(st, PL_FLT_USB_STEP, req, 6u);
     st->ui_need_status = 1u;
-}
-
-typedef struct {
-    int has_vbus;
-    int has_gadget;
-} PlUsbModScan;
-
-static int cb_scan_usb_mods(const char *line, void *vctx) {
-    PlUsbModScan *s = (PlUsbModScan *)vctx;
-    if (pl_starts(line, "usb_buspwr ")) s->has_vbus = 1;
-    else if (pl_starts(line, "usbg_stillimage ") || pl_starts(line, "usbg_storage ")) s->has_gadget = 1;
-    return 0;
 }
 
 /* ILCE-7C FW 2.03: WrapperSettingUtil::isPlaybackOpen() reads [GOT[0xb8a864]] & 0x200000f0. */
@@ -2557,7 +2575,7 @@ static void pl_boot_guard_step(PrismLinkState *st) {
     st->boot_guard_done = 1u;
 
     int pb_exited = pl_exit_playback_if_open(st);
-    PlUsbModScan ms = { 0, 0 };
+    PlUsbModScan ms = { 0, 0, 0, 0 };
     for_each_line(st, "/proc/modules", cb_scan_usb_mods, &ms);
 
     int want_pc = (pc_state == 2u);
@@ -2593,6 +2611,14 @@ static void cmd_usb(PrismLinkState *st, const char *mode, int apply) {
         st->usb_state = PL_USB_STOCK;
     } else {
         if (is_msc) ml_unlink("/tmp_bt/mlv2/usb_pc_remote");
+        if (apply && is_msc) {
+            PlUsbModScan ms = { 0, 0, 0, 0 };
+            for_each_line(st, "/proc/modules", cb_scan_usb_mods, &ms);
+            if (ms.has_wifi) {
+                pl_res(st, PL_RC_ERR_BUSY, "usb_wifi_active");
+                return;
+            }
+        }
         if (!usb_got_install(st)) {
             st->usb_state = PL_USB_UNSUPPORTED;
             pl_res(st, PL_RC_ERR_UNSUP, "usb_unsupported");

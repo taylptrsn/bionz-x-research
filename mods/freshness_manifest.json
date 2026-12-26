@@ -61,9 +61,9 @@
     },
     {
       "mod_path": "mods/cine422/Cine422.mod",
-      "mod_sha256": "16bc99839d16ca97ae7f32e4ba55640c00aecd0db79c4ae9f7a3a84d0d59d09b",
+      "mod_sha256": "7202bcbf818772f418a72d8ecddb5e71d17f9608b65581ffeb7e82eab11f8978",
       "sources": {
-        "mods/cine422/cine422.c": "537e31f613a0ffd422b2252e6a5b75002fd12c37469836a1969f9f20c2e11482",
+        "mods/cine422/cine422.c": "5f627726c2b7a99782dd804f3a5a20f94cc5d0c247d9f377a45e05e359622659",
         "mods/cine422/build_wsl.sh": "452d7466f488c2315dedf2169bdaade9abd4796337f0c95cfd7baefa5285586a"
       },
       "rebuild_cmd": "bash mods/cine422/build_wsl.sh <out> --target universal"
@@ -179,9 +179,9 @@
     },
     {
       "mod_path": "mods/prism_link/PrismLink.mod",
-      "mod_sha256": "8b1f43ae4c8333ed49f7fe390cfd81c4e6925c1706b24ebd51a6f2479c54030a",
+      "mod_sha256": "f7be26f90157d3cc3f0e2dc1cd113ba71ba7e235a597dc4e7350f474f77afcaa",
       "sources": {
-        "mods/prism_link/prism_link.c": "fb4ec9078e5c5443f0c027bdcd84247b18caecba34a6a2fb05bf01f4baadff91",
+        "mods/prism_link/prism_link.c": "30caaf63ca9f926ea447b768831002055d561c9f584d529bdb638cf02abcd6ae",
         "mods/prism_link/prism_link.h": "031aeceae4eb14c549a92bfe7423a9092f46f8f6a7336edfbf55f39842fedeef",
         "mods/prism_link/prism_link_hooks.S": "410c3b4fc73104c3168ccc7fe5b11b7c4c222c50e011d5435037cb1e7556d435",
         "mods/prism_link/build_macos.sh": "f716b7d954e8c9075da8825e141e71762ff2b4acd15cafc6bdf2fb9d41ee282b"
@@ -190,9 +190,9 @@
     },
     {
       "mod_path": "mods/ilce_7c_203/PrismLink.mod",
-      "mod_sha256": "8b1f43ae4c8333ed49f7fe390cfd81c4e6925c1706b24ebd51a6f2479c54030a",
+      "mod_sha256": "f7be26f90157d3cc3f0e2dc1cd113ba71ba7e235a597dc4e7350f474f77afcaa",
       "sources": {
-        "mods/prism_link/prism_link.c": "fb4ec9078e5c5443f0c027bdcd84247b18caecba34a6a2fb05bf01f4baadff91",
+        "mods/prism_link/prism_link.c": "30caaf63ca9f926ea447b768831002055d561c9f584d529bdb638cf02abcd6ae",
         "mods/prism_link/prism_link.h": "031aeceae4eb14c549a92bfe7423a9092f46f8f6a7336edfbf55f39842fedeef",
         "mods/prism_link/prism_link_hooks.S": "410c3b4fc73104c3168ccc7fe5b11b7c4c222c50e011d5435037cb1e7556d435",
         "mods/prism_link/build_macos.sh": "f716b7d954e8c9075da8825e141e71762ff2b4acd15cafc6bdf2fb9d41ee282b"

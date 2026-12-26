@@ -30,23 +30,29 @@ def arr(n):
 
 
 IS_A6400A = b"\xc4\x60\xe5\x03" in code
+IS_A7C_203 = b"\x90\xf1\xeb\x03" in code
 IS_A7M3 = "static const uint16_t GAMMA_STOCK" in hdr
 # The ILCE-6400 8.2.5.7 build is curve only: no B8, no sabin, no REFADR (build_v3_wsl.sh --target
 # ilce_6400_8257), the only u32-gamma build whose data header embeds neither table. A wrong guess
 # fails loudly: the harness maps only the pages listed below.
-IS_A6400_8257 = not (IS_A6400A or IS_A7M3) and "REFADR_EMBEDDED" not in hdr and "SABIN_EMBEDDED" not in hdr
+IS_A6400_8257 = not (IS_A6400A or IS_A7C_203 or IS_A7M3) and "REFADR_EMBEDDED" not in hdr and "SABIN_EMBEDDED" not in hdr
 gamma_fmt = "<96H" if IS_A7M3 else "<96I"
 gamma_bytes = 192 if IS_A7M3 else 384
 g_stock, g_arri = (struct.pack(gamma_fmt, *arr(n)) for n in ("GAMMA_STOCK", "GAMMA_ARRI"))
 g_old = struct.pack(gamma_fmt, *arr("GAMMA_LEGACY")) if "GAMMA_LEGACY" in hdr else g_arri
-c_stock, c_arri, c_old = (struct.pack("<9h", *arr(n)) for n in ("COLOR_STOCK", "COLOR_ARRI", "COLOR_LEGACY"))
+c_stock, c_arri = (struct.pack("<9h", *arr(n)) for n in ("COLOR_STOCK", "COLOR_ARRI"))
+c_old = struct.pack("<9h", *arr("COLOR_LEGACY")) if "COLOR_LEGACY" in hdr else None
 ref_embedded = "REFADR_EMBEDDED" in hdr
 r_stock = b"\x00" * 1215
 r_arri = bytes(arr("REFADR_ARRI")) if ref_embedded else r_stock
 cc_stock, cc_arri = b"\xff\xff", b"\x00\x00"
 GPAGE, CPAGE, CCPAGE, REFPAGE, STOP, BASE = 0x30000000, 0x30100000, 0x30200000, 0x30300000, 0x31000000, 0x40ab3000
+COLOR_B6_PA = None
 if IS_A6400A:
     GAMMA_PA, COLOR_PA, CC_TUNING_PA, REFADR0_PA = 0x03E560C4, 0x0444FDC8, 0x0444ED96, 0x044B191B
+elif IS_A7C_203:
+    GAMMA_PA, COLOR_PA, COLOR_B6_PA = 0x03EBF190, 0x044DFC6E, 0x044DFC4A
+    CC_TUNING_PA, REFADR0_PA = 0x0442D8B8, 0x04490025
 elif IS_A7M3:
     GAMMA_PA, COLOR_PA, CC_TUNING_PA, REFADR0_PA = 0x03E7D90C, 0x0444B1D4, 0x0442D8B8, 0x04490025
 elif IS_A6400_8257:
@@ -55,12 +61,13 @@ elif IS_A6400_8257:
 else:
     GAMMA_PA, COLOR_PA, CC_TUNING_PA, REFADR0_PA = 0x03E5363C, 0x0444B1D4, 0x0442D8B8, 0x04490025
 GOFF, COFF, CCOFF, REFOFF = GAMMA_PA & 0xFFF, COLOR_PA & 0xFFF, CC_TUNING_PA & 0xFFF, REFADR0_PA & 0xFFF
+B6OFF = (COLOR_B6_PA & 0xFFF) if COLOR_B6_PA is not None else None
 
 
 mapped = []
 
 
-def run(on, grec, centry, sabin_present=False, refentry=None, ccentry=None):
+def run(on, grec, centry, sabin_present=False, refentry=None, ccentry=None, b6entry=None):
     if refentry is None:
         refentry = r_stock if on else r_arri
     if ccentry is None:
@@ -74,6 +81,8 @@ def run(on, grec, centry, sabin_present=False, refentry=None, ccentry=None):
         m.mem_map(page, 0x1000)
         m.mem_write(page, b"\x5a" * 0x1000)
         m.mem_write(page + off, data)
+    if B6OFF is not None and b6entry is not None:
+        m.mem_write(CPAGE + B6OFF, b6entry)
     m.mem_map(0x20000000, 0x10000)
     m.mem_map(STOP, 0x1000)
     log, mounts, umounts, files, open_fds = [], [], [], {}, {}
@@ -131,9 +140,16 @@ def run(on, grec, centry, sabin_present=False, refentry=None, ccentry=None):
     gp, cp = bytes(m.mem_read(GPAGE, 0x1000)), bytes(m.mem_read(CPAGE, 0x1000))
     ccp, rfp = bytes(m.mem_read(CCPAGE, 0x1000)), bytes(m.mem_read(REFPAGE, 0x1000))
     assert gp[:GOFF] == b"\x5a" * GOFF and gp[GOFF + gamma_bytes:] == b"\x5a" * (0x1000 - GOFF - gamma_bytes)
-    assert cp[:COFF] == b"\x5a" * COFF and cp[COFF + 18:] == b"\x5a" * (0x1000 - COFF - 18)
+    if B6OFF is not None and b6entry is not None:
+        assert cp[:B6OFF] == b"\x5a" * B6OFF
+        assert cp[B6OFF + 18:COFF] == b"\x5a" * (COFF - B6OFF - 18)
+        assert cp[COFF + 18:] == b"\x5a" * (0x1000 - COFF - 18)
+    else:
+        assert cp[:COFF] == b"\x5a" * COFF and cp[COFF + 18:] == b"\x5a" * (0x1000 - COFF - 18)
     assert ccp[:CCOFF] == b"\x5a" * CCOFF and ccp[CCOFF + 2:] == b"\x5a" * (0x1000 - CCOFF - 2)
     assert rfp[:REFOFF] == b"\x5a" * REFOFF and rfp[REFOFF + 1215:] == b"\x5a" * (0x1000 - REFOFF - 1215)
+    if B6OFF is not None and b6entry is not None:
+        return gp[GOFF:GOFF + gamma_bytes], cp[COFF:COFF + 18], "".join(log).strip(), mounts, umounts, cp[B6OFF:B6OFF + 18]
     return gp[GOFF:GOFF + gamma_bytes], cp[COFF:COFF + 18], "".join(log).strip(), mounts, umounts, files
 
 
@@ -147,6 +163,26 @@ def case(label, on, grec, centry, want_g, want_c, want_log, sabin_present=False,
     return files
 
 
+if IS_A7C_203:
+    odd = bytearray(c_stock)
+    odd[0] ^= 1
+    for label, on, grec, b8, b6, want_g, want_b8, want_b6, log_g, log_c in (
+        ("ON from stock", 1, g_stock, c_stock, c_stock, g_arri, c_arri, c_arri, "w", "w"),
+        ("OFF from ARRI", 0, g_arri, c_arri, c_arri, g_stock, c_stock, c_stock, "w", "w"),
+        ("repeated ON", 1, g_arri, c_arri, c_arri, g_arri, c_arri, c_arri, "a", "a"),
+        ("repeated OFF", 0, g_stock, c_stock, c_stock, g_stock, c_stock, c_stock, "a", "a"),
+        ("foreign B8 untouched", 1, g_stock, bytes(odd), c_stock, g_arri, bytes(odd), c_arri, "w", "x"),
+        ("foreign B6 untouched", 1, g_stock, c_stock, bytes(odd), g_arri, c_arri, bytes(odd), "w", "x"),
+    ):
+        g, c8, line, mounts, umounts, c6 = run(on, grec, b8, b6entry=b6)
+        want_log = f"arrivederci on={on} gamma={log_g} color={log_c} sabin=n lut3d=n"
+        assert (g, c8, c6, line, len(mounts), len(umounts)) == (want_g, want_b8, want_b6, want_log, 0, 0), (
+            label, line, len(mounts), len(umounts)
+        )
+        assert mapped == [GAMMA_PA >> 12, COLOR_PA >> 12, COLOR_B6_PA >> 12], (label, [hex(x) for x in mapped])
+        print("  ok:", label, "->", line)
+    print("ALL ARRIVEDERCI ILCE-7C 2.03 CHECKS PASSED (base %#x)" % BASE)
+    sys.exit(0)
 assert on_off == off_off and c_arri not in (c_stock, c_old)
 odd = bytearray(c_stock)
 odd[0] ^= 1

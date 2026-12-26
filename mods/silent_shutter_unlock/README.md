@@ -26,6 +26,7 @@ Checks 5 Silent Shooting `FactorId`s (`0x0a83`, `0x0de2`, `0x114f`, `0x1296`, `0
   ([E0871](../../docs/evidence/0871-ilce-7m3-404-video-unlock-mods.md)). The [standalone log](../silent_flash_unlock/README.md)
   ends with verification pending. No separate camera receipt establishes this limit for the combined build.
 - **Offline Unicorn (v6):** `SilentShutterUnlock.mod` (`2312` B, SHA-256 `511b154fb7ba558efc8e47fea1a45f3652bdca814fb25f82cd5a3dce416cbc5d`), `24` unlocked pairs / `4` stock-preserved pairs pass, `461` `DefInh::sm_refTbl` bits cleared on `ON` and restored byte-for-byte on `OFF`, `libObj.so +0xabcdf6` gate `w`/`x`/`a`/`p` checks pass.
+- **Physical `ILCE-7C` FW 2.03 (`taylptrsn`, [E2600016](../../docs/evidence/2600016-ilce-7c-203-cine422-200m-arrivederci-b8-wifisync-5ghz-and-catalog-hygiene.md)):** Software unlock verified live (`on=1 inh=0x00000155 gate=w` clearing 341 `DefInh` bits, `on=0 bypass=0x0000000a total=0x000007b8 inh=0x00000000 gate=w` with 10 live `ExcMgr` bypasses out of 1,976 checks and clean restore). Physical hotshoe strobe firing remains untested on `ILCE-7C`.
 
 See [docs/plans/silent-shutter-mod-ideas.md](../../docs/plans/silent-shutter-mod-ideas.md) for the full analysis of stock limitations and potential follow-up mods.
 

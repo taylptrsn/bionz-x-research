@@ -168,6 +168,8 @@ FIRMWARE_ERROR_HINTS: dict[str, str] = {
     "shot_mmap": "Failed to mmap OSD framebuffer.",
     "bad_sub": "Submenu index out of range; inspect `prism_link mods` for valid items.",
     "usb_unsupported": "USB override is not supported on this body/firmware.",
+    "usb_wifi_active": "Wi-Fi (bcmdhd / WiFiSync) is active; disable WiFiSync before switching USB to MSC to avoid CUsbSvc::unregisterGadget crash (E2600016).",
+    "dbg_no_msc": "usbg_storage did not bind within timeout; refused to launch prism_usb_debugd.elf against an unbound USB gadget (E2600016).",
     "unknown_cmd": "Command not recognized by PrismLink.mod; inspect `status.cmds`.",
     "ml_ctrl_disabled": "Mod-control commands require ML_CTRL support in core.bin / PrismLink build.",
     "mod_not_found": "Mod name or index not found; inspect `prism_link mods`.",
@@ -3570,6 +3572,7 @@ def main(argv: list[str] | None = None) -> int:
     p_usb.add_argument("--debugger", action="store_true", help="Start prism_usb_debugd.elf automatically after switching to MSC")
     p_usb.add_argument("--wait-s", type=float, default=20.0, help="Seconds to wait for USB re-enumeration")
     p_usb.add_argument("--no-wait", action="store_true", help="Do not wait for USB re-enumeration")
+    p_usb.add_argument("--force", action="store_true", help="Bypass host-side WiFiSync active guard before switching USB to MSC")
     p_usb.add_argument("--receipt", type=Path, default=None, help="Write JSON switch receipt")
     p_hud = _add_sub("hud", help="Set on-screen telemetry HUD mode")
     p_hud.add_argument("mode", choices=["off", "corner", "full"])
@@ -5029,6 +5032,31 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_reply_or_err(rep_ev, json_mode=args.json, quiet=args.quiet)
                 if args.command == "usb":
                     want_dbg = bool(args.apply and args.debugger and args.mode == "msc")
+                    if args.apply and args.mode == "msc" and not args.force:
+                        rep_wm = sess_p.ui_cmd("mods", auto_menu=False, wait_s=1.0, silent_wait_s=0.6)
+                        if parse_cmd_reply(rep_wm)[0]:
+                            try:
+                                mods_info = json.loads(
+                                    sess_p.read_channel(PL_CH_MODS).decode("utf-8", errors="replace")
+                                )
+                            except Exception:
+                                mods_info = {}
+                            mod_rows = mods_info.get("mods", []) if isinstance(mods_info, dict) else []
+                            if any(
+                                str(m.get("name", "")).lower() == "wifisync" and bool(m.get("on"))
+                                for m in mod_rows
+                                if isinstance(m, dict)
+                            ):
+                                msg_wf = (
+                                    "WiFiSync is ON; disable WiFiSync before switching USB to MSC "
+                                    "to avoid CUsbSvc::unregisterGadget crash (E2600016). "
+                                    "Pass --force to override."
+                                )
+                                if args.json:
+                                    print(json.dumps({"ok": False, "error": "usb_wifi_active", "detail": msg_wf}, indent=2))
+                                else:
+                                    print(f"Error: {msg_wf}", file=sys.stderr)
+                                return 1
                     line = f"usb {args.mode} apply dbg" if want_dbg else (f"usb {args.mode} apply" if args.apply else f"usb {args.mode}")
                     rep_u = ""
                     interrupted = False

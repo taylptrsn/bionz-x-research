@@ -31,6 +31,8 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 V5_MOD_SHA256 = "46c41981e7b37231a6cadb0d033f514c5b05a17ecb38c85f68d909d64a0b64b7"
 ZVE10_B8_STOCK = (1355, -326, -5, -31, 1096, -41, 46, -218, 1196)
+A7C_203_B8_STOCK = (1229, -50, -155, -17, 1060, -19, 35, -209, 1198)
+A7C_203_B8_ARRI = (1800, -491, -285, -185, 1412, -203, 2, -321, 1343)
 ZVE10_WB_STOCK = (
     1178, -51, -102, -205, 1346, -117, 122, -556, 1458,
     1204, -102, -77, -210, 1490, -256, 75, -374, 1323,
@@ -91,7 +93,7 @@ def _c_bytes(name: str, data: bytes) -> str:
     return f"static const uint8_t {name}[{len(data)}] = {{{hex_bytes}}};\n"
 
 
-_flags = {a for a in sys.argv[1:] if a in ("--zve10", "--u16-gamma", "--no-sabin", "--no-refadr")}
+_flags = {a for a in sys.argv[1:] if a in ("--zve10", "--a7c-203", "--u16-gamma", "--no-sabin", "--no-refadr")}
 _raw_args = [a for a in sys.argv[1:] if a not in _flags]
 sabin_dir_override = None
 _args = []
@@ -104,6 +106,7 @@ while _i < len(_raw_args):
         _args.append(_raw_args[_i])
         _i += 1
 is_zve10 = "--zve10" in _flags
+is_a7c_203 = "--a7c-203" in _flags
 u16_gamma = "--u16-gamma" in _flags
 no_sabin = "--no-sabin" in _flags
 no_refadr = "--no-refadr" in _flags
@@ -204,8 +207,17 @@ if len(_args) > 1 and _args[1] == "--from-v5-mod":
     gamma_legacy = struct.unpack_from("<96I", code, 0x0A90)
     if u16_gamma:
         assert all(0 <= v <= 0xFFFF for v in gamma_stock + gamma_arri + gamma_legacy)
-    color_stock = ZVE10_B8_STOCK if is_zve10 else struct.unpack_from("<9h", code, 0x0C10)
-    color_arri = struct.unpack_from("<9h", code, 0x0C22)
+    if is_a7c_203:
+        assert [sum(A7C_203_B8_STOCK[i:i + 3]) for i in (0, 3, 6)] == [1024, 1024, 1024]
+        assert [sum(A7C_203_B8_ARRI[i:i + 3]) for i in (0, 3, 6)] == [1024, 1024, 1024]
+        color_stock = A7C_203_B8_STOCK
+        color_arri = A7C_203_B8_ARRI
+    elif is_zve10:
+        color_stock = ZVE10_B8_STOCK
+        color_arri = struct.unpack_from("<9h", code, 0x0C22)
+    else:
+        color_stock = struct.unpack_from("<9h", code, 0x0C10)
+        color_arri = struct.unpack_from("<9h", code, 0x0C22)
     color_legacy = struct.unpack_from("<9h", code, 0x0C34)
     refadr_bytes = code[0x0C46 : 0x0C46 + 1215]
     sabin_y_tap_2 = code[0x1108 : 0x1108 + 48000]
@@ -234,10 +246,13 @@ if len(_args) > 1 and _args[1] == "--from-v5-mod":
     legacy = (
         "#define GAMMA_HAS_LEGACY 1\n"
         f"static const {gamma_c_type} GAMMA_LEGACY[96] = {{{fmt(gamma_legacy, True)}}};\n"
-        "#define COLOR_HAS_LEGACY 1\n"
-        f"static const int16_t COLOR_LEGACY[9] = {{{fmt(color_legacy, False)}}};\n"
     )
-    if not is_zve10:
+    if not is_a7c_203:
+        legacy += (
+            "#define COLOR_HAS_LEGACY 1\n"
+            f"static const int16_t COLOR_LEGACY[9] = {{{fmt(color_legacy, False)}}};\n"
+        )
+    if not is_zve10 and not is_a7c_203:
         verify_target(gamma_stock, color_stock)
     Path(_args[0]).write_text(
         "#include <stdint.h>\n"

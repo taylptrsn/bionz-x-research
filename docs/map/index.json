@@ -5934,7 +5934,8 @@
         "C2600012",
         "C2600013",
         "C2600014",
-        "C2600015"
+        "C2600015",
+        "C2600016"
       ],
       "inactive_claims": [
         "C18",
@@ -37912,6 +37913,15 @@
         "kind": "claim",
         "id": "C2600015",
         "file": "2600015-ilce-7c-203-filmsim-modal-filmpost-mp4-parity.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600016": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600016",
+        "file": "2600016-ilce-7c-203-cine422-200m-arrivederci-b8-wifisync-5ghz-and-catalog-hygiene.md",
         "status": "verified-physical"
       }
     ],
@@ -70449,6 +70459,9 @@
       "mods"
     ],
     "2600015-ilce-7c-203-filmsim-modal-filmpost-mp4-parity.md": [
+      "mods"
+    ],
+    "2600016-ilce-7c-203-cine422-200m-arrivederci-b8-wifisync-5ghz-and-catalog-hygiene.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

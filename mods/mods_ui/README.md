@@ -25,3 +25,4 @@ bash mods/mods_ui/build_v2_macos.sh artifacts/tests/modsui-build-4 [--target ilc
 - `bash mods/mods_ui/test_qemu.sh artifacts/tests/modsui-build-4`
 - Zero absolute/GOT relocations, zero libgcc runtime helpers, zero VFP/NEON instructions (`26,024 B`, single `libObj.so` trampoline relocation).
 - Not yet tested on physical camera hardware (RAM-only verification pending user go-ahead).
+- **`ILCE-7C` FW 2.03 live lifecycle check (`taylptrsn`, [E2600016](../../docs/evidence/2600016-ilce-7c-203-cine422-200m-arrivederci-b8-wifisync-5ghz-and-catalog-hygiene.md)):** `ModsUI.mod` (`28,808 B`) hot-pushed cleanly over `PLU0`, auto-enabled, and toggled ON/OFF with zero errors/reboots; visual Tab-7 MENU capture remains pending physical `MENU` press (virtual `MENU` stayed in PC Remote Live View).
