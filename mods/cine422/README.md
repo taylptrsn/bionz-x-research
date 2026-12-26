@@ -32,7 +32,8 @@ Hardware-verified on physical `ILCE-7C` FW 2.03 (`av-cam.bin` `0c77df57...`, `ta
 
 - `mode == 1` (`4K 10b 422 I`) clamp lifted from `100M` to `<= 200M` (`tier > 2 ? 2 : tier`); `mode == 2` (`4K 8b 422`) remains capped at `100M`.
 - Live `phys-peek` verified `cfg=12211` patched `row0` (`0x03EA59A8`) to `M=1, N=1`, `High 4:2:2 (122) L5.1 10-bit`, `0x002E40D1` (`200 Mbps`), and restored stock `0x00172068` (`M=3, N=15`) on `OFF`.
-- Recorded `C0038.MP4` verified via `mp4_verify`: `1920x1080 | High 4:2:2 L5.1 10-bit 4:2:2 | gop=60 | 4.004s 240f (59.94 fps, const=True) | 100.58 Mbps` (camera File Format was set to `1080p60`; 4K-dial `200 Mbps` All-Intra `.MP4` recording proof remains open).
+- Recorded `C0040.MP4` (`121,642,541 B`, `XAVC S 4K` `30p 100M`, `taylptrsn`, [E2600017](../../docs/evidence/2600017-ilce-7c-203-cine422-4k-200m-wifisync-ota-guards-and-glances.md)) verified via `mp4_verify`: `3840x2160 (tkhd 3840x2160) | High 4:2:2 L5.1 10-bit 4:2:2 | All-Intra | 5.005s 150f (29.97 fps, const=True, stts_deltas=[1001]) | 194.43 Mbps`.
+- Recorded HD control `C0038.MP4` / `C0039.MP4` (`1080p60`): `1920x1080 | High 4:2:2 L5.1 10-bit 4:2:2 | gop=60 | 59.94 fps, const=True | 100.58 / 100.57 Mbps`.
 
 ## ILCE-7M3 FW 4.04 build (`ilce_7m3/Cine422.mod`)
 

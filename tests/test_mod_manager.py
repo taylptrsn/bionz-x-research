@@ -2659,6 +2659,8 @@ class TestIlce7cTargets(unittest.TestCase):
             self.assertTrue(by_id_203["arrivederci"]["device_tested"])
             self.assertIn("B6/B8", by_id_203["arrivederci"]["target_note"])
             self.assertIn("E2600016", by_id_203["wifisync"]["target_note"])
+            self.assertIn("E2600017", by_id_203["wifisync"]["target_note"])
+            self.assertIn("E2600017", by_id_203["cine422"]["target_note"])
 
     def test_validate_and_resolve_mlv2_build_for_a7c_targets(self) -> None:
         for tid in ("ilce_7c", "ilce_7c_203"):

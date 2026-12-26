@@ -1070,11 +1070,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary="Selects the 60fps rear LCD refresh backup setting (Backup_read hook).",
         details=(
             "SMOD v2 Backup_read hook port for ILCE-7C FW 2.03 (libbackup.so + 0x1204, Unicorn-verified). "
-            "Live hook install/remove passed cleanly on physical ILCE-7C FW 2.03 (E2600016); "
-            "0x01071489 override trigger remains pending Display Quality = High."
+            "Live hook install/remove passed cleanly (E2600016), but ovr=0 hits=0 persisted after "
+            "Display Quality = High + EVF eye-sensor wave in PC Remote (E2600017; TARGET_A7C_203 lacks "
+            "live-apply helper; viewUnified2.so + 0x437664 confirmed)."
         ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Hook verified live (E2600016; override pending High)",
+        target_note="ILCE-7C (FW 2.03) · Hook verified live (E2600016/E2600017; override not yet triggered)",
         candidate_paths=(
             "bundled_mods/RearLcd60fps.mod",
             "mods/rear_lcd_60fps/RearLcd60fps.mod",
@@ -1089,11 +1090,12 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary="60 FPS animated dark card UI & touch controls for the Mods tab (preserves Sony top tab bar).",
         details=(
             "SMOD v2 InfraInput::SendAttachEvent hook port for ILCE-7C FW 2.03 (libObj.so + 0x8c2490, "
-            "OSD 0x22AB2000/0x22B48000, Unicorn-verified). Hot-push and ON/OFF lifecycle verified on "
-            "physical ILCE-7C FW 2.03 (E2600016); visual Tab-7 capture pending physical MENU."
+            "OSD 0x22AB2000/0x22B48000, Unicorn-verified). Hot-push, ON/OFF lifecycle, and on_mods_tab=1 "
+            "verified on physical ILCE-7C FW 2.03 (E2600016/E2600017), but the dark card UI did not render "
+            "on physical Tab 7 (draw hook / OSD target follow-up needed)."
         ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Hot-push & ON/OFF verified (E2600016)",
+        target_note="ILCE-7C (FW 2.03) · Hot-push & ON/OFF verified; UI did not render (E2600016/E2600017)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/ModsUI.mod",
             "mods/ilce_7c_203/ModsUI.mod",
@@ -1129,14 +1131,14 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary="All-in-one cinema video suite: 4K 10b 4:2:0/4:2:2 All-I (<= 200M), 6K->1080p 10b, up to 240 Mbps, DCV Soft 50%, Movie NR Off.",
         details=(
             "SMOD v2 + 5-row SMNU submenu mod for ILCE-7C FW 2.03 (av-cam.bin 0c77df57..., "
-            "E2600010/E2600016): patches config_start_param_avc, create_ch, SSYC/APL0/IMOLA (6K-1080p), "
-            "DCV Soft 50% bind-mounts, and CAMNRMOV with CamShadow Backup-redirect guard. Mode 1 "
-            "(4K 10b 422 I) lifted to <= 200M (live row0 0x002E40D1 patch/restore + C0038.MP4 1080p60 "
-            "10-bit 4:2:2 @ 100.58 Mbps verified in E2600016; 4K-dial 200M All-Intra MP4 pending)."
+            "E2600010/E2600016/E2600017): patches config_start_param_avc, create_ch, SSYC/APL0/IMOLA "
+            "(6K-1080p), DCV Soft 50% bind-mounts, and CAMNRMOV with CamShadow Backup-redirect guard. "
+            "Mode 1 (4K 10b 422 I) verified at <= 200M on physical ILCE-7C FW 2.03 (C0040.MP4: 3840x2160 "
+            "High 4:2:2 L5.1 10-bit 4:2:2 All-Intra @ 194.43 Mbps, 29.97 fps const=True, E2600017)."
         ),
         status="verified",
         device_tested=True,
-        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600010/E2600016)",
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (4K 200M All-I, E2600010/E2600016/E2600017)",
         candidate_paths=(
             "bundled_mods/Cine422.mod",
             "mods/cine422/Cine422.mod",
@@ -1145,8 +1147,8 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         ),
         requires_ack=True,
         warning=(
-            "Turn Cine422 OFF in MENU -> Mods before power-off. 4K-dial 200 Mbps All-Intra MP4 "
-            "recording proof remains pending Movie File Format = XAVC S 4K."
+            "Turn Cine422 OFF in MENU -> Mods before power-off. Verified on ILCE-7C FW 2.03 "
+            "(C0040.MP4 3840x2160 High 4:2:2 L5.1 10-bit 4:2:2 All-Intra @ 194.43 Mbps, const=True)."
         ),
         default_enabled=False,
     ),
@@ -1174,8 +1176,8 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         ),
         requires_ack=True,
         warning=(
-            "Physical hotshoe strobe firing remains untested on ILCE-7C FW 2.03. "
-            "Do not load together with SilentFlashUnlock."
+            "Physical hotshoe strobe firing remains hardware-gated / untested on ILCE-7C FW 2.03 "
+            "(E2600016/E2600017). Do not load together with SilentFlashUnlock."
         ),
         default_enabled=False,
     ),
@@ -1217,19 +1219,22 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary=_WIFISYNC_SUMMARY,
         details=(
             _WIFISYNC_DETAILS
-            + " Physical ILCE-7C FW 2.03 (E2600016, allow_untested=1): 5 GHz ch 36/80 AP up "
-            "(ap_health 15, shadow_same 0, pin 7,5, DHCP listening, card_watcher 99 files). "
-            "OTA phone throughput and clean OFF log verification remain open."
+            + " Physical ILCE-7C FW 2.03 (E2600016/E2600017, allow_untested=1, country=US): "
+            "5 GHz ch 36/80 AP (ap_health 15, shadow_same 0, pin 7,5), phone OTA verified "
+            "(DSC04116.JPG 9.10 MB/s send / 4.00 MB/s e2e; DSC04112.ARW 8.83 MB/s send / "
+            "4.03 MB/s e2e, bit-exact SHA-256), clean OFF + bcmdhd unload, and live-verified "
+            "usb_wifi_active crash guards."
         ),
         status="experimental",
-        target_note="ILCE-7C (FW 2.03) · 5 GHz AP live with allow_untested=1 (E2600016)",
+        target_note="ILCE-7C (FW 2.03) · 5 GHz OTA verified with allow_untested=1 & country=US (E2600016/E2600017)",
         candidate_paths=_WIFISYNC_PATHS,
         artifact_globs=_WIFISYNC_BUILD_GLOBS,
         requires_ack=True,
         warning=(
             _WIFISYNC_WARNING
-            + " Never switch USB to MSC while WiFiSync is ON (causes CUsbSvc::unregisterGadget "
-            "warm reboot; guarded in PrismLink E2600016)."
+            + " Set country=<CC> (e.g. country=US) in wifisync.cfg on ILCE-7C FW 2.03 so "
+            "wpa_supplicant starts AP mode. Never switch USB to MSC while WiFiSync is ON "
+            "(causes CUsbSvc::unregisterGadget warm reboot; guarded in PrismLink E2600016/E2600017)."
         ),
         default_enabled=False,
     ),
