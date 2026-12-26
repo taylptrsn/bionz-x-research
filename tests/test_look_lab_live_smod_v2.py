@@ -471,7 +471,11 @@ class TestLookLabLiveSmodV2Unicorn(unittest.TestCase):
         magic, version, flags = struct.unpack_from("<III", blob, 0)
         self.assertEqual(magic, SMOD_MAGIC)
         self.assertEqual(version, 2)
-        self.assertEqual(flags, 0x40, "FilmSimulations.mod must have FLAG_TARGETS (0x40) without FLAG_AUTO_ON")
+        self.assertEqual(
+            flags,
+            0x148,
+            "v3 FilmSimulations.mod must carry FLAG_BUS (0x100) | FLAG_TARGETS (0x40) | FLAG_AUTO_ON (0x08)",
+        )
 
 
 if __name__ == "__main__":

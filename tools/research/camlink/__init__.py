@@ -54,6 +54,7 @@ from tools.research.camlink.usb_host import (
     reclaim_macos_ptp,
     resolve_body_usb_pids,
     temporary_msc_winusb_swap,
+    mount_sony_disks_macos,
     unmount_sony_disks_macos,
     wait_for_usb_mode,
 )
@@ -95,6 +96,7 @@ __all__ = [
     "resolve_qemu_stage_spec",
     "temporary_msc_winusb_swap",
     "timed_step",
+    "mount_sony_disks_macos",
     "unmount_sony_disks_macos",
     "utc_now_iso",
     "wait_for_usb_mode",

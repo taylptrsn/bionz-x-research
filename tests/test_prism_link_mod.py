@@ -1327,6 +1327,18 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
             with mock.patch.object(usb_host.subprocess, "run", side_effect=fake_run):
                 self.assertEqual(usb_host.unmount_sony_disks_macos(retries=0), ["/dev/disk9"])
 
+            def fake_mount(cmd, **_kw):
+                if cmd[:3] == ["diskutil", "list", "external"]:
+                    return subprocess.CompletedProcess(cmd, 0, "/dev/disk4 (external, physical):\n   1: Untitled\n", "")
+                if cmd[:2] == ["diskutil", "info"]:
+                    return subprocess.CompletedProcess(cmd, 0, "Device / Media Name: Sony ILCE-7C Media\n", "")
+                if cmd[:3] == ["diskutil", "mountDisk", "/dev/disk4"]:
+                    return subprocess.CompletedProcess(cmd, 0, "Volume(s) mounted successfully", "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(usb_host.subprocess, "run", side_effect=fake_mount):
+                self.assertEqual(usb_host.mount_sony_disks_macos(retries=0), ["/dev/disk4"])
+
     def test_key_seq_and_wait_reboot_helpers(self) -> None:
         from unittest import mock
         from tools.research import prism_link

@@ -79,12 +79,28 @@ Hot-pushed rebuilt `ALIGN(8)` `FilmPost.mod` (`43,764 B`, `FNV=04782d57`) over P
 - **Shot D (ON Manual Hal=35mm 125%, Grain=Off, Qual=High 92):** `7,010,099 B`, `mean_luma=36.20`, `lap_std=7.248`, `fp_cfg rsn=02 cfg=03401`
 - **Shot E (OFF revert):** `6,975,768 B`, `mean_luma=37.14`, `lap_std=7.215`, `fp_off ok=0000 skip=0000`
 
-- **Finding (honest boundary):** Both `libmpr.so` hooks (`+0x008A59F4` `WriteStill` and `+0x008A5974` `EncodeStill`) matched their prologues and loaded cleanly, and live submenu updates logged cleanly, but **zero `fp_jpg` or `fp_enc` records fired** (`ok=0000 skip=0000`). Inspection of `/Volumes/Untitled/DCIM/100MSDCF/` stopped at `DSC04103.JPG` (Dec 2), confirming `DSC05116`–`DSC05120.JPG` were saved **PC Only** (not written to SD). Testing `FilmPost` on an SD-card-written Still shot (and verifying whether `ILCE-7C` FW 2.03 uses a different `libmpr.so` write path for PC-Only captures) remains an open follow-up.
+- **Finding (honest boundary):** Both `libmpr.so` hooks (`+0x008A59F4` `WriteStill` and `+0x008A5974` `EncodeStill`) matched their prologues and loaded cleanly, and live submenu updates logged cleanly, but **zero `fp_jpg` or `fp_enc` records fired** (`ok=0000 skip=0000`). Inspection of `/Volumes/Untitled/DCIM/100MSDCF/` initially stopped at `DSC04103.JPG` (Dec 2) for those `PC Only` captures (`0xD222=1`).
 
 ---
 
-## 5. Open Follow-Ups
+## 5. Addendum (2026-12-25): SD-Saved `FilmPost.mod` Follow-Up (`0xD222=17`) & macOS Auto-Mount
 
-1. Test `FilmPost.mod` on an SD-card-written (`Save Dest = Camera` / disconnected from PC Remote) JPEG on `ILCE-7C` FW 2.03 to distinguish PC-Only bypass from a `libmpr.so` hook-path mismatch.
-2. Refresh pre-v3 expectations in `tests/test_look_lab_live_smod_v2.py` (`flags=0x40` → `0x148`, collapsed boot) and investigate the pre-existing `test_shipped_universal_auto_on_bypasses_when_unpaired_and_follows_when_valid` failure in `mods/film_sims/film_post_mod/test_mod_v2_unicorn.py`.
-3. Run a cold-boot QEMU interaction test for `sony-a7c` modal controls (`snap-a7c-ready` hit a QMP timeout).
+1. **SD-saved `FilmPost.mod` check (`0xD222=17` `PC+Camera`, `artifacts/tests/a7c-filmpost-sd-20261225/`):**
+   - Confirmed `0xD222` (`Still Img. Save Dest.`) is read-only over PTP `0x9205` (`acc=0`, values `[1, 17, 16]`). After switching manually to `PC+Camera` (`0xD222=17`, verified live in Still `M` `0x500E=1`), ran Shots A–D (`A_off_sd`, `B_manual_hal_grain_sd` `cfg=00101`, `C_follow_stock_sd` `cfg=00100`, `D_revert_off_sd`, constant `pid=162`, monotonic `uptime_ms 3914160 → 3938590`).
+   - All 4 `6000×4000` JPEGs landed on SD `/Volumes/Untitled/DCIM/100MSDCF/` (`Feb 6 2020` camera clock):
+     - `DSC04113.JPG` (OFF): `6,801,662 B`, `mean_luma=40.60`, `lap_std=5.800`
+     - `DSC04114.JPG` (ON Manual Hal+Grain `00101`): `6,836,026 B`, `mean_luma=40.82`, `lap_std=5.521`
+     - `DSC04115.JPG` (ON Follow/Stock `00100`): `6,770,780 B`, `mean_luma=39.24`, `lap_std=5.699`
+     - `DSC04116.JPG` (OFF revert): `6,805,484 B`, `mean_luma=39.85`, `lap_std=5.655`
+   - **Definitive verdict:** Even on SD-written `6000×4000` JPEGs, `film_post.log` recorded **`fp_off ok=0000 skip=0000`** with **zero `fp_jpg` and zero `fp_enc` entries**. The `ILCE-7C` FW 2.03 `libmpr.so` hook offsets (`+0x008A59F4` `WriteStill` / `+0x008A5974` `EncodeStill`) match prologues and load cleanly, but are **not entered** on this capture path; `FilmPost.mod` needs a `libmpr.so` hook-path fix on `ILCE-7C` FW 2.03.
+2. **Offline & tooling polish:**
+   - Added `mount_sony_disks_macos()` (factoring `_find_sony_disks_macos()`) in `tools/research/camlink/usb_host.py`, exported from `camlink/__init__.py`, and wired into `prism_link --ptp usb msc --apply` on macOS (returns `"mounted_disks"`). Live-verified `3/3` consecutive auto-mounts (`"/dev/disk5"`), removed the `3.6 GB` `C0037.MP4` / `C0037M01.XML` test clip, and verified `tests/test_prism_link_mod.py` (`33/33 PASS`).
+   - Verified `mods/film_sims/film_post_mod/test_mod_v2_unicorn.py` (`10/10 PASS`) against the rebuilt `ALIGN(8)` `FilmPost.mod`, including `test_shipped_universal_auto_on_bypasses_when_unpaired_and_follows_when_valid`.
+   - Updated stale pre-v3 flag assertion in `tests/test_look_lab_live_smod_v2.py` (`0x40 → 0x148`).
+
+---
+
+## 6. Open Follow-Ups
+
+1. Locate the active `ILCE-7C` FW 2.03 `libmpr.so` still-JPEG encode/write hook site for `FilmPost.mod` (`+0x008A59F4`/`+0x008A5974` are not entered during `PC Only` or `PC+Camera` SD JPEG capture).
+2. Run a cold-boot QEMU interaction test for `sony-a7c` modal controls (`snap-a7c-ready` hit a QMP timeout).

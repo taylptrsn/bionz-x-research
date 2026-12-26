@@ -172,12 +172,8 @@ def _is_sony_camera_disk_info(info_text: str) -> bool:
     return any(tok in low for tok in ("sony dsc", "sony ilce", "sony zv-", "sony_cam", "ilce-", "dsc-zv", "zv-e10"))
 
 
-def unmount_sony_disks_macos(*, retries: int = 1, timeout_s: float = 15.0) -> list[str]:
-    """Unmount Sony camera external volumes on macOS so libusb can claim MSC/Senser.
-
-    Restricts unmounts to disks whose ``diskutil info`` identifies Sony camera media
-    (or carry a ``PMHOME`` volume) so unrelated user external drives are never touched.
-    """
+def _find_sony_disks_macos(*, timeout_s: float = 15.0) -> list[str]:
+    """Return ``/dev/diskN`` identifiers belonging to Sony camera media on macOS."""
     if sys.platform != "darwin":
         return []
     try:
@@ -215,6 +211,57 @@ def unmount_sony_disks_macos(*, retries: int = 1, timeout_s: float = 15.0) -> li
             continue
         if info.returncode == 0 and _is_sony_camera_disk_info(info.stdout):
             disks.append(disk)
+    return disks
+
+
+def mount_sony_disks_macos(*, retries: int = 2, timeout_s: float = 15.0) -> list[str]:
+    """Mount Sony camera external volumes on macOS after switching to USB Mass Storage.
+
+    Restricts mounts to disks whose ``diskutil info`` identifies Sony camera media
+    (or carry a ``PMHOME`` volume) so unrelated user external drives are never touched.
+    Returns the list of ``/dev/diskN`` identifiers that mounted cleanly.
+    """
+    if sys.platform != "darwin":
+        return []
+    mounted: list[str] = []
+    for attempt in range(retries + 1):
+        disks = _find_sony_disks_macos(timeout_s=timeout_s)
+        if not disks:
+            if attempt < retries:
+                time.sleep(0.6)
+            continue
+        for disk in disks:
+            if disk in mounted:
+                continue
+            try:
+                mres = subprocess.run(
+                    ["diskutil", "mountDisk", disk],
+                    capture_output=True, text=True, check=False, timeout=timeout_s,
+                )
+            except subprocess.TimeoutExpired:
+                print(f"Warning: diskutil mountDisk {disk} timed out after {timeout_s:.1f}s.", file=sys.stderr)
+                continue
+            if mres.returncode == 0:
+                mounted.append(disk)
+            else:
+                msg = (mres.stdout or mres.stderr).strip()
+                print(f"mountDisk {disk}: rc={mres.returncode} {msg}", file=sys.stderr)
+        if mounted:
+            break
+        if attempt < retries:
+            time.sleep(0.6)
+    return mounted
+
+
+def unmount_sony_disks_macos(*, retries: int = 1, timeout_s: float = 15.0) -> list[str]:
+    """Unmount Sony camera external volumes on macOS so libusb can claim MSC/Senser.
+
+    Restricts unmounts to disks whose ``diskutil info`` identifies Sony camera media
+    (or carry a ``PMHOME`` volume) so unrelated user external drives are never touched.
+    """
+    if sys.platform != "darwin":
+        return []
+    disks = _find_sony_disks_macos(timeout_s=timeout_s)
     unmounted: list[str] = []
     for disk in disks:
         last_rc = -1

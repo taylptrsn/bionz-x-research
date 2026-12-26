@@ -69,6 +69,7 @@ from tools.research.camlink.usb_host import (
     reclaim_macos_ptp as _reclaim_macos_ptp,
     resolve_body_usb_pids,
     temporary_msc_winusb_swap as _temporary_msc_winusb_swap,
+    mount_sony_disks_macos as _cl_mount_sony_disks,
     unmount_sony_disks_macos as _cl_unmount_sony_disks,
     usb_permission_hint as _usb_permission_hint,
     wait_for_usb_mode as _wait_for_usb_mode,
@@ -5058,11 +5059,14 @@ def main(argv: list[str] | None = None) -> int:
                                     print(f"Timed out waiting for {want} USB enumeration.", file=sys.stderr)
                                 return 1
                             dbg_ok: bool | None = None
+                            mounted_disks: list[str] | None = None
                             if want_dbg:
                                 if sys.platform == "darwin":
                                     _cl_unmount_sony_disks()
                                 time.sleep(1.5)
                                 dbg_ok = _wait_debugger_ping(timeout_s=8.0, host=args.dbg_host, port=args.dbg_port, socket_path=args.dbg_socket)
+                            elif want == "msc" and sys.platform == "darwin":
+                                mounted_disks = _cl_mount_sony_disks()
                             if args.receipt is not None:
                                 write_receipt(
                                     args.receipt,
@@ -5072,11 +5076,15 @@ def main(argv: list[str] | None = None) -> int:
                                         "mode": args.mode,
                                         "debugger": want_dbg,
                                         "debugger_verified": dbg_ok,
+                                        "mounted_disks": mounted_disks,
                                         "pid": f"{found:#06x}",
                                     },
                                 )
                             if args.json:
-                                print(json.dumps({"ok": True if (dbg_ok is not False) else False, "kind": want, "pid": f"{found:#06x}", "debugger": dbg_ok}, indent=2))
+                                payload_u: dict[str, Any] = {"ok": True if (dbg_ok is not False) else False, "kind": want, "pid": f"{found:#06x}", "debugger": dbg_ok}
+                                if mounted_disks is not None:
+                                    payload_u["mounted_disks"] = mounted_disks
+                                print(json.dumps(payload_u, indent=2))
                             elif want_dbg:
                                 print(f"USB_MODE_SWITCHED kind={want} pid={found:#06x} debugger={'armed' if dbg_ok else 'unverified'}")
                             else:
