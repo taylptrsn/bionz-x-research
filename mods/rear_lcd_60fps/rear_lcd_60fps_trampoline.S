@@ -2,9 +2,19 @@
 .thumb
 .section .text
 
-#if defined(TARGET_ILCE7M3) || defined(TARGET_A7C_203)
+#if defined(TARGET_ILCE7M3)
 /* libbackup.so at 0x040b4000 in reference layout */
 #define BACKUP_READ_RESUME_VA   0x040b5213
+#elif defined(TARGET_A7C_203)
+/* ILCE-7C 2.03 (reference_layout_ilce7c_203.txt: libbackup.so 0x040b4000, viewUnified2.so 0x155e6000):
+ * Backup_read is libbackup.so + 0x1204; live-apply gate is CmnViewModelWrpPowerState::isCameraNotBatteryPowered()
+ * = viewUnified2.so + 0x44a28e (0 on Battery/USB, 1 on AC; Sony's ViewStlrecToInstance/CmnPanelCommonPattern gate,
+ * since TARGET_SETS_val[+0xad/+0xc1] are static 0x02/0x03 body flags); panel-output getter (model 6, property
+ * 0x1200600b, -1 on failure) + 0x473f70; setCameraDispResolutionEEFrameRateNoAdapter (.dynsym) + 0x437664. */
+#define BACKUP_READ_RESUME_VA   0x040b5213
+#define GET_MOUNT_ADAPTER_VA    0x15a3028f
+#define GET_PANEL_OUT_DEV_VA    0x15a59f71
+#define SET_EE_FPS_NO_ADP_VA    0x15a1d665
 #elif defined(TARGET_ILCE7RM4A)
 /* ILCE-7RM4A 1.13 (reference_layout_ilce7rm4a.txt: libbackup.so 0x04030000, viewUnified2.so 0x1403a000), E0829:
  * Backup_read is libbackup.so + 0x1204 as on the ILCE-6400; getMountAdapterType = viewUnified2.so + 0x344bf0
@@ -61,7 +71,7 @@ rlcd_resume_word:
     .word BACKUP_READ_RESUME_VA
 #endif
 
-#if !defined(TARGET_ILCE7M3) && !defined(TARGET_A7C_203)
+#if !defined(TARGET_ILCE7M3)
 .balign 4
 .global rlcd_get_mount_adapter_type
 .hidden rlcd_get_mount_adapter_type

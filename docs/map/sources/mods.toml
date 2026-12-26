@@ -100,6 +100,7 @@ records = [
   "E2600015",
   "E2600016",
   "E2600017",
+  "E2600018",
 ]
 
 [[entity]]
@@ -1053,3 +1054,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 follow-up proofs (taylptrsn; ILCE-6400/other bodies untested): (1) Cine422 mode==1 (4K 10b 422 I, cfg=12211, live phys-peek row0 0x002E40D1 ON / 0x00172068 OFF restore) recorded true 4K C0040.MP4 (121,642,541 B) verified via mp4_verify as 3840x2160 (tkhd 3840x2160) High 4:2:2 L5.1 10-bit 4:2:2 All-Intra 5.005s 150f 29.97 fps const=True (stts_deltas=[1001]) 194.43 Mbps (HD control C0039.MP4 1920x1080 100.57 Mbps). (2) WiFiSync 5 GHz (allow_untested=1) caught missing-country AP failure (wpa.log: wlan0: Failed to start AP functionality, operstate dormant, ap_health 13) and fixed it live with country=US (ap_completed, chanspec now 36/80 0xe02a, ap_health 15, DHCP lease 192.168.122.10 Taylor-s-Z-Fold8); phone OTA fetched /status (2 ms), DSC04116.JPG (6,805,484 B, 9.10 MB/s send / 4.00 MB/s e2e), and DSC04112.ARW (11,207,680 B, 8.83 MB/s send / 4.03 MB/s e2e, bit-exact SHA-256 91993b9d...); clean OFF logged worker_stop/ap_call_down/ap_rc 0/power_state 0/mod_off 0 with zero Wi-Fi modules in /proc/modules, crash-free plain MSC switch, and full SD cleanup. (3) Live-verified BOTH E2600016 CUsbSvc::unregisterGadget guards while WiFiSync was ON: host usb msc --apply failed closed (rc=1) and on-camera cmd usb msc apply in PRISMLNK.MOD (32,928 B) returned ERR_BUSY usb_wifi_active (zero drop, unchanged boot_id). (4) Honest negatives/gates: ModsUI.mod (28,808 B) reached on_mods_tab=1 but did not render its dark card UI on physical Tab 7; RearLcd60fps stayed ovr=0 hits=0 after Display Quality=High + EVF eye-sensor wave in PC Remote (viewUnified2.so +0x437664 confirmed, TARGET_A7C_203 lacks live-apply helper); SilentShutterUnlock physical hotshoe strobe untested (no strobe accessory)."
 evidence = ["E2600017"]
+
+[[claim]]
+id = "C2600018"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (pid=162, boot_id=93c1615f-2ed0-40be-8169-0a9b533861ec, monotonic uptime_ms 1429970->3107510, zero crashes/reboots; ILCE-6400/other bodies untested) verification of RearLcd60fps and ModsUI plus device_tested=True catalog sync for EShutterSpeed and WiFiSync: (1) RearLcd60fps fixed two root causes: Backup_read() returns byte count read (1 for 1-byte BK4 0x01071489, not 0; shared fix across all 6 targets, rc==1 regression added to test_mod_v2_unicorn.py) and ILCE-7C FW 2.03 live-apply now uses CmnViewModelWrpPowerState::isCameraNotBatteryPowered() (viewUnified2.so +0x44a28e = 0x15a3028f) rather than static TARGET_SETS_val[+0xad/+0xc1] body flags alongside panel-output getter (+0x473f70) and setCameraDispResolutionEEFrameRateNoAdapter (+0x437664). Live ON/OFF with Display Quality=High in Stills M mode logged on=1 ovr=0x00000001 hits=0x00000001 apply=0x00000001 dev=0x00000001 adp=0x00000000 all=0x00000008 orig=0x00000002 and on=0 ovr=0x0000000d hits=0x0000000e apply=0x00000002 dev=0x00000001 adp=0x00000000 all=0x000096bf orig=0x00000002 (universal bc088add..., ilce_7c_203 129226ca..., ilce_6400a 86524dc2...). (2) ModsUI replaced its static /dev/stream gate with a streaming 512 B /proc/self/maps reader, decoupled shim_slot_addr discovery, and subscribed to MlBusApi BUS1 MLV2_RENDER_BEFORE for dynamic 640x480 RGBA4444 OSD discovery (static fallback preserved; all 4 builds pass Unicorn). Live Tab 7 verification logged shim_ok 0400e800, bus_ok 00000601, maps_ok 0ea75000, dyn_pa 22b48000, enter_tab 0000000e, flush_ok 15754000, OFF 00000001, with user-confirmed physical Tab 7 dark card UI render."
+evidence = ["E2600018"]

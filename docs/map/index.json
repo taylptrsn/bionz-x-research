@@ -5936,7 +5936,8 @@
         "C2600014",
         "C2600015",
         "C2600016",
-        "C2600017"
+        "C2600017",
+        "C2600018"
       ],
       "inactive_claims": [
         "C18",
@@ -37932,6 +37933,15 @@
         "kind": "claim",
         "id": "C2600017",
         "file": "2600017-ilce-7c-203-cine422-4k-200m-wifisync-ota-guards-and-glances.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600018": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600018",
+        "file": "2600018-ilce-7c-203-rear-lcd-60fps-and-mods-ui-hw.md",
         "status": "verified-physical"
       }
     ],
@@ -70475,6 +70485,9 @@
       "mods"
     ],
     "2600017-ilce-7c-203-cine422-4k-200m-wifisync-ota-guards-and-glances.md": [
+      "mods"
+    ],
+    "2600018-ilce-7c-203-rear-lcd-60fps-and-mods-ui-hw.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

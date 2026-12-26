@@ -45,6 +45,15 @@ TARGETS = {
         "backup_ref_lo": 0x0405B000,
         "view_ref_lo": 0x12F46000,
     },
+    "ilce_7c_203": {
+        "hook_va": 0x040B5204,
+        "resume_va": 0x040B5213,
+        "adp_va": 0x15A3028F,
+        "dev_va": 0x15A59F71,
+        "set_va": 0x15A1D665,
+        "backup_ref_lo": 0x040B4000,
+        "view_ref_lo": 0x155E6000,
+    },
 }
 
 ORIG_BACKUP_READ_14B = bytes.fromhex("80b584b002af07f108034ff0ff32")
@@ -184,7 +193,8 @@ def run_suite(mod_bytes: bytes, target_id: str, bias_backup: int = 0, bias_view:
                     struct.pack_into("<I", code, coff, (val + (lib_bases[wlib] if wlib else 0)) & 0xFFFFFFFF)
         assert matched, f"target {target_id} ({oril_want:#x}) not found in TGT1"
     else:
-        assert bss == 32, bss
+        expected_bss = 36 if target_id == "ilce_7c_203" else 32
+        assert bss == expected_bss, (bss, expected_bss)
         assert hooks == 1, hooks
         assert (flags & 4) != 0, "expected SMOD_V2_FLAG_RELOC"
         target_va, orig_len, fix_off, orig_bytes, tmpl_bytes = struct.unpack_from(
@@ -268,7 +278,7 @@ def run_suite(mod_bytes: bytes, target_id: str, bias_backup: int = 0, bias_view:
         0x01071489: 0x02,  # NoAdapter High Rear LCD = 30 fps (stock)
         0x0107148A: 0x01,  # NoAdapter Standard Rear LCD = 60 fps
     }
-    env = {"adp": 0, "dev": 1, "force_bkup_err": False}
+    env = {"adp": 0, "dev": 1, "force_bkup_err": False, "ok_rc": 0}
     sent_172: list[tuple[int, int]] = []
     logs: list[str] = []
 
@@ -286,7 +296,7 @@ def run_suite(mod_bytes: bytes, target_id: str, bias_backup: int = 0, bias_view:
             else:
                 if buf_ptr != 0:
                     mu.mem_write(buf_ptr, bytes([bk4[uid]]))
-                rc = 0
+                rc = env["ok_rc"]
             mu.mem_write(r7 + 4, struct.pack("<i", rc))
             return
         if imm == 0x5B:
@@ -368,6 +378,17 @@ def run_suite(mod_bytes: bytes, target_id: str, bias_backup: int = 0, bias_view:
     assert call_backup_read(0x0107147B) == (0, 0x00)
     assert call_backup_read(0x01071483) == (0, 0x02)
     assert bk4[0x01071489] == 0x02, "underlying BK4 storage must never be mutated"
+
+    # 3b. Authentic Sony Backup_read return contract: returns byte count read (1 for 1-byte BK4)
+    #     on success, negative error codes (-1..-4) on failure.
+    env["ok_rc"] = 1
+    assert call_backup_read(0x01071489) == (1, 0x01), "rc == 1 must still override 0x01071489"
+    assert call_backup_read(0x01071487) == (1, 0x02), "rc == 1 must leave EVF 0x01071487 stock"
+    assert call_backup_read(0x01071483) == (1, 0x02), "rc == 1 must leave LA-EA 0x01071483 stock"
+    sent_172.clear()
+    call_life(on_off & ~1)
+    assert sent_172 == [(1, 0x01)], f"expected live 60fps apply (1, 1) with rc==1, got {sent_172}"
+    env["ok_rc"] = 0
 
     # 4. Error & NULL-pointer guards while ON:
     env["force_bkup_err"] = True

@@ -162,18 +162,18 @@
               },
               {
                 "symbol": "rlcd_get_mount_word",
-                "lib": "",
-                "value": 0
+                "lib": "viewUnified2.so",
+                "value": 4498063
               },
               {
                 "symbol": "rlcd_get_panel_word",
-                "lib": "",
-                "value": 0
+                "lib": "viewUnified2.so",
+                "value": 4669297
               },
               {
                 "symbol": "rlcd_set_fps_word",
-                "lib": "",
-                "value": 0
+                "lib": "viewUnified2.so",
+                "value": 4421221
               }
             ]
           },
@@ -302,7 +302,16 @@
       "hooks": [
         "0x040b5204:80b584b002af07f108034ff0ff32:rlcd_hook_backup_read"
       ],
-      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt",
+      "test_modules": [
+        [
+          "{python}",
+          "mods/rear_lcd_60fps/test_mod_v2_unicorn.py",
+          "{mod}",
+          "--target",
+          "{target}"
+        ]
+      ]
     },
     "ilce_7rm4a": {
       "defines": [

@@ -67,7 +67,7 @@ extern uint32_t __smod_bss[] __attribute__((visibility("hidden"), aligned(4)));
 #define R_STATE ((volatile struct rear_lcd_60fps_state *)(void *)__smod_bss)
 
 extern int rlcd_orig_backup_read(uint32_t id, void *buf);
-#if !defined(TARGET_ILCE7M3) && !defined(TARGET_A7C_203)
+#if !defined(TARGET_ILCE7M3)
 extern uint32_t rlcd_get_mount_adapter_type(void);
 extern int rlcd_get_panel_out_device(void);
 extern void rlcd_set_ee_fps_no_adapter(int dev);
@@ -89,7 +89,9 @@ int rlcd_hook_backup_read(uint32_t id, void *buf) {
 #if defined(TARGET_ILCE7M3) || defined(TARGET_A7C_203) || defined(RLCD_UNIVERSAL)
     R_STATE->all_reads++;
 #endif
-    if (rc == 0 && buf != (void *)0 && id == target_bk4_id()) {
+    /* Sony Backup_read returns byte count read (len(data) == 1 for 0x01071489) on success
+     * and negative error codes (-1..-4) on failure; accept rc >= 0 while rejecting rc < 0. */
+    if (rc >= 0 && buf != (void *)0 && id == target_bk4_id()) {
         volatile struct rear_lcd_60fps_state *st = R_STATE;
         st->read_hits++;
         if (st->enabled) {
@@ -109,7 +111,7 @@ extern uint32_t rlcd_set_fps_word __attribute__((visibility("hidden")));
 #endif
 
 static void apply_live_if_rear_lcd(volatile struct rear_lcd_60fps_state *st) {
-#if defined(TARGET_ILCE7M3) || defined(TARGET_A7C_203)
+#if defined(TARGET_ILCE7M3)
     (void)st;   /* no live apply (helpers not identified) */
     return;
 #else
@@ -155,8 +157,8 @@ static char *put_hex(char *dst, uint32_t v) {
 }
 
 static void write_log(int on, const volatile struct rear_lcd_60fps_state *st) {
-#ifdef TARGET_ILCE7M3
-    char buf[160];   /* the 4.04 line adds all= and orig= (129 bytes with the newline) */
+#if defined(TARGET_ILCE7M3) || defined(TARGET_A7C_203) || defined(RLCD_UNIVERSAL)
+    char buf[160];   /* adds all= and orig= (129 bytes with the newline) */
 #else
     char buf[128];
 #endif
@@ -173,7 +175,7 @@ static void write_log(int on, const volatile struct rear_lcd_60fps_state *st) {
     p = put_hex(p, st->last_panel_dev);
     p = put_str(p, " adp=0x");
     p = put_hex(p, st->last_adapter);
-#ifdef TARGET_ILCE7M3
+#if defined(TARGET_ILCE7M3) || defined(TARGET_A7C_203) || defined(RLCD_UNIVERSAL)
     p = put_str(p, " all=0x");
     p = put_hex(p, st->all_reads);
     p = put_str(p, " orig=0x");

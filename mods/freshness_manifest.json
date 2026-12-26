@@ -24,11 +24,11 @@
     },
     {
       "mod_path": "mods/rear_lcd_60fps/RearLcd60fps.mod",
-      "mod_sha256": "8ab10fe3bb779748919b770af066138e0a83f5b9ec4dfc5c723a37b7a1bb03ed",
+      "mod_sha256": "bc088adde8871330b95012e7bc0e420c77f557ec0f9ce54cf55fb3d02011b26c",
       "sources": {
-        "mods/rear_lcd_60fps/rear_lcd_60fps.c": "6e89624fc1739f06b92c8320f6842c6bb9146da8bc2b4b2731b7528cd301ff8b",
-        "mods/rear_lcd_60fps/rear_lcd_60fps_trampoline.S": "127c6ffe2d33957634ed5d2f4ef2f6ba2cff0dcbade26a21b8bb0b62d5b9b3f8",
-        "mods/rear_lcd_60fps/build_v2_wsl.sh": "82127458a471ba2c8a44ee4ce3e60613c9596390924c993a21ae8cbb3d772b93"
+        "mods/rear_lcd_60fps/rear_lcd_60fps.c": "ef1685b77f10bc51fa392aa1722996f1f6ffd8cfec1e33df8d73efcaccd14263",
+        "mods/rear_lcd_60fps/rear_lcd_60fps_trampoline.S": "adc49fac65e439bb80875446e505090fc9a78a65f889cce0893d036d4f922517",
+        "mods/rear_lcd_60fps/build_v2_wsl.sh": "c33f1d21c732ed1d0649714b1bb0d5bedf1a1f597bfcad4385e95a828ab6f4f9"
       },
       "rebuild_cmd": "bash mods/rear_lcd_60fps/build_v2_wsl.sh <out> --target universal"
     },
@@ -101,9 +101,9 @@
     },
     {
       "mod_path": "mods/mods_ui/ModsUI.mod",
-      "mod_sha256": "62e3a6a6eb2c0b3429451e7b6753c773dd42eb55d54883931a6d6db9f4ea4722",
+      "mod_sha256": "2e159a0ab3630826cb4bfff3e09c57fb76e39aa6484c54f87a8fc0c884ad4a5a",
       "sources": {
-        "mods/mods_ui/mods_ui.c": "ddc4ee6497479fd2f9599fe8588b546a41859830dd387c1a81f88cf832bb83d8",
+        "mods/mods_ui/mods_ui.c": "66e391384e8d18ee82a52dad90e3a1de4db32de6f8ab2ac4d43776c787836130",
         "mods/mods_ui/mods_ui_trampoline.S": "0ebb2e22e0ecbe4dbbea492fea5d8bd56442a7e01f078611b8ed36bf754ceced",
         "mods/mods_ui/modsui_font.h": "44c9803091b7a864c1286a448218682e58b8844ae9bacf22b4995e0090781b3b",
         "mods/mods_ui/targets.json": "3729e1834ca23a42c9e91b52cea0d4682d279c2f59b0398a99f7988ca55ea856"
@@ -112,9 +112,9 @@
     },
     {
       "mod_path": "mods/ilce_6400_8257/ModsUI.mod",
-      "mod_sha256": "ec1cef2eb9504bb37887186aa0c2e71d0ade65b37f51f0694a056a907d93620e",
+      "mod_sha256": "891d98451af3f9a7b6302ab1c049c6cfc02927fa0d13999f22c07eecc4fed491",
       "sources": {
-        "mods/mods_ui/mods_ui.c": "ddc4ee6497479fd2f9599fe8588b546a41859830dd387c1a81f88cf832bb83d8",
+        "mods/mods_ui/mods_ui.c": "66e391384e8d18ee82a52dad90e3a1de4db32de6f8ab2ac4d43776c787836130",
         "mods/mods_ui/mods_ui_trampoline.S": "0ebb2e22e0ecbe4dbbea492fea5d8bd56442a7e01f078611b8ed36bf754ceced",
         "mods/mods_ui/modsui_font.h": "44c9803091b7a864c1286a448218682e58b8844ae9bacf22b4995e0090781b3b",
         "mods/mods_ui/targets.json": "3729e1834ca23a42c9e91b52cea0d4682d279c2f59b0398a99f7988ca55ea856"
@@ -123,9 +123,9 @@
     },
     {
       "mod_path": "mods/ilce_7c_203/ModsUI.mod",
-      "mod_sha256": "89400b9180b66f7772178e04633c65696f0b5f3d973c4fbfac26aa0af04720a1",
+      "mod_sha256": "3e147c3000c32671276b5e2dca2e715955ade9001d456b1ab7756876d7285e74",
       "sources": {
-        "mods/mods_ui/mods_ui.c": "ddc4ee6497479fd2f9599fe8588b546a41859830dd387c1a81f88cf832bb83d8",
+        "mods/mods_ui/mods_ui.c": "66e391384e8d18ee82a52dad90e3a1de4db32de6f8ab2ac4d43776c787836130",
         "mods/mods_ui/mods_ui_trampoline.S": "0ebb2e22e0ecbe4dbbea492fea5d8bd56442a7e01f078611b8ed36bf754ceced",
         "mods/mods_ui/modsui_font.h": "44c9803091b7a864c1286a448218682e58b8844ae9bacf22b4995e0090781b3b",
         "mods/mods_ui/targets.json": "3729e1834ca23a42c9e91b52cea0d4682d279c2f59b0398a99f7988ca55ea856"
@@ -134,9 +134,9 @@
     },
     {
       "mod_path": "mods/ilce_7rm4a/ModsUI.mod",
-      "mod_sha256": "32dfbc78c73d4037e2dcfe6050f6bc71730effa2c902daa3d5b25e9871c9203e",
+      "mod_sha256": "9252fc38a60e3d9b5b90a4934a50c5cce4e3abfe19ea4617910936beb1d3aadf",
       "sources": {
-        "mods/mods_ui/mods_ui.c": "ddc4ee6497479fd2f9599fe8588b546a41859830dd387c1a81f88cf832bb83d8",
+        "mods/mods_ui/mods_ui.c": "66e391384e8d18ee82a52dad90e3a1de4db32de6f8ab2ac4d43776c787836130",
         "mods/mods_ui/mods_ui_trampoline.S": "0ebb2e22e0ecbe4dbbea492fea5d8bd56442a7e01f078611b8ed36bf754ceced",
         "mods/mods_ui/modsui_font.h": "44c9803091b7a864c1286a448218682e58b8844ae9bacf22b4995e0090781b3b",
         "mods/mods_ui/targets.json": "3729e1834ca23a42c9e91b52cea0d4682d279c2f59b0398a99f7988ca55ea856"

@@ -70,6 +70,8 @@
 #define MAX_ROWS     16u
 #define EVT_SLOTS    32u
 #define ESCAPE_MS    3000u
+#define MUI_MAX_STREAM_MAPS 16u
+#define MUI_OWNER_TOK       0x4D554931u /* "MUI1" */
 
 /* View modes */
 #define VIEW_TOP     0
@@ -145,7 +147,22 @@ typedef struct {
     uint32_t shim_slot_addr;
     void    *gfx_mem;                  /* mmap2'd mui_gfx_t */
     mui_evt_t evt[EVT_SLOTS];
+    /* Appended strictly after evt[] to preserve Unicorn test BSS offsets (OFF_ON..OFF_EVT_BASE). */
+    uint8_t *static_osd_a;
+    uint8_t *static_osd_b;
+    volatile uint32_t dyn_pa[2];
+    volatile uint32_t dyn_dirty;
+    volatile uint32_t render_seq;
+    uint32_t smap_cnt;
+    uint32_t smap_va[MUI_MAX_STREAM_MAPS];
+    uint32_t smap_pa[MUI_MAX_STREAM_MAPS];
+    uint32_t smap_sz[MUI_MAX_STREAM_MAPS];
+    int32_t  rnd_h;
+    uint32_t rnd_sub_active;
+    uint32_t log_flags;
+    uint32_t last_dyn_logged;
 } mui_state_t;
+_Static_assert(sizeof(mui_state_t) <= 2048u, "mui_state_t fits --bss 2048");
 
 typedef struct {
     uint32_t bb[W * H];                /* 854x480 logical RGBA8888 canvas */
@@ -301,41 +318,65 @@ static int line_contains(const char *s, const char *e, const char *needle, int n
 }
 
 static int discover_maps(mui_state_t *st) {
-    long buf = sc6(192 /* mmap2 */, 0, 65536, 3, 0x22, -1, 0);
-    if (buf < 0 && buf > -4096) return 0;
-    long fd = sc3(5, (long)"/proc/self/maps", 0, 0), n = 0, r;
-    if (fd >= 0) {
-        while (n < 65535 && (r = sc3(3, fd, buf + n, 65535 - n)) > 0) n += r;
-        sc3(6, fd, 0, 0);
-    }
-    ((char *)buf)[n] = 0;
-    const char *p = (const char *)buf;
-    uint8_t *a = 0, *b = 0;
+    long fd = sc3(5, (long)"/proc/self/maps", 0, 0);
+    if (fd < 0) return st->shim_slot_addr != 0u;
+    uint8_t *sa = 0, *sb = 0;
     uint32_t tc_base = 0;
-    while (*p) {
-        const char *q = p;
-        uint32_t lo = parse_hex(&q), hi = 0, off;
-        if (*q == '-') { q++; hi = parse_hex(&q); }
-        while (*q == ' ') q++;
-        while (*q && *q != ' ') q++;
-        while (*q == ' ') q++;
-        off = parse_hex(&q);
-        const char *e = q;
-        while (*e && *e != '\n') e++;
-        if (line_contains(q, e, "/dev/stream", 11) && hi - lo >= (uint32_t)(PW * H * 2)) {
-            if (off == OSD_A_PA) a = (uint8_t *)lo;
-            if (off == OSD_B_PA) b = (uint8_t *)lo;
+    uint32_t va[MUI_MAX_STREAM_MAPS], pa[MUI_MAX_STREAM_MAPS], sz[MUI_MAX_STREAM_MAPS];
+    uint32_t cnt = 0u;
+    const uint32_t min_osd = (uint32_t)(PW * H * 2);
+    char rbuf[512];
+    char line[192];
+    int llen = 0;
+    for (;;) {
+        long r = sc3(3, fd, (long)rbuf, (long)sizeof(rbuf));
+        if (r <= 0) break;
+        for (int i = 0; i < (int)r; i++) {
+            char ch = rbuf[i];
+            if (ch != '\n') {
+                if (llen < (int)sizeof(line) - 1) line[llen++] = ch;
+                continue;
+            }
+            line[llen] = '\0';
+            const char *e = line + llen;
+            llen = 0;
+            const char *q = line;
+            uint32_t lo = parse_hex(&q), hi = 0, off = 0;
+            if (*q != '-') continue;
+            q++;
+            hi = parse_hex(&q);
+            while (*q == ' ') q++;
+            const char *perms = q;
+            while (*q && *q != ' ') q++;
+            int is_w = (q - perms >= 2 && perms[1] == 'w');
+            while (*q == ' ') q++;
+            off = parse_hex(&q);
+            if (!tc_base && off == 0u && line_contains(q, e, "libtestcmd.so", 13)) {
+                tc_base = lo;
+            }
+            if (is_w && hi > lo && (hi - lo) >= min_osd && line_contains(q, e, "/dev/stream", 11)) {
+                if (cnt < MUI_MAX_STREAM_MAPS) {
+                    va[cnt] = lo;
+                    pa[cnt] = off;
+                    sz[cnt] = hi - lo;
+                    cnt++;
+                }
+                if (off == OSD_A_PA) sa = (uint8_t *)lo;
+                if (off == OSD_B_PA) sb = (uint8_t *)lo;
+            }
         }
-        if (!tc_base && off == 0u && line_contains(q, e, "libtestcmd.so", 13)) {
-            tc_base = lo;
-        }
-        p = *e ? e + 1 : e;
     }
-    sc3(91 /* munmap */, buf, 65536, 0);
-    st->osd_a = a;
-    st->osd_b = b;
+    sc3(6, fd, 0, 0);
+    for (uint32_t k = 0; k < cnt; k++) {
+        st->smap_va[k] = va[k];
+        st->smap_pa[k] = pa[k];
+        st->smap_sz[k] = sz[k];
+    }
+    st->smap_cnt = cnt;
+    st->static_osd_a = sa;
+    st->static_osd_b = sb;
     if (tc_base) st->shim_slot_addr = tc_base + SHIM_OFF;
-    return a && b && st->shim_slot_addr;
+    return st->shim_slot_addr != 0u;
 }
 
 static MlUiApi *get_ui_api(mui_state_t *st) {
@@ -345,6 +386,100 @@ static MlUiApi *get_ui_api(mui_state_t *st) {
     MlUiApi *api = (MlUiApi *)s->ui_api;
     if (!api || api->magic != MLV2_UI_API_MAGIC) return 0;
     return api;
+}
+
+static MlBusApi *get_bus_api(mui_state_t *st) {
+    if (!st->shim_slot_addr) return 0;
+    ShimState *s = *(ShimState *volatile *)st->shim_slot_addr;
+    if (!s || s->magic != MLV2_SHIM_MAGIC || s->bus_api_magic != MLV2_BUS_API_MAGIC) return 0;
+    MlBusApi *bus = (MlBusApi *)s->bus_api;
+    if (!bus || bus->magic != MLV2_BUS_API_MAGIC) return 0;
+    return bus;
+}
+
+static void mui_render_cb(void *cmd, const void *records, int count, uint32_t phase, void *user) {
+    (void)cmd;
+    if (phase != MLV2_RENDER_BEFORE) return;
+    mui_state_t *st = (mui_state_t *)user;
+    if (!st || (uint32_t)records < 0x00100000u || (((uint32_t)records & 3u) != 0u) || count <= 0) return;
+    int lim = count > 8 ? 8 : count;
+    for (int i = 0; i < lim; i++) {
+        uint32_t rec = (uint32_t)records + (uint32_t)i * 32u;
+        uint16_t src_h = *(const volatile uint16_t *)(rec + 8u);
+        uint16_t src_w = *(const volatile uint16_t *)(rec + 10u);
+        int16_t  rec_fmt = *(const volatile int16_t *)(rec + 12u);
+        uint32_t pa = *(const volatile uint32_t *)(rec + 20u);
+        if (rec_fmt != 2 || src_w != PW || src_h != H || !pa) continue;
+        if (pa != st->dyn_pa[0] && pa != st->dyn_pa[1]) {
+            st->dyn_pa[1] = st->dyn_pa[0];
+            st->dyn_pa[0] = pa;
+            __sync_synchronize();
+            st->dyn_dirty = 1u;
+        }
+        st->render_seq++;
+    }
+}
+
+static void bus_sub_ensure(mui_state_t *st) {
+    if (st->rnd_sub_active) return;
+    MlBusApi *bus = get_bus_api(st);
+    if (!bus || !(bus->caps & MLV2_BUS_CAP_RENDER) || !bus->render_subscribe) return;
+    int h = bus->render_subscribe(MUI_OWNER_TOK, MLV2_RENDER_BEFORE, 100, mui_render_cb, st);
+    if (h >= 0) {
+        st->rnd_h = h;
+        st->rnd_sub_active = 1u;
+        if (!(st->log_flags & 4u)) {
+            st->log_flags |= 4u;
+            mui_log(st, "bus_ok", (uint32_t)h);
+        }
+    }
+}
+
+static void bus_sub_release(mui_state_t *st) {
+    if (!st->rnd_sub_active) return;
+    MlBusApi *bus = get_bus_api(st);
+    if (bus && bus->render_unsubscribe) bus->render_unsubscribe(st->rnd_h);
+    st->rnd_sub_active = 0u;
+    st->rnd_h = -1;
+}
+
+static uint8_t *lookup_smap_pa(const mui_state_t *st, uint32_t pa) {
+    if (!pa) return 0;
+    const uint32_t need = (uint32_t)(PW * H * 2);
+    for (uint32_t k = 0; k < st->smap_cnt && k < MUI_MAX_STREAM_MAPS; k++) {
+        uint32_t mpa = st->smap_pa[k];
+        uint32_t msz = st->smap_sz[k];
+        if (pa >= mpa && (pa - mpa) <= msz && need <= msz - (pa - mpa)) {
+            return (uint8_t *)(st->smap_va[k] + (pa - mpa));
+        }
+    }
+    return 0;
+}
+
+static int resolve_osd_planes(mui_state_t *st, int allow_rescan) {
+    uint32_t p0 = st->dyn_pa[0];
+    uint32_t p1 = st->dyn_pa[1];
+    uint8_t *v0 = lookup_smap_pa(st, p0);
+    uint8_t *v1 = lookup_smap_pa(st, p1);
+    if (((p0 && !v0) || (p1 && !v1)) && allow_rescan) {
+        discover_maps(st);
+        v0 = lookup_smap_pa(st, p0);
+        v1 = lookup_smap_pa(st, p1);
+    }
+    if (v0) {
+        st->osd_a = v0;
+        st->osd_b = (v1 && v1 != v0) ? v1 : 0;
+        if (p0 != st->last_dyn_logged) {
+            st->last_dyn_logged = p0;
+            mui_log(st, "dyn_pa", p0);
+        }
+    } else {
+        if (!st->static_osd_a && allow_rescan) discover_maps(st);
+        st->osd_a = st->static_osd_a;
+        st->osd_b = st->static_osd_b;
+    }
+    st->dyn_dirty = 0u;
+    return st->osd_a != 0;
 }
 
 /* ---------------- Fast 854x480 software rasterizer (adapted from hybrid_gui.c) ---------------- */
@@ -575,26 +710,31 @@ static void draw_text19(mui_gfx_t *g, int x, int y, const char *s, uint32_t col)
     }
 }
 
-/* Is this cached OSD VA still mapped? msync(MS_ASYNC) fails with -ENOMEM only when the probed
- * page is unmapped (the Recipe Lab osd_ok pattern); any other result counts as mapped. */
+/* Is this cached OSD VA still mapped across its full 640x480 RGBA4444 span? */
 static int osd_map_alive(uint32_t addr) {
-    return addr && sc3(144 /* msync */, (long)(addr & ~0xfffu), 4096, 1 /* MS_ASYNC */) == 0;
+    if (!addr) return 0;
+    uint32_t last = addr + (uint32_t)(PW * H * 2) - 1u;
+    return sc3(144 /* msync */, (long)(addr & ~0xfffu), 4096, 1 /* MS_ASYNC */) == 0 &&
+           sc3(144 /* msync */, (long)(last & ~0xfffu), 4096, 1 /* MS_ASYNC */) == 0;
 }
 
 /* ---------------- Dirty-scanline RGBA4444 flush (strictly y = CONTENT_Y0 .. H-1) ---------------- */
 static void flush_to_osd(mui_state_t *st, mui_gfx_t *g) {
-    if (!st->osd_a || !st->osd_b) return;
-    /* Stale-VA guard (thread-contention audit): osd_a/osd_b are cached by discover_maps and were
-     * trusted indefinitely; if Sony unmaps/remaps the stills planes on a mode switch, the writes
-     * below would fault or corrupt. Probe both planes first: on failure drop the cache so the
-     * thread loop re-runs discover_maps, and force a full repaint onto the new planes (prev_osd
-     * describes the old ones). Cost: two msync syscalls per flush, only while animating. */
-    if (!osd_map_alive((uint32_t)st->osd_a) || !osd_map_alive((uint32_t)st->osd_b)) {
+    if (!st->osd_a) return;
+    if (!osd_map_alive((uint32_t)st->osd_a)) {
+        mui_log(st, "osd_dead", (uint32_t)st->osd_a);
         st->osd_a = 0;
         st->osd_b = 0;
+        st->dyn_dirty = 1u;
         g->force_full = 1;
         return;
     }
+    if (st->osd_b && !osd_map_alive((uint32_t)st->osd_b)) {
+        st->osd_b = 0;
+        st->dyn_dirty = 1u;
+    }
+    uint8_t *plane_a = st->osd_a;
+    uint8_t *plane_b = (st->osd_b && st->osd_b != plane_a) ? st->osd_b : 0;
     uint16_t line_buf[PW];
     for (int y = CONTENT_Y0; y < H; y++) {
         const uint32_t *src = &g->bb[y * W];
@@ -610,18 +750,23 @@ static void flush_to_osd(mui_state_t *st, mui_gfx_t *g) {
             if (px != prev[x]) dirty = 1;
         }
         if (!dirty) continue;
-        volatile uint32_t *da = (volatile uint32_t *)(st->osd_a + y * PW * 2);
-        volatile uint32_t *db = (volatile uint32_t *)(st->osd_b + y * PW * 2);
+        volatile uint32_t *da = (volatile uint32_t *)(plane_a + y * PW * 2);
+        volatile uint32_t *db = plane_b ? (volatile uint32_t *)(plane_b + y * PW * 2) : 0;
         uint32_t *dp = (uint32_t *)prev;
         const uint32_t *sp = (const uint32_t *)line_buf;
         for (int i = 0; i < PW / 2; i++) {
             uint32_t w = sp[i];
             dp[i] = w;
             da[i] = w;
-            db[i] = w;
+            if (db) db[i] = w;
         }
     }
+    __asm__ volatile("dsb" ::: "memory");
     g->force_full = 0;
+    if (!(st->log_flags & 8u)) {
+        st->log_flags |= 8u;
+        mui_log(st, "flush_ok", (uint32_t)plane_a);
+    }
 }
 
 /* ---------------- Model sync & navigation ---------------- */
@@ -1197,6 +1342,7 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
     gfx_init_tables(g);
 
     uint32_t last_enter_seq = 0u;
+    uint32_t last_render_seq = 0u;
     uint32_t was_active = 0u;
     uint32_t need_redraw = 0u;
 
@@ -1206,6 +1352,7 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
          * without it the reads below lean on sleep_ms's syscall asm barrier alone. */
         __sync_synchronize();
         if (st->thread_gen != my_gen) {
+            bus_sub_release(st);
             mui_log(st, "thread_exit", my_gen);
             /* Superseded by the next ON's thread (MLv2 zeroes BSS there, losing
              * gfx_mem and the stack base): release both mappings before exiting so
@@ -1222,6 +1369,7 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
             st->escape = 1u;
 
         if (!st->on || st->escape) {
+            bus_sub_release(st);
             if (was_active) {
                 st->ui_active = 0u;
                 st->in_subview = 0u;
@@ -1233,13 +1381,22 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
             continue;
         }
 
-        if (!st->osd_a || !st->shim_slot_addr) {
+        if (!st->shim_slot_addr) {
             if (!discover_maps(st)) { sleep_ms(200u); continue; }
-            mui_log(st, "maps_ok", (uint32_t)st->osd_a);
+            mui_log(st, "shim_ok", st->shim_slot_addr);
         }
+
+        bus_sub_ensure(st);
 
         MlUiApi *api = get_ui_api(st);
         if (!api) { sleep_ms(100u); continue; }
+
+        if (st->dyn_dirty || !st->osd_a) {
+            if (resolve_osd_planes(st, 1) && !(st->log_flags & 2u)) {
+                st->log_flags |= 2u;
+                mui_log(st, "maps_ok", (uint32_t)st->osd_a);
+            }
+        }
 
         if (!api->on_mods_tab) {
             if (was_active) {
@@ -1258,9 +1415,13 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
         if (!was_active || seq != last_enter_seq) {
             last_enter_seq = seq;
             if (!was_active) {
-                /* Wait briefly so Sony finishes drawing the stock top tab bar into OSD A/B */
+                /* Wait briefly so Sony finishes drawing the stock top tab bar into OSD */
                 sleep_ms(45u);
                 if (!api->on_mods_tab || !st->on || st->escape) continue;
+                if (!resolve_osd_planes(st, 1)) {
+                    sleep_ms(30u);
+                    continue;
+                }
                 g->view_mode = VIEW_TOP;
                 g->sel = 0;
                 g->target_scroll_y = 0;
@@ -1276,6 +1437,7 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
                 st->ui_active = 1u;
                 api->ui_active = 1u;
                 was_active = 1u;
+                last_render_seq = st->render_seq;
                 mui_log(st, "enter_tab", g->mod_count);
             } else {
                 sync_model(g, api);
@@ -1292,6 +1454,17 @@ __attribute__((noreturn, used)) static void mui_thread(uint32_t my_stack) { /* o
             st->in_subview = 0u;
             sleep_ms(30u);
             continue;
+        }
+
+        if (st->dyn_dirty) {
+            resolve_osd_planes(st, 1);
+            g->force_full = 1;
+            need_redraw = 1u;
+        }
+        if (st->render_seq != last_render_seq) {
+            last_render_seq = st->render_seq;
+            g->force_full = 1;
+            need_redraw = 1u;
         }
 
         if (st->evt_tail != st->evt_head) {

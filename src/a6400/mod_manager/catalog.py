@@ -1069,13 +1069,16 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         filename="RearLcd60fps.mod",
         summary="Selects the 60fps rear LCD refresh backup setting (Backup_read hook).",
         details=(
-            "SMOD v2 Backup_read hook port for ILCE-7C FW 2.03 (libbackup.so + 0x1204, Unicorn-verified). "
-            "Live hook install/remove passed cleanly (E2600016), but ovr=0 hits=0 persisted after "
-            "Display Quality = High + EVF eye-sensor wave in PC Remote (E2600017; TARGET_A7C_203 lacks "
-            "live-apply helper; viewUnified2.so + 0x437664 confirmed)."
+            "Universal SMOD v2 Backup_read hook + live-apply mod for ILCE-7C FW 2.03 (libbackup.so + 0x1204, "
+            "viewUnified2.so +0x44a28e isCameraNotBatteryPowered() / +0x473f70 panel getter / +0x437664 "
+            "setCameraDispResolutionEEFrameRateNoAdapter). Fixed the universal Backup_read rc >= 0 contract "
+            "(Sony returns byte count 1, not 0). Verified live on physical ILCE-7C FW 2.03 with Display "
+            "Quality = High (E2600018: on=1 ovr=1 hits=1 apply=1 dev=1 adp=0 orig=0x02; on=0 ovr=0xd "
+            "hits=0xe apply=2 clean stock restore)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Hook verified live (E2600016/E2600017; override not yet triggered)",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600018)",
         candidate_paths=(
             "bundled_mods/RearLcd60fps.mod",
             "mods/rear_lcd_60fps/RearLcd60fps.mod",
@@ -1090,12 +1093,13 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
         summary="60 FPS animated dark card UI & touch controls for the Mods tab (preserves Sony top tab bar).",
         details=(
             "SMOD v2 InfraInput::SendAttachEvent hook port for ILCE-7C FW 2.03 (libObj.so + 0x8c2490, "
-            "OSD 0x22AB2000/0x22B48000, Unicorn-verified). Hot-push, ON/OFF lifecycle, and on_mods_tab=1 "
-            "verified on physical ILCE-7C FW 2.03 (E2600016/E2600017), but the dark card UI did not render "
-            "on physical Tab 7 (draw hook / OSD target follow-up needed)."
+            "streaming /proc/self/maps + MlBusApi BUS1 dynamic OSD discovery with static 0x22AB2000/"
+            "0x22B48000 fallback). Verified on physical ILCE-7C FW 2.03 Tab 7 (E2600018: maps_ok, "
+            "dyn_pa 0x22b48000, enter_tab 14, flush_ok, user-confirmed dark card UI render, clean OFF)."
         ),
-        status="experimental",
-        target_note="ILCE-7C (FW 2.03) · Hot-push & ON/OFF verified; UI did not render (E2600016/E2600017)",
+        status="verified",
+        device_tested=True,
+        target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600018)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/ModsUI.mod",
             "mods/ilce_7c_203/ModsUI.mod",
@@ -1198,6 +1202,7 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
             "Coexists cleanly with SilentShutterUnlock, FilmSimulations, and MenuTouchFull."
         ),
         status="verified",
+        device_tested=True,
         target_note="ILCE-7C (FW 2.03) · Hardware-verified (E2600001)",
         candidate_paths=(
             "bundled_mods/ilce_7c_203/EShutterSpeed.mod",
@@ -1226,6 +1231,7 @@ BUILTIN_RUNTIME_MODS_ILCE7C_203: tuple[BuiltinModSpec, ...] = (
             "usb_wifi_active crash guards."
         ),
         status="experimental",
+        device_tested=True,
         target_note="ILCE-7C (FW 2.03) · 5 GHz OTA verified with allow_untested=1 & country=US (E2600016/E2600017)",
         candidate_paths=_WIFISYNC_PATHS,
         artifact_globs=_WIFISYNC_BUILD_GLOBS,

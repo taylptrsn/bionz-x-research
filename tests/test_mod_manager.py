@@ -2660,7 +2660,15 @@ class TestIlce7cTargets(unittest.TestCase):
             self.assertIn("B6/B8", by_id_203["arrivederci"]["target_note"])
             self.assertIn("E2600016", by_id_203["wifisync"]["target_note"])
             self.assertIn("E2600017", by_id_203["wifisync"]["target_note"])
+            self.assertTrue(by_id_203["wifisync"]["device_tested"])
+            self.assertEqual(by_id_203["wifisync"]["status"], "experimental")
             self.assertIn("E2600017", by_id_203["cine422"]["target_note"])
+            self.assertEqual(by_id_203["rear_lcd_60fps"]["status"], "verified")
+            self.assertTrue(by_id_203["rear_lcd_60fps"]["device_tested"])
+            self.assertIn("E2600018", by_id_203["rear_lcd_60fps"]["target_note"])
+            self.assertEqual(by_id_203["mods_ui"]["status"], "verified")
+            self.assertTrue(by_id_203["mods_ui"]["device_tested"])
+            self.assertIn("E2600018", by_id_203["mods_ui"]["target_note"])
 
     def test_validate_and_resolve_mlv2_build_for_a7c_targets(self) -> None:
         for tid in ("ilce_7c", "ilce_7c_203"):
@@ -3290,6 +3298,7 @@ class TestIlce7c203EShutterSpeedRelease(unittest.TestCase):
             es = by_id["eshutter_speed"]
             self.assertEqual(es["filename"], "EShutterSpeed.mod")
             self.assertEqual(es["status"], "verified")
+            self.assertTrue(es["device_tested"])
             self.assertTrue(es["available"])
             self.assertEqual(es["smod"]["version"], 2)
             self.assertEqual(es["smod"]["hook_count"], 0)

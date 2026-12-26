@@ -101,7 +101,7 @@ SPECS = [
     ("reference_layout_ilce6400.txt",   0x644F1000, 0x000D0798, 0x15890fe1, 0x159e9e21, 0x159e89a1),
     ("reference_layout_ilce6400.txt",   0x644D3380, 0x000CEE64, 0, 0, 0),
     ("reference_layout_ilce6400a.txt",  0x644F5B80, 0x000D079C, 0x131f3a0d, 0x1334de61, 0x1334c9e1),
-    ("reference_layout_ilce7c_203.txt", 0x64588400, 0x000CA5C4, 0, 0, 0),
+    ("reference_layout_ilce7c_203.txt", 0x64588400, 0x000CA5C4, 0x15a3028f, 0x15a59f71, 0x15a1d665),
     ("reference_layout_ilce7m3.txt",    0x64696C80, 0x000BCC34, 0, 0, 0),
     ("reference_layout_ilce7rm4a.txt",  0x645B1A00, 0x000C8B1C, 0x1437ebf1, 0x14399d75, 0x14480ab9),
 ]

@@ -53,7 +53,7 @@ elif [[ "$TARGET" == "ilce_7rm4a" || "$TARGET" == "ilce_7rm4a_113" ]]; then
   LAYOUT=tools/native_camera/mlv2/reference_layout_ilce7rm4a.txt
   # Key / touch codes 0x1101xxxx / 0x150xxxxx fall inside CautionConfig.so (0x14c71000..0x15b6f000) in
   # this layout; they are event codes, not pointers.
-  for v in 0x11013001 0x11013004 0x15010040 0x15010050 0x15010060 0x15010070 0x15010080 0x15010090 0x150100e0 0x150100f0 0x15010100 0x15010110 0x15040010 0x15070030 0x15070040 0x15070050; do no_reloc+=(--no-reloc "$v"); done
+  for v in 0x11013001 0x11013004 0x15010040 0x15010050 0x15010060 0x15010070 0x1501007f 0x15010080 0x15010090 0x150100e0 0x150100f0 0x15010100 0x1501010f 0x15010110 0x15040010 0x1507002f 0x15070030 0x15070040 0x15070050; do no_reloc+=(--no-reloc "$v"); done
 else
   echo "Unsupported target: $TARGET" >&2; exit 2
 fi
