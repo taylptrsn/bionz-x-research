@@ -5933,7 +5933,8 @@
         "C2600011",
         "C2600012",
         "C2600013",
-        "C2600014"
+        "C2600014",
+        "C2600015"
       ],
       "inactive_claims": [
         "C18",
@@ -37902,6 +37903,15 @@
         "kind": "claim",
         "id": "C2600014",
         "file": "2600014-prism-link-telemetry-slices1-4-and-crash-logging-a7c-203.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600015": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600015",
+        "file": "2600015-ilce-7c-203-filmsim-modal-filmpost-mp4-parity.md",
         "status": "verified-physical"
       }
     ],
@@ -70436,6 +70446,9 @@
       "mods"
     ],
     "2600014-prism-link-telemetry-slices1-4-and-crash-logging-a7c-203.md": [
+      "mods"
+    ],
+    "2600015-ilce-7c-203-filmsim-modal-filmpost-mp4-parity.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

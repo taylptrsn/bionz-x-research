@@ -97,6 +97,7 @@ records = [
   "E2600012",
   "E2600013",
   "E2600014",
+  "E2600015",
 ]
 
 [[entity]]
@@ -1029,3 +1030,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (pid=162; ILCE-6400 remains QEMU-only) verification of Prism Link telemetry Slices 1-4 (29ca1b45a, 899160c43, f70c36ea2, 54e93e82a) and intentional crash/contention tests (Levels 1-3): RAM-only daemon lockfiles (/tmp_bt/prism/watchd.lock, /tmp_bt/prism_usb_debugd.lock), trace (5/5 JSONL, monotonic uptime_ms 2249350->2252800, dmm_log_tail + uipc_nonzero_q), Slice 3 PrismLink.mod (31,456 B, repo 96c87fb1..., SD 34d214bd..., 64-entry flight ring decoded cross-thread UI_ENTER/UI_EXIT tid=404 + CMD tid=778, crash-bundle 13 files incl. flight.txt, flight --clear->0, usb core 9/9 PASS), Slice 4 PrismLink.mod (32,672 B, code_bytes=29,040, 16,480 B headroom to raised 48 KiB budget, repo 8b1f43ae..., SD b8e1ee52..., default crash_guard=false, crash-guard on/off OK, crash-bundle loaded_mods FNV resolution to PrismLink.mod/ModsTabLook.mod, usb core 9/9 PASS). Level 1 isolated SIGSEGV probe verified ARM32 ucontext_t offsets and char 1:11 /tmp_bt/prism/kmsg (kmsg_writev 0x60299d7c -> printk 0x603cd494 -> /proc/klog) with zero reboot. Level 2 volatile prism_watchd.elf (11,340 B) emitted 8-section freeze reports (9,043 B im_gone + ui_and_helper_stall filtering 191->9 threads with SysRq 'w' kernel backtraces). Level 3 confirmed tgkill + handler return triggers em_exception_monitor WARMBOOT (~8 s back to PC Remote, boot_id=3552d36e-..., usb core 9/9 PASS) with <2>PRISM_CRASH_WB2 surviving verbatim in /proc/klog (131,060 B); fixed wrapped 128 KiB ring segmentation in _segment_klog_boots() + PRISM_CRASH marker (54e93e82a), live-verified klog --prev-boot (boot_count=2, selected_boot=0, wrapped_head=true)."
 evidence = ["E2600014"]
+
+[[claim]]
+id = "C2600015"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (pid=162, boot_id=3552d36e-38aa-4956-807b-f27b1d78242a, zero crashes/reboots; ILCE-6400/other bodies untested) verification finishing the FilmSim modal-control branch: fixed 4 defects in film_sim_live_template.c (LK_ENTER_REL swallow inside LIVE_ARMED, tick_key_modal() across timer/render/ppf/worker/release-edge for static A7C OSD, menu/playback cleanup, and live_touch_dispatch cleanup/refresh), added TestModalControls (8/8 PASS + 73 existing Unicorn PASS), rebuilt template + all 3 FilmSimulations.mod (a7c_203 109,220 B, flags=0x148, FNV=c83dcea9, sha256 e4959f8f...) and ALIGN(8) universal FilmPost.mod (43,764 B, code_bytes=41,800, sha256 3d7a6393...). Modal soak passed short CENTER tap passthrough, hold_arm/lock, non-zero pre_arm_idx MENU cancel_revert (monochrome Acros sat 12.42 -> 2.73, R/B 1.4399 -> 1.0104), 8.032 s idle_lock, collapsed MENU passthrough, and 5x soak + Stock reset. Recorded MP4 color parity confirmed via mp4_verify (5/5 1920x1080 High L4.2 59.94 fps 52.7-56.7 Mbps) + macOS AVFoundation frame extraction in both PP Off (Stock 21.92 / Acros 2.54 / Velvia 26.39) and PP8 S-Log3 (Stock 7.32 / Acros 0.48 / Velvia 7.63). ALIGN(8) FilmPost.mod hot-pushed cleanly over PLU0 with zero tgl_err and live submenu control, but zero fp_jpg/fp_enc fired on PC-Only 6000x4000 captures (DSC05116-DSC05120.JPG absent from SD DCIM/)."
+evidence = ["E2600015"]

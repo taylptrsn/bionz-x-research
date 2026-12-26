@@ -70,9 +70,9 @@
     },
     {
       "mod_path": "mods/film_sims/FilmSimulations.mod",
-      "mod_sha256": "614e2d01aa5f6e9d0003ad7f98923774a6e09e3109fc5813c11688f9f178715b",
+      "mod_sha256": "140e440ffd109c90636142c5a9d5c805f30c625bff748840ed53a353006d09ab",
       "sources": {
-        "mods/film_sims/live_picker/film_sim_live_template.c": "f61e9511bba3dd46b8ffdc8f6dd6753a2fdc72022f39d91ff5c81dc9d27e6633",
+        "mods/film_sims/live_picker/film_sim_live_template.c": "8bf8496bf72a4f5260ad51d5dce29b8c6fbf56ef28b3e601fb0016fb21aade43",
         "mods/film_sims/live_picker/film_sim_live_trampoline.S": "f8412a8b6db014b5784a04c57af3ad412fa2c79c134cfed63fb6338538b6d789",
         "apps/isp-studio/crates/bionz-preset/src/lib.rs": "ec4987ede1d1c78c2cbf76a7819398432d77206d9270c14a906ed2465daa1923",
         "apps/isp-studio/crates/bionz-preset/src/smod_v2.rs": "42de2846927c62463f269d940bee97e68255264793f2c4d42244c358eaf90717",
@@ -82,7 +82,7 @@
     },
     {
       "mod_path": "mods/film_sims/film_post_mod/FilmPost.mod",
-      "mod_sha256": "df84952ea5b695c176c00d9b960cc665efeda9140fa8d03459596dfcaca75d27",
+      "mod_sha256": "3d7a6393a474e74a6c52d4b44a683b05964f465afdaa2062ac1ba277b3868356",
       "sources": {
         "mods/film_sims/film_post_mod/film_post_mod.c": "878f58df67df47201398ca94a4909026179f3aebfead00d2eaf9aabb5826be3a",
         "mods/film_sims/film_post_mod/film_post_trampoline.S": "006767671aad26cc81e7edfd77a9ea3b9f86f4a016c29d3f5dca6ae2ab877fc1"

@@ -1487,6 +1487,49 @@ static int ml_clone_test(void (*fn)(void), uint32_t stack_top, volatile uint8_t 
 }
 
 static void tick_test_mode(volatile struct live_state *s);
+static void draw_banner(volatile struct live_state *s);
+
+static int tick_key_modal(volatile struct live_state *s, int redraw) {
+    volatile struct live_ext *ext = live_ext_ptr(s);
+    uint32_t now_ms = mono_ms();
+    if (s->armed == 0u && !s->menu_hidden &&
+        ext->enter_down_ms != 0u && !ext->enter_hold_fired &&
+        (uint32_t)(now_ms - ext->enter_down_ms) >= KEY_HOLD_ARM_MS) {
+        ext->enter_hold_fired = 1u;
+        ext->enter_down_ms = 0u;
+        ext->armed_by_key = 1u;
+        ext->pre_arm_idx = (uint8_t)s->idx;
+        ext->last_nav_ms = now_ms;
+        s->armed = LIVE_ARMED;
+        s->swallow_enter_rel = 1u;
+        s->skip_first_menu = 0u;
+        s->peek_stock = 0u;
+        if (redraw) {
+            find_osd_maps(s);
+            draw_banner(s);
+        }
+        log_line("hold_arm", s->idx);
+        return 1;
+    }
+    if (s->armed == LIVE_ARMED && ext->armed_by_key && ext->last_nav_ms != 0u &&
+        (uint32_t)(now_ms - ext->last_nav_ms) >= KEY_IDLE_LOCK_MS) {
+        s->armed = 0u;
+        ext->armed_by_key = 0u;
+        ext->enter_down_ms = 0u;
+        ext->enter_hold_fired = 0u;
+        ext->last_nav_ms = 0u;
+        if (s->peek_stock) {
+            s->peek_stock = 0u;
+            apply_preset(s->idx);
+        }
+        if (redraw) {
+            draw_corner_badge(s);
+        }
+        log_line("idle_lock", s->idx);
+        return 1;
+    }
+    return 0;
+}
 
 static void test_worker_fn(void) {
     int sched_prm = 0;
@@ -1499,14 +1542,21 @@ static void test_worker_fn(void) {
         sc3(162, (long)&req, 0, 0); /* SYS_nanosleep */
         if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != LIVE_MAGIC) break;
         volatile struct live_ext *ext = live_ext_ptr(s);
-        if (!TEST_ACTIVE(ext)) break;
+        if (!TEST_ACTIVE(ext) && ext->enter_down_ms == 0u && ext->armed_by_key == 0u) break;
         live_lock(s);
-        if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC && TEST_ACTIVE(ext)) {
-            if (!s->menu_hidden && s->armed == 0u) {
-                tick_test_mode(s);
+        if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC) {
+            int lv = query_live_view_state(s);
+            if (!s->menu_hidden && lv != 0) {
+                if (TEST_ACTIVE(ext) && s->armed == 0u) {
+                    tick_test_mode(s);
+                }
+                if (ext->enter_down_ms != 0u || ext->armed_by_key != 0u) {
+                    tick_key_modal(s, 1);
+                }
             }
         }
-        int keep = (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC) && (TEST_ACTIVE(ext) != 0u);
+        int keep = (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) == LIVE_MAGIC) &&
+                   (TEST_ACTIVE(ext) != 0u || ext->enter_down_ms != 0u || ext->armed_by_key != 0u);
         live_unlock(s);
         if (!keep) break;
     }
@@ -2776,6 +2826,9 @@ static void live_ppf_body(void *job) {
     if (armed == 0u && !s->menu_hidden && lv == 1) {
         tick_test_mode(s);
     }
+    if (tick_key_modal(s, 0)) {
+        armed = s->armed;
+    }
     int cal_active = (s->remote_ctrl != 0u || TEST_ACTIVE(ext) == 1u);
     int mode = (armed == LIVE_ARMED) ? 0 : 3;
     uint32_t src_va = ((uint32_t (*)(uint32_t))(uintptr_t)pa_to_va_fn)(src_pa);
@@ -2878,6 +2931,9 @@ static void live_render_body(void *cmd, const void *records, int count) {
         uint32_t n_presets = LP->n_presets;
         volatile struct live_ext *ext = live_ext_ptr(s);
         if (allow && n_presets >= 2u && n_presets <= (uint32_t)LIVE_MAX_SLOTS && s->idx < n_presets) {
+            if (tick_key_modal(s, 0)) {
+                armed = s->armed;
+            }
             int mode = (armed == LIVE_ARMED) ? 0 : 3;
             uint32_t pa_a = active_osd_a_pa(s);
             uint32_t pa_b = active_osd_b_pa(s);
@@ -3244,6 +3300,8 @@ static int live_handle_event(uint32_t id) {
                 volatile struct live_ext *ext_m = live_ext_ptr(s);
                 s->remote_ctrl = 0u;
                 s->remote_knock_cnt = 0u;
+                ext_m->enter_down_ms = 0u;
+                ext_m->enter_hold_fired = 0u;
                 if (TEST_ACTIVE(ext_m) == 1u) stop_test_mode(s, "test_abort", id);
                 s->menu_hidden = 1u;
                 clear_banner(s);
@@ -3254,6 +3312,8 @@ static int live_handle_event(uint32_t id) {
             if (s->armed == 0u && !s->menu_hidden && id == KEY_PLAYBACK) {
                 s->remote_ctrl = 0u;
                 s->remote_knock_cnt = 0u;
+                ext->enter_down_ms = 0u;
+                ext->enter_hold_fired = 0u;
                 stop_test_mode(s, "test_abort", id);
                 s->pre_playback_armed = 0u;
                 s->armed = LIVE_DISARMED_BY_PLAYBACK;
@@ -3268,20 +3328,7 @@ static int live_handle_event(uint32_t id) {
             if (s->armed == 0u && !s->menu_hidden &&
                 (id == 0x15070300u || id == 0x15070190u)) {
                 uint32_t now_ms = mono_ms();
-                if (ext->enter_down_ms != 0u && !ext->enter_hold_fired &&
-                    (uint32_t)(now_ms - ext->enter_down_ms) >= KEY_HOLD_ARM_MS) {
-                    ext->enter_hold_fired = 1u;
-                    ext->enter_down_ms = 0u;
-                    ext->armed_by_key = 1u;
-                    ext->pre_arm_idx = (uint8_t)s->idx;
-                    ext->last_nav_ms = now_ms;
-                    s->armed = LIVE_ARMED;
-                    s->swallow_enter_rel = 1u;
-                    s->skip_first_menu = 0u;
-                    s->peek_stock = 0u;
-                    find_osd_maps(s);
-                    draw_banner(s);
-                    log_line("hold_arm", s->idx);
+                if (tick_key_modal(s, 1)) {
                     live_unlock(s);
                     return MLV2_EVT_PASS;
                 }
@@ -3325,9 +3372,29 @@ static int live_handle_event(uint32_t id) {
                 if (ext->enter_down_ms == 0u) {
                     ext->enter_down_ms = mono_ms();
                     ext->enter_hold_fired = 0u;
+                    spawn_test_worker(s);
                 }
             }
             if (nav == LK_ENTER_REL) {
+                if (s->armed == 0u && !s->menu_hidden &&
+                    ext->enter_down_ms != 0u && !ext->enter_hold_fired &&
+                    (uint32_t)(mono_ms() - ext->enter_down_ms) >= KEY_HOLD_ARM_MS) {
+                    ext->enter_down_ms = 0u;
+                    ext->enter_hold_fired = 0u;
+                    ext->armed_by_key = 1u;
+                    ext->pre_arm_idx = (uint8_t)s->idx;
+                    ext->last_nav_ms = mono_ms();
+                    s->armed = LIVE_ARMED;
+                    s->swallow_enter_rel = 0u;
+                    s->skip_first_menu = 0u;
+                    s->peek_stock = 0u;
+                    find_osd_maps(s);
+                    draw_banner(s);
+                    log_line("hold_arm", s->idx);
+                    spawn_test_worker(s);
+                    live_unlock(s);
+                    return MLV2_EVT_SWALLOW;
+                }
                 ext->enter_down_ms = 0u;
                 if (ext->enter_hold_fired || s->swallow_enter_rel) {
                     ext->enter_hold_fired = 0u;
@@ -3458,20 +3525,19 @@ static int live_handle_event(uint32_t id) {
             live_unlock(s);
             return MLV2_EVT_SWALLOW;
         }
-        if (id == 0x15070300u || id == 0x15070190u) {
-            if (ext->armed_by_key && ext->last_nav_ms != 0u &&
-                (uint32_t)(mono_ms() - ext->last_nav_ms) >= KEY_IDLE_LOCK_MS) {
-                s->armed = 0u;
-                ext->armed_by_key = 0u;
-                ext->enter_down_ms = 0u;
+        if (nav == LK_ENTER_REL) {
+            ext->enter_down_ms = 0u;
+            if (ext->enter_hold_fired || s->swallow_enter_rel) {
                 ext->enter_hold_fired = 0u;
-                ext->last_nav_ms = 0u;
-                if (s->peek_stock) {
-                    s->peek_stock = 0u;
-                    apply_preset(s->idx);
-                }
-                draw_corner_badge(s);
-                log_line("idle_lock", s->idx);
+                s->swallow_enter_rel = 0u;
+                live_unlock(s);
+                return MLV2_EVT_SWALLOW;
+            }
+            live_unlock(s);
+            return MLV2_EVT_PASS;
+        }
+        if (id == 0x15070300u || id == 0x15070190u) {
+            if (tick_key_modal(s, 1)) {
                 live_unlock(s);
                 return MLV2_EVT_PASS;
             }
@@ -3813,6 +3879,10 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
             s->menu_hidden = 0u;
             s->skip_first_menu = 0u;
             s->peek_stock = 0u;
+            ext->armed_by_key = 0u;
+            ext->enter_down_ms = 0u;
+            ext->enter_hold_fired = 0u;
+            ext->last_nav_ms = 0u;
             find_osd_maps(s);
             sync_pipeline(s, 1);
             draw_banner(s);
@@ -3839,6 +3909,8 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
     int ady = dy < 0 ? -dy : dy;
     if (ady >= 28 && ady > adx && dy > 0) {
         s->armed = 0u;
+        ext->armed_by_key = 0u;
+        ext->last_nav_ms = 0u;
         if (s->peek_stock) {
             s->peek_stock = 0u;
             apply_preset(s->idx);
@@ -3847,6 +3919,9 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
         log_line("touch_hide", s->idx);
         live_unlock(s);
         return 1u;
+    }
+    if (ext->armed_by_key) {
+        ext->last_nav_ms = mono_ms();
     }
     if (has_pp8_target(s) && adx < 24 && ry >= 188 && ry <= 220 && rx >= 72 && rx <= 148) {
         uint8_t hw = detect_hw_pipeline(s);
@@ -3864,6 +3939,8 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
     if (s->active_pipe == LIVE_PIPE_OTHER_PP) {
         if (ry >= 221 && ry <= 268 && rx >= 200 && rx <= 436) {
             s->armed = 0u;
+            ext->armed_by_key = 0u;
+            ext->last_nav_ms = 0u;
             draw_corner_badge(s);
             log_line("touch_lock", s->idx);
         }
@@ -3913,6 +3990,8 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
             log_line("touch_next", s->idx);
         } else if (rx >= 200 && rx <= 436) {
             s->armed = 0u;
+            ext->armed_by_key = 0u;
+            ext->last_nav_ms = 0u;
             if (s->peek_stock) {
                 s->peek_stock = 0u;
                 apply_preset(s->idx);

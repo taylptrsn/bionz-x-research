@@ -3321,6 +3321,250 @@ class TestMlBusApiAndNativeUxcBadge(unittest.TestCase):
         self.assertEqual(h.uxc_label_calls, [], "must never call set_label_text on live UXC widgets")
         self.assertEqual(h.uxc_mode_calls, [], "must never call set_widget_mode on live UXC widgets")
 
+
+class TestModalControls(unittest.TestCase):
+    """Regression suite for non-touch modal ribbon controls (30cc60f17 + fixes)."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import unicorn  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("unicorn is not installed (pip install unicorn==2.1.4)")
+        cls.code, cls.record, cls.payload, cls.fields, cls.on_off, cls.bss = load_assets(DEFAULT_ASSETS)
+
+    def _harness(self, presets=4, a7c=False):
+        h = Harness(self.code, self.record, self.payload, self.fields, self.on_off, self.bss)
+        h.set_field("n_presets", presets)
+        h.set_field("n_looks", presets - 1)
+        h.set_field("ec_gamma_pa", PA["ec"])
+        h.set_field("fc_gamma_pa", PA["fc"])
+        h.set_field("color_a0_pa", PA["a0"])
+        h.set_field("color_a1_pa", PA["a1"])
+        h.set_field("color_b2_pa", PA["b2"])
+        h.set_field("cc_tuning_pa", PA["cc"])
+        h.set_field("refadr0_pa", PA["refadr"])
+        h.set_field("osd_a_pa", OSD_A_PA)
+        h.set_field("osd_b_pa", OSD_B_PA)
+        h.set_field("log_path", b"/tmp_bt/mods/film_sim_live.log\0")
+        names = b"".join(n.encode().ljust(16, b"\0") for n in ("Stock", "Look1", "Look2", "Look3"))
+        h.set_field("names", names)
+        if a7c:
+            h.set_field("oril_b8", 0x64588400)
+            h.set_field("oril_bc", 0x000CA5C4)
+            struct.pack_into("<II", h.page(ORIL_PA), 0xB8, 0x64588400, 0x000CA5C4)
+        else:
+            h.set_field("oril_b8", ORIL_B8)
+            h.set_field("oril_bc", ORIL_BC)
+            struct.pack_into("<II", h.page(ORIL_PA), 0xB8, ORIL_B8, ORIL_BC)
+        for name in PA:
+            h.page(PA[name])
+        h.page(PA["refadr"] + 0x1000)
+        h.set_array("a0_stock", [100] * 9, width=2)
+        h.set_array("a0", [100 + 50 * i for i in range(1, presets) for _ in range(9)], width=2)
+        h.live_life(1)
+        # Enter collapsed Live View state at Stock (idx == 0, armed == 0, menu_hidden == 0).
+        k = self._keys(a7c)
+        if h.state_u32(32) != 0:
+            h.event(k["left_p"])
+        h.event(k["enter_p"])
+        h.event(k["enter_r"])
+        h.log.clear()
+        return h
+
+    def _keys(self, a7c=False):
+        if a7c:
+            return {
+                "enter_p": 0x15010042, "enter_r": 0x15010041,
+                "up_p": 0x15010052, "right_p": 0x15010072, "left_p": 0x15010082,
+                "menu": 0x150100F2,
+            }
+        return {
+            "enter_p": 0x15010052, "enter_r": 0x15010051,
+            "up_p": 0x15010062, "right_p": 0x15010082, "left_p": 0x15010092,
+            "menu": 0x15010102,
+        }
+
+    def _a0(self, h):
+        return struct.unpack_from("<9h", h.page_bytes(PA["a0"]), PA["a0"] & 0xFFF)
+
+    def test_short_center_tap_passes_through_without_arming(self):
+        for a7c in (False, True):
+            with self.subTest(a7c=a7c):
+                h = self._harness(a7c=a7c)
+                k = self._keys(a7c)
+                h.mono_ms = 2000
+                self.assertEqual(h.event(k["enter_p"]), 0)
+                h.mono_ms = 2200
+                orig_before = h.orig_calls
+                self.assertEqual(h.event(k["enter_r"]), 0)
+                self.assertEqual(h.orig_calls, orig_before + 1)
+                self.assertEqual(h.state_u32(20), 0)
+                self.assertNotIn("hold_arm", "".join(h.log))
+
+    def test_hold_center_timer_tick_arms_and_swallows_release(self):
+        for a7c in (False, True):
+            with self.subTest(a7c=a7c):
+                h = self._harness(a7c=a7c)
+                k = self._keys(a7c)
+                h.mono_ms = 3000
+                h.event(k["enter_p"])
+                h.mono_ms = 3500
+                h.event(0x15070300)  # +35 -> 3535 (< 550 ms)
+                self.assertEqual(h.state_u32(20), 0)
+                h.mono_ms = 3600
+                h.event(0x15070300)  # >= 550 ms -> hold_arm
+                self.assertEqual(h.state_u32(20), ARMED)
+                self.assertIn("hold_arm", "".join(h.log))
+                # Bug 1 regression: LK_ENTER_REL arriving while LIVE_ARMED must be swallowed!
+                orig_before = h.orig_calls
+                self.assertEqual(h.event(k["enter_r"]), 1)
+                self.assertEqual(h.orig_calls, orig_before)
+                # Verify swallow_enter_rel (offset 28) is cleared afterward.
+                self.assertEqual(h.state_u32(28), 0)
+
+    def test_hold_center_release_edge_fallback_no_timer_ticks(self):
+        h = self._harness(a7c=True)
+        k = self._keys(a7c=True)
+        h.mono_ms = 4000
+        h.event(k["enter_p"])
+        h.mono_ms = 4600  # zero 0x15070300 ticks (static A7C OSD)
+        orig_before = h.orig_calls
+        self.assertEqual(h.event(k["enter_r"]), 1)
+        self.assertEqual(h.orig_calls, orig_before)
+        self.assertEqual(h.state_u32(20), ARMED)
+        self.assertIn("hold_arm", "".join(h.log))
+
+    def test_hold_center_and_idle_lock_via_render_hook(self):
+        h = self._harness(a7c=True)
+        k = self._keys(a7c=True)
+        h.mono_ms = 5000
+        h.event(k["enter_p"])
+        h.mono_ms = 5600
+        h.render(OSD_A_PA)
+        self.assertEqual(h.state_u32(20), ARMED)
+        self.assertIn("hold_arm", "".join(h.log))
+        self.assertEqual(h.event(k["enter_r"]), 1)
+        h.event(k["right_p"])
+        self.assertEqual(h.state_u32(32), 1)
+        h.mono_ms += 7900
+        h.render(OSD_A_PA)
+        self.assertEqual(h.state_u32(20), ARMED)
+        h.mono_ms += 200
+        h.render(OSD_A_PA)
+        self.assertEqual(h.state_u32(20), 0)
+        self.assertEqual(h.state_u32(32), 1)
+        self.assertIn("idle_lock", "".join(h.log))
+
+    def test_menu_cancel_reverts_from_zero_and_nonzero_pre_arm_idx(self):
+        h = self._harness(presets=4, a7c=True)
+        k = self._keys(a7c=True)
+        # 1) Revert from Stock (0) after navigating to slot 2.
+        h.mono_ms = 6000
+        h.event(k["enter_p"])
+        h.mono_ms = 6600
+        h.event(k["enter_r"])
+        h.event(k["right_p"])
+        h.event(k["right_p"])
+        self.assertEqual(h.state_u32(32), 2)
+        self.assertEqual(self._a0(h), (200,) * 9)
+        orig_before = h.orig_calls
+        self.assertEqual(h.event(k["menu"]), 1)
+        self.assertEqual(h.orig_calls, orig_before)
+        self.assertEqual(h.state_u32(20), 0)
+        self.assertEqual(h.state_u32(32), 0)
+        self.assertEqual(h.m.mem_read(BASE + h.state + 58, 1)[0], 0)
+        self.assertEqual(self._a0(h), (100,) * 9)
+        self.assertIn("cancel_revert 00000000", "".join(h.log))
+
+        # 2) Lock slot 1, re-arm, step to slot 3, MENU reverts back to slot 1.
+        h.log.clear()
+        h.mono_ms = 7000
+        h.event(k["enter_p"])
+        h.mono_ms = 7600
+        h.event(k["enter_r"])
+        h.event(k["right_p"])
+        h.event(k["enter_p"])  # lock slot 1
+        h.event(k["enter_r"])
+        self.assertEqual(h.state_u32(32), 1)
+        self.assertEqual(self._a0(h), (150,) * 9)
+        h.mono_ms = 8000
+        h.event(k["enter_p"])
+        h.mono_ms = 8600
+        h.event(k["enter_r"])
+        h.event(k["right_p"])
+        h.event(k["right_p"])
+        self.assertEqual(h.state_u32(32), 3)
+        self.assertEqual(self._a0(h), (250,) * 9)
+        self.assertEqual(h.event(k["menu"]), 1)
+        self.assertEqual(h.state_u32(20), 0)
+        self.assertEqual(h.state_u32(32), 1)
+        self.assertEqual(self._a0(h), (150,) * 9)
+        self.assertIn("cancel_revert 00000001", "".join(h.log))
+
+    def test_touch_armed_menu_still_passes_to_sony_menu(self):
+        h = self._harness(presets=4, a7c=False)
+        k = self._keys(a7c=False)
+        self.assertEqual(h.call_touch(1, 40, 454, 40, 454), 1)
+        self.assertEqual(h.state_u32(20), ARMED)
+        orig_before = h.orig_calls
+        self.assertEqual(h.event(k["menu"]), 0)
+        self.assertEqual(h.orig_calls, orig_before + 1)
+        self.assertEqual(h.state_u32(20), 0)
+        self.assertEqual(h.m.mem_read(BASE + h.state + 58, 1)[0], 1)
+        self.assertIn("menu_disarm", "".join(h.log))
+
+    def test_idle_auto_lock_resets_on_nav_and_locks_at_8s(self):
+        h = self._harness(presets=4, a7c=False)
+        k = self._keys(a7c=False)
+        h.mono_ms = 10000
+        h.event(k["enter_p"])
+        h.mono_ms = 10600
+        h.event(0x15070300)
+        h.event(k["enter_r"])
+        self.assertEqual(h.state_u32(20), ARMED)
+        h.mono_ms = 12000
+        h.event(k["right_p"])
+        h.mono_ms = 19800
+        h.event(0x15070300)  # +35 -> 19835 (< 8000 since 12000)
+        self.assertEqual(h.state_u32(20), ARMED)
+        h.event(k["up_p"])  # refreshes last_nav_ms to 19835
+        h.mono_ms = 24835
+        h.event(0x15070300)  # +5035 ms (< 8000)
+        self.assertEqual(h.state_u32(20), ARMED)
+        h.mono_ms = 27835
+        h.event(0x15070300)  # >= 8000 ms -> idle_lock
+        self.assertEqual(h.state_u32(20), 0)
+        self.assertIn("idle_lock", "".join(h.log))
+
+    def test_shutter_playback_and_center_confirm_clear_modal_state(self):
+        h = self._harness(presets=4, a7c=True)
+        k = self._keys(a7c=True)
+        # 1) S1 shutter press collapses key-armed ribbon and passes through.
+        h.mono_ms = 30000
+        h.event(k["enter_p"])
+        h.mono_ms = 30600
+        h.event(k["enter_r"])
+        self.assertEqual(h.state_u32(20), ARMED)
+        orig_before = h.orig_calls
+        self.assertEqual(h.event(0x15010022), 0)  # KEY_S1_PRESS
+        self.assertEqual(h.orig_calls, orig_before + 1)
+        self.assertEqual(h.state_u32(20), 0)
+        # 2) Playback disarms and rearms without stale armed_by_key.
+        h.mono_ms = 31000
+        h.event(k["enter_p"])
+        h.mono_ms = 31600
+        h.event(k["enter_r"])
+        h.event(KEY_PLAYBACK)
+        self.assertEqual(h.state_u32(20), DISARMED_BY_PLAYBACK)
+        h.event(KEY_PLAYBACK_RETURN)
+        self.assertEqual(h.state_u32(20), ARMED)
+        # After playback return, armed_by_key was cleared so MENU passes to Sony Menu.
+        orig_before = h.orig_calls
+        self.assertEqual(h.event(k["menu"]), 0)
+        self.assertEqual(h.orig_calls, orig_before + 1)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         TestLivePicker.assets = Path(sys.argv[1])
