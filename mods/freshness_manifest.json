@@ -198,6 +198,24 @@
         "mods/prism_link/build_macos.sh": "f716b7d954e8c9075da8825e141e71762ff2b4acd15cafc6bdf2fb9d41ee282b"
       },
       "rebuild_cmd": "bash mods/prism_link/build_macos.sh artifacts/tests/prism-link-build"
+    },
+    {
+      "mod_path": "mods/cine_hud/CineHUD.mod",
+      "mod_sha256": "c4741655e9106723e066e15d959833bc0e1fbadbae332ee8c80dc1eec781d37f",
+      "sources": {
+        "mods/cine_hud/cine_hud.c": "2b5f2a89b9840b306b7cd587fb8c284e2542c95c8e8ee3e3a75212aa5dd97ff1",
+        "mods/cine_hud/build_macos.sh": "9305e1ee9255aa2c09341a2e624919feccb13b3320e188414ef9ac25c6fa8b7c"
+      },
+      "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/CineHUD.mod",
+      "mod_sha256": "c4741655e9106723e066e15d959833bc0e1fbadbae332ee8c80dc1eec781d37f",
+      "sources": {
+        "mods/cine_hud/cine_hud.c": "2b5f2a89b9840b306b7cd587fb8c284e2542c95c8e8ee3e3a75212aa5dd97ff1",
+        "mods/cine_hud/build_macos.sh": "9305e1ee9255aa2c09341a2e624919feccb13b3320e188414ef9ac25c6fa8b7c"
+      },
+      "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"
     }
   ]
 }
