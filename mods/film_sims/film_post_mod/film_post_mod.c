@@ -86,6 +86,8 @@ extern int fp_orig_write_still(void *this_ptr, void *param, uint8_t *still_info,
     __attribute__((visibility("hidden")));
 extern int fp_orig_encode_still(void *this_ptr, void *param)
     __attribute__((visibility("hidden")));
+extern int fp_orig_make_write_still(void *param, uint8_t *still_info)
+    __attribute__((visibility("hidden")));
 extern int fp_spawn_thread(void *stack_top, void (*fn)(void *), void *arg, int32_t *ctid)
     __attribute__((visibility("hidden")));
 
@@ -1631,6 +1633,12 @@ __attribute__((visibility("default"), used))
 int fp_hook_write_still(void *this_ptr, void *param, uint8_t *still_info, uint32_t flags) {
     process_still_info(still_info);
     return fp_orig_write_still(this_ptr, param, still_info, flags);
+}
+
+__attribute__((visibility("default"), used))
+int fp_hook_make_write_still(void *param, uint8_t *still_info) {
+    process_still_info(still_info);
+    return fp_orig_make_write_still(param, still_info);
 }
 
 __attribute__((visibility("default"), used))

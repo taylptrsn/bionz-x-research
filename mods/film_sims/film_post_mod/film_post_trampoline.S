@@ -110,6 +110,21 @@ fp_resume_encode_still:
 #endif
 
 /*
+ * Thumb-2 trampoline forwarding MprLib::MakeWriteStillImage(param, still_info)
+ * directly to MprLibCore::MakeWriteStillImage (patched per target in TGT1).
+ */
+    .balign 4
+    .globl fp_orig_make_write_still
+    .hidden fp_orig_make_write_still
+    .thumb_func
+fp_orig_make_write_still:
+    ldr.w pc, [pc, #0]
+    .globl fp_resume_make_write_still
+    .hidden fp_resume_make_write_still
+fp_resume_make_write_still:
+    .word 0
+
+/*
  * int fp_spawn_thread(void *stack_top, void (*fn)(void *), void *arg, int32_t *ctid)
  * Spawns a kernel thread sharing VM/FS/files/sighand with CLONE_CHILD_CLEARTID.
  */

@@ -438,6 +438,7 @@ static inline int pl_sc1(int n, int a) { return ml_sc3(n, a, 0, 0); }
 static inline int pl_mkdir(const char *p, int mode) { return ml_sc3(39, (int)p, mode, 0); }
 static inline int pl_rename(const char *oldp, const char *newp) { return ml_sc3(38, (int)oldp, (int)newp, 0); }
 static inline int pl_fsync(int fd) { return pl_sc1(118, fd); }
+static inline int pl_sync(void) { return pl_sc1(36, 0); } /* __NR_sync */
 static inline uint32_t pl_getpid(void) { return (uint32_t)ml_sc3(20, 0, 0, 0); }
 static inline uint32_t pl_gettid(void) { return (uint32_t)ml_sc3(224, 0, 0, 0); }
 static inline int pl_pipe(int fds[2]) { return pl_sc1(42, (int)fds); }

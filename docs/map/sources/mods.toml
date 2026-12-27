@@ -101,6 +101,7 @@ records = [
   "E2600016",
   "E2600017",
   "E2600018",
+  "E2600019",
 ]
 
 [[entity]]
@@ -1061,3 +1062,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (pid=162, boot_id=93c1615f-2ed0-40be-8169-0a9b533861ec, monotonic uptime_ms 1429970->3107510, zero crashes/reboots; ILCE-6400/other bodies untested) verification of RearLcd60fps and ModsUI plus device_tested=True catalog sync for EShutterSpeed and WiFiSync: (1) RearLcd60fps fixed two root causes: Backup_read() returns byte count read (1 for 1-byte BK4 0x01071489, not 0; shared fix across all 6 targets, rc==1 regression added to test_mod_v2_unicorn.py) and ILCE-7C FW 2.03 live-apply now uses CmnViewModelWrpPowerState::isCameraNotBatteryPowered() (viewUnified2.so +0x44a28e = 0x15a3028f) rather than static TARGET_SETS_val[+0xad/+0xc1] body flags alongside panel-output getter (+0x473f70) and setCameraDispResolutionEEFrameRateNoAdapter (+0x437664). Live ON/OFF with Display Quality=High in Stills M mode logged on=1 ovr=0x00000001 hits=0x00000001 apply=0x00000001 dev=0x00000001 adp=0x00000000 all=0x00000008 orig=0x00000002 and on=0 ovr=0x0000000d hits=0x0000000e apply=0x00000002 dev=0x00000001 adp=0x00000000 all=0x000096bf orig=0x00000002 (universal bc088add..., ilce_7c_203 129226ca..., ilce_6400a 86524dc2...). (2) ModsUI replaced its static /dev/stream gate with a streaming 512 B /proc/self/maps reader, decoupled shim_slot_addr discovery, and subscribed to MlBusApi BUS1 MLV2_RENDER_BEFORE for dynamic 640x480 RGBA4444 OSD discovery (static fallback preserved; all 4 builds pass Unicorn). Live Tab 7 verification logged shim_ok 0400e800, bus_ok 00000601, maps_ok 0ea75000, dyn_pa 22b48000, enter_tab 0000000e, flush_ok 15754000, OFF 00000001, with user-confirmed physical Tab 7 dark card UI render."
 evidence = ["E2600018"]
+
+[[claim]]
+id = "C2600019"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; constant pid=162, monotonic uptime_ms, zero unrecovered crashes): (1) OpenGate 6K PAL 25p (subs=[2,0], mid-rec phys-peek 0xFC0A1520=0x02d20f7c, 0xF3120320=0x05f70f72, 3x HOOK k w=0f000000 h_in=08700000 h_out=0a000000) coexisted cleanly with Cine422 (0x03EA59A8 row0 0x000f0003->0x00010001->0x000f0001->0x000f0003 STOCK_MATCH=True); mp4_verify passed 4/4 SD clips (C0047/C0048 3840x2160 tkhd 3840x2560 High 4:2:2 L5.1 10-bit All-Intra 25.0 fps 197.01/197.39 Mbps, C0049 4:2:0 Long-GOP control, C0050 85.92s 192.53 Mbps post-OG_OFF with tkhd 3840x2160). (2) FilmPost.mod activated on ILCE-7C FW 2.03 (43,916 B, code=41,952 B, ALIGN(8) OK, 3ca93351..., 10/10 Unicorn PASS) by hooking MprLib::MakeWriteStillImage (+0x0089ED48 -> MprLibCore +0x008A07F9) and adding -mno-unaligned-access to build_macos.sh (fixing klog Alignment trap ldrh.w r1,[r12,#3] in fp_jdec_parse_sof0 on stream2 0x2dc20231). Live 3/3 24 MP captures logged fp_prb (6000x4000 stream2 slot 1) and fp_jpg #0001 wh=1770x0fa0 (nw=3, 28.43-29.33 s, fp_off ok=0001 skip=0000). Paired SD JPEG pixel delta remains open (0x5004=19 RAW+JPEG returned .ARW over 0xFFFFC001 with 0xD222=1). (3) PrismLink.mod (32,944 B, code=29,312 B, 32f9aedd..., SD AUTO_ON=1 003d89dd..., 50/50 tests PASS) added pl_sync() on PC Remote->MSC and reverted the /proc/modules poll delay (live-verified MSC->PC Remote 12 s and PC Remote->MSC 15 s); prism_link.py added record_movie_clip() with 0.20 s 0xD2C8 hold and 0xD21D stop-state verification (3 retries, fail-closed)."
+evidence = ["E2600019"]

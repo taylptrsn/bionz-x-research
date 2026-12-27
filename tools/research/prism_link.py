@@ -133,6 +133,88 @@ def parse_flight_lines(text: str) -> list[dict[str, Any]]:
 PTP_ARG_CODE = 0xD2FF
 PTP_OP_CODE = 0xD2FE
 PTP_MENU_CODE = 0xD2F1
+SONY_PROP_MOVIE_REC = 0xD2C8
+SONY_PROP_RECORDING_STATE = 0xD21D
+
+
+def _read_rec_state_0xd21d(sess: Any) -> int | None:
+    """Read Sony SDIO ``0xD21D`` (recording state) if advertised, else ``None``."""
+    try:
+        ss = sess.sony_settings()
+        ss.refresh()
+        prop = ss.properties.get(SONY_PROP_RECORDING_STATE)
+        if isinstance(prop, dict) and "current" in prop:
+            return int(prop["current"])
+    except Exception:
+        return None
+    return None
+
+
+def record_movie_clip(
+    sess: Any,
+    duration_s: float,
+    *,
+    hold_s: float = 0.20,
+    stop_retries: int = 3,
+    settle_s: float = 2.5,
+    sleep_fn: Any = time.sleep,
+) -> dict[str, Any]:
+    """Start/stop Movie recording via ``0xD2C8`` with hold delay and ``0xD21D`` stop check.
+
+    Fails closed (``ok=False``) if the camera advertises ``0xD21D`` and it stays non-zero
+    after ``stop_retries`` stop attempts.
+    """
+    rec_before = _read_rec_state_0xd21d(sess)
+    rc1 = int(sess._set_prop_u8(SONY_PROP_MOVIE_REC, 2))
+    if hold_s > 0:
+        sleep_fn(hold_s)
+    rc2 = int(sess._set_prop_u8(SONY_PROP_MOVIE_REC, 1))
+    sleep_fn(max(0.2, float(duration_s)))
+
+    # Refresh before stopping so we know if 0xD21D is advertised.
+    rec_mid = _read_rec_state_0xd21d(sess)
+    stop_attempts = 0
+    stop_rcs: list[int] = []
+    rec_after: int | None = rec_mid
+    max_attempts = max(1, int(stop_retries))
+    for _ in range(max_attempts):
+        stop_attempts += 1
+        rc3 = int(sess._set_prop_u8(SONY_PROP_MOVIE_REC, 2))
+        if hold_s > 0:
+            sleep_fn(hold_s)
+        rc4 = int(sess._set_prop_u8(SONY_PROP_MOVIE_REC, 1))
+        stop_rcs = [rc3, rc4]
+        if rec_mid is None and rec_before is None:
+            rec_after = _read_rec_state_0xd21d(sess)
+            if rec_after is None or rec_after == 0:
+                break
+        else:
+            for _poll in range(4):
+                sleep_fn(0.5)
+                rec_after = _read_rec_state_0xd21d(sess)
+                if rec_after is None or rec_after == 0:
+                    break
+            if rec_after is None or rec_after == 0:
+                break
+
+    ptp_ok = all(r == PTP_RC_OK for r in (rc1, rc2, *stop_rcs))
+    stopped_verified: bool | None = None if rec_after is None else (rec_after == 0)
+    ok_rec = ptp_ok and (stopped_verified is not False)
+    if ok_rec and settle_s > 0:
+        sleep_fn(settle_s)  # let Mpr finalize clip DB before subsequent USB switch (E2600017)
+    return {
+        "ok": ok_rec,
+        "duration_s": duration_s,
+        "start": [f"{rc1:#x}", f"{rc2:#x}"],
+        "stop": [f"{r:#x}" for r in stop_rcs],
+        "stopped_verified": stopped_verified,
+        "rec_prop_0xd21d": {
+            "before": rec_before,
+            "mid": rec_mid,
+            "after": rec_after,
+            "stop_attempts": stop_attempts,
+        },
+    }
 
 # Verified 0x9207 virtual keypad & dial codes (mods/prism_link/prism_link_hooks.S:588-601).
 PTP_KEYS: dict[str, int] = {
@@ -166,6 +248,7 @@ FIRMWARE_ERROR_HINTS: dict[str, str] = {
     "shot_no_osd": "No OSD framebuffer mapping discovered; try entering Live View.",
     "shot_busy": "Previous OSD shot is still pending; wait briefly and retry.",
     "shot_mmap": "Failed to mmap OSD framebuffer.",
+    "usb_teardown_timeout": "Previous USB gadget driver did not unload in time; aborted reconnect to prevent im.elf freeze (E2600017).",
     "bad_sub": "Submenu index out of range; inspect `prism_link mods` for valid items.",
     "usb_unsupported": "USB override is not supported on this body/firmware.",
     "usb_wifi_active": "Wi-Fi (bcmdhd / WiFiSync) is active; disable WiFiSync before switching USB to MSC to avoid CUsbSvc::unregisterGadget crash (E2600016).",
@@ -4389,13 +4472,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps(rep_sw, indent=2))
                     return 0 if rep_sw["ok"] else 1
                 if args.command == "record":
-                    rc1 = sess_p._set_prop_u8(0xD2C8, 2)
-                    rc2 = sess_p._set_prop_u8(0xD2C8, 1)
-                    time.sleep(max(0.2, float(args.duration)))
-                    rc3 = sess_p._set_prop_u8(0xD2C8, 2)
-                    rc4 = sess_p._set_prop_u8(0xD2C8, 1)
-                    ok_rec = all(r == PTP_RC_OK for r in (rc1, rc2, rc3, rc4))
-                    rec_out: dict[str, Any] = {"ok": ok_rec, "duration_s": args.duration, "start": [f"{rc1:#x}", f"{rc2:#x}"], "stop": [f"{rc3:#x}", f"{rc4:#x}"]}
+                    rec_out = record_movie_clip(sess_p, args.duration)
+                    ok_rec = bool(rec_out["ok"])
                     if ok_rec and args.pull_latest_dir is not None:
                         objs_r = sess_p.list_still_objects()
                         if objs_r:
@@ -4405,7 +4483,7 @@ def main(argv: list[str] | None = None) -> int:
                                 p_o = args.pull_latest_dir / (nm_r or f"clip_{h_r:08x}.mp4")
                                 atomic_write_bytes(p_o, blob_o)
                                 rec_out["saved"] = str(p_o)
-                    print(json.dumps(rec_out, indent=2) if args.json else f"RECORD ok={ok_rec} duration={args.duration}s")
+                    print(json.dumps(rec_out, indent=2) if args.json else f"RECORD ok={ok_rec} duration={args.duration}s stop_attempts={rec_out['rec_prop_0xd21d']['stop_attempts']} d21d={rec_out['rec_prop_0xd21d']['after']}")
                     return 0 if ok_rec else 1
                 if args.command == "prop-set":
                     ss = sess_p.sony_settings()

@@ -291,11 +291,11 @@ if [[ "$TARGET" == "universal" ]]; then
       "oril_bc": "0x000CA5C4",
       "hooks": [
         {"lib": "libmpr.so", "offset": "0x008A59F4", "orig_hex": "b0b582b000af044608467960", "handler_sym": "fp_hook_write_still"},
-        {"lib": "libmpr.so", "offset": "0x008A5974", "orig_hex": "b0b50c46054600af03c9a269", "handler_sym": "fp_hook_encode_still"}
+        {"lib": "libmpr.so", "offset": "0x0089ED48", "orig_hex": "80b500afbde8804001f052bd", "handler_sym": "fp_hook_make_write_still"}
       ],
       "word_patches": [
         {"symbol": "fp_resume_write_still", "lib": "libmpr.so", "value": "0x008A5A01"},
-        {"symbol": "fp_resume_encode_still", "lib": "libmpr.so", "value": "0x008A5981"},
+        {"symbol": "fp_resume_make_write_still", "lib": "libmpr.so", "value": "0x008A07F9"},
         {"symbol": "fp_orig_ws_w2", "lib": "", "value": "0x60794608"}
       ]
     }

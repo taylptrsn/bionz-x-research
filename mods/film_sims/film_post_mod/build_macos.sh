@@ -131,7 +131,7 @@ command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 1; }
 # -mno-movt: the guest's Thumb-2 patch layout forbids MOVW/MOVT literal pairs.
 CFLAGS=(
     --target=thumbv7-linux-gnueabi
-    -mthumb -mcpu=cortex-a5 -mfpu=vfpv4-d16 -mfloat-abi=softfp -mno-movt
+    -mthumb -mcpu=cortex-a5 -mfpu=vfpv4-d16 -mfloat-abi=softfp -mno-movt -mno-unaligned-access
     -Os -ffreestanding -fno-builtin -nostdlib
     -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector
     -fomit-frame-pointer -fpie -fvisibility=hidden
@@ -243,11 +243,11 @@ if [[ "$TARGET" == "universal" ]]; then
       "oril_bc": "0x000CA5C4",
       "hooks": [
         {"lib": "libmpr.so", "offset": "0x008A59F4", "orig_hex": "b0b582b000af044608467960", "handler_sym": "fp_hook_write_still"},
-        {"lib": "libmpr.so", "offset": "0x008A5974", "orig_hex": "b0b50c46054600af03c9a269", "handler_sym": "fp_hook_encode_still"}
+        {"lib": "libmpr.so", "offset": "0x0089ED48", "orig_hex": "80b500afbde8804001f052bd", "handler_sym": "fp_hook_make_write_still"}
       ],
       "word_patches": [
         {"symbol": "fp_resume_write_still", "lib": "libmpr.so", "value": "0x008A5A01"},
-        {"symbol": "fp_resume_encode_still", "lib": "libmpr.so", "value": "0x008A5981"},
+        {"symbol": "fp_resume_make_write_still", "lib": "libmpr.so", "value": "0x008A07F9"},
         {"symbol": "fp_orig_ws_w2", "lib": "", "value": "0x60794608"}
       ]
     }

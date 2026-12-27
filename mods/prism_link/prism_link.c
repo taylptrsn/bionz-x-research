@@ -2469,6 +2469,9 @@ static void run_usb_apply(PrismLinkState *st, uint32_t req) {
         pl_nanosleep(0u, 300000000u);
     }
     flight_push(st, PL_FLT_USB_STEP, req, 2u);
+    if (base == 2u) {
+        pl_sync(); /* flush dirty SD/page-cache buffers before MSC unmounts A:/dev/mmca */
+    }
     usb_send_jack(st, 0u);        /* synthetic USB disconnect on UI thread */
     pl_nanosleep(2u, 0u);         /* let active USB view tear down */
     flight_push(st, PL_FLT_USB_STEP, req, 3u);

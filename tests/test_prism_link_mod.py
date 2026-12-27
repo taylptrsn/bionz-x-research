@@ -2394,5 +2394,71 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         self.assertIn("WiFiSync is ON", err.getvalue())
 
 
+class TestRecordMovieClip(unittest.TestCase):
+    def _make_fake_sess(self, d21d_seq: list[int | None]):
+        idx = {"i": 0}
+        writes: list[tuple[int, int]] = []
+        sleeps: list[float] = []
+
+        class _FakeSettings:
+            def __init__(self) -> None:
+                self.properties: dict[int, dict[str, Any]] = {}
+
+            def refresh(self) -> dict[str, Any]:
+                val = d21d_seq[min(idx["i"], len(d21d_seq) - 1)]
+                idx["i"] += 1
+                if val is None:
+                    self.properties = {}
+                else:
+                    self.properties = {0xD21D: {"current": val}}
+                return {}
+
+        class _FakeSess:
+            def _set_prop_u8(self, code: int, value: int) -> int:
+                writes.append((code, value))
+                return 0x2001
+
+            def sony_settings(self) -> _FakeSettings:
+                return _FakeSettings()
+
+        return _FakeSess(), writes, sleeps
+
+    def test_record_normal_0xd21d_stop(self) -> None:
+        from tools.research.prism_link import record_movie_clip
+
+        sess, writes, sleeps = self._make_fake_sess([0, 1, 0])
+        res = record_movie_clip(sess, 2.0, hold_s=0.20, settle_s=2.5, sleep_fn=sleeps.append)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["stopped_verified"])
+        self.assertEqual(res["rec_prop_0xd21d"]["stop_attempts"], 1)
+        self.assertEqual(res["rec_prop_0xd21d"]["after"], 0)
+        self.assertEqual(writes, [(0xD2C8, 2), (0xD2C8, 1), (0xD2C8, 2), (0xD2C8, 1)])
+        self.assertIn(0.20, sleeps)
+        self.assertIn(2.5, sleeps)
+
+    def test_record_retries_dropped_stop_edge(self) -> None:
+        from tools.research.prism_link import record_movie_clip
+
+        # before=0, mid=1, 4 polls after stop #1 still 1, then stop #2 transitions to 0
+        sess, writes, sleeps = self._make_fake_sess([0, 1, 1, 1, 1, 1, 0])
+        res = record_movie_clip(sess, 1.0, hold_s=0.20, stop_retries=3, settle_s=0.0, sleep_fn=sleeps.append)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["stopped_verified"])
+        self.assertEqual(res["rec_prop_0xd21d"]["stop_attempts"], 2)
+        self.assertEqual(len(writes), 6)
+
+    def test_record_fails_closed_when_stuck_recording(self) -> None:
+        from tools.research.prism_link import record_movie_clip
+
+        sess, writes, sleeps = self._make_fake_sess([0, 1])
+        res = record_movie_clip(sess, 1.0, hold_s=0.20, stop_retries=3, settle_s=2.5, sleep_fn=sleeps.append)
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["stopped_verified"])
+        self.assertEqual(res["rec_prop_0xd21d"]["stop_attempts"], 3)
+        self.assertEqual(res["rec_prop_0xd21d"]["after"], 1)
+        self.assertEqual(len(writes), 8)
+        self.assertNotIn(2.5, sleeps)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
