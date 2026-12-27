@@ -12,10 +12,17 @@ from pathlib import Path
 import unicorn as uc
 from unicorn import arm_const as A
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from src.a6400.mod_manager.smod import parse_smod  # noqa: E402
+from tools.research.pack_mod import extract_elf_text  # noqa: E402
+
 BUILD_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None
 
 PA_BASE = 0x035C6000
 MINSS_MODE_PA = 0x0448E734
+A7C_AE_MODE_PA = 0x044B393C
+A7C_LIRO_MODE_PA = 0x044B6450
 
 MOD_BASE = 0x40AB3000
 STOP = 0x3F000000
@@ -23,22 +30,27 @@ STACK = 0x20000000
 MMAP_BASE = 0x50000000
 
 
-def _make_oril_header() -> bytes:
+def _make_oril_header(va: int = 0x64560700, sz: int = 0x000D7A20) -> bytes:
     buf = bytearray(4096)
     struct.pack_into("<III", buf, 0, 0xEA00000A, 0x4C49524F, 4)
-    struct.pack_into("<II", buf, 0xB8, 0x64560700, 0x000D7A20)
+    struct.pack_into("<II", buf, 0xB8, va, sz)
     return bytes(buf)
 
 
 class _Harness:
-    def __init__(self, blob: bytes, *, bad_oril: bool = False) -> None:
+    def __init__(self, blob: bytes, *, bad_oril: bool = False, a7c: bool = False) -> None:
         magic, ver, _flags, name, code_sz, _fnv, bss, on_off, off_off, hooks = struct.unpack_from(
             "<III32s6I", blob, 0
         )
         assert magic == 0x444F4D53 and ver == 2 and name.rstrip(b"\0") == b"ISO Min SS" and hooks == 0
+        self.info = parse_smod(blob, require_align8=True)
         self.on_off = on_off
         self.off_off = off_off
+        self.code_sz = code_sz
+        self.a7c = a7c
         code = blob[68 : 68 + code_sz]
+        elf_path = BUILD_DIR / "iso_min_ss.elf" if BUILD_DIR else None
+        self.syms = extract_elf_text(elf_path.read_bytes(), expected_code_addr=0)[2] if elf_path and elf_path.is_file() else {}
 
         self.mu = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
         self.mu.mem_map(MOD_BASE, 0x10000)
@@ -49,12 +61,19 @@ class _Harness:
         self.mu.mem_write(MOD_BASE, code)
         self.mu.mem_write(MOD_BASE + len(code), b"\x00" * bss)
 
-        self.oril_page = bytearray(_make_oril_header())
+        if a7c:
+            self.oril_page = bytearray(_make_oril_header(0x64588400, 0x000CA5C4))
+        else:
+            self.oril_page = bytearray(_make_oril_header())
         if bad_oril:
             struct.pack_into("<I", self.oril_page, 0xB8, 0xDEAD0000)
 
         self.pref_page = bytearray(4096)
         struct.pack_into("<III", self.pref_page, MINSS_MODE_PA & 0xFFF, 1, 1000, 0xBEEF0001)
+        self.a7c_ae_page = bytearray(4096)
+        struct.pack_into("<III", self.a7c_ae_page, A7C_AE_MODE_PA & 0xFFF, 2, 500, 0xCAFE0001)
+        self.a7c_liro_page = bytearray(4096)
+        struct.pack_into("<III", self.a7c_liro_page, A7C_LIRO_MODE_PA & 0xFFF, 3, 2000, 0xFACE0001)
 
         self.mmap_cursor = MMAP_BASE
         self.mapped: dict[int, int] = {}
@@ -69,6 +88,10 @@ class _Harness:
                 self.oril_page[:] = raw
             elif pa == (MINSS_MODE_PA & ~0xFFF):
                 self.pref_page[:] = raw
+            elif pa == (A7C_AE_MODE_PA & ~0xFFF):
+                self.a7c_ae_page[:] = raw
+            elif pa == (A7C_LIRO_MODE_PA & ~0xFFF):
+                self.a7c_liro_page[:] = raw
 
     def _on_intr(self, mu: uc.Uc, intno: int, _user) -> None:
         if intno != 2:
@@ -96,6 +119,10 @@ class _Harness:
                 mu.mem_write(va, bytes(self.oril_page))
             elif pa == (MINSS_MODE_PA & ~0xFFF):
                 mu.mem_write(va, bytes(self.pref_page))
+            elif pa == (A7C_AE_MODE_PA & ~0xFFF):
+                mu.mem_write(va, bytes(self.a7c_ae_page))
+            elif pa == (A7C_LIRO_MODE_PA & ~0xFFF):
+                mu.mem_write(va, bytes(self.a7c_liro_page))
             mu.reg_write(A.UC_ARM_REG_R0, va)
         elif nr == 91:
             self._sync_back()
@@ -113,6 +140,12 @@ class _Harness:
 
     def read_pref(self) -> tuple[int, int, int]:
         return struct.unpack_from("<III", self.pref_page, MINSS_MODE_PA & 0xFFF)
+
+    def read_a7c_ae(self) -> tuple[int, int, int]:
+        return struct.unpack_from("<III", self.a7c_ae_page, A7C_AE_MODE_PA & 0xFFF)
+
+    def read_a7c_liro(self) -> tuple[int, int, int]:
+        return struct.unpack_from("<III", self.a7c_liro_page, A7C_LIRO_MODE_PA & 0xFFF)
 
 
 class IsoMinSSTests(unittest.TestCase):
@@ -138,6 +171,22 @@ class IsoMinSSTests(unittest.TestCase):
         h.call(h.on_off, 1)
         self.assertEqual(h.read_pref(), (1, 1000, 0xBEEF0001))
         self.assertTrue(any(b"err=oril" in log for log in h.logs))
+
+    def test_a7c_203_dual_write_cfg_and_restore(self) -> None:
+        h = _Harness(self.blob, a7c=True)
+        self.assertTrue(h.info.has_submenu)
+        self.assertFalse(h.info.auto_on)
+        h.call(h.on_off, 1)
+        self.assertEqual(h.read_a7c_ae(), (0, 250, 0xCAFE0001))
+        self.assertEqual(h.read_a7c_liro(), (0, 250, 0xFACE0001))
+        if "min_ss_cfg" in h.syms:
+            h.mu.mem_write(MOD_BASE + h.code_sz + 4, bytes([5]))  # 1/25600 s
+            h.call(h.syms["min_ss_cfg"] & ~1, 0)
+            self.assertEqual(h.read_a7c_ae(), (0, 25600, 0xCAFE0001))
+            self.assertEqual(h.read_a7c_liro(), (0, 25600, 0xFACE0001))
+        h.call(h.off_off, 0)
+        self.assertEqual(h.read_a7c_ae(), (2, 500, 0xCAFE0001))
+        self.assertEqual(h.read_a7c_liro(), (3, 2000, 0xFACE0001))
 
 
 if __name__ == "__main__":

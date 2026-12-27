@@ -1,22 +1,21 @@
-# ISO AUTO Min. SS (`IsoMinSS.mod`) — Sony ZV-E10 (FW 2.02 / 2.03)
+# ISO AUTO Min. SS (`IsoMinSS.mod`) — Sony ZV-E10 & ILCE-7C FW 2.03
 
-Enables **ISO AUTO Minimum Shutter Speed** (`1/250s` floor) on the Sony ZV-E10.
+Author / contributor: `taylptrsn`
 
-## Background
+Enables **ISO AUTO Minimum Shutter Speed** with selectable floors (`1/250 s`, `1/500 s`, `1/1000 s`, `1/8000 s`, `1/16000 s`, `1/25600 s`) via a 1-row `SMNU` submenu and runtime `ORIL` header dispatch (`ALIGN(8)`, `AUTO_ON = 0`, `8 KiB` capped log).
 
-ZV-E10's `av-cam.bin` (`30110_05.2025031501`) retains `CheckSetIsoAutoMinShutSpeed` (`0x4104`, writer `0x63c1bb60`, AE consumer `0x63bd3fdc`), even though the setting is hidden from the stock ZV-E10 menu:
+> **Verification status:** `ZV-E10` FW 2.02/2.03 existing contract preserved; **`ILCE-7C` FW 2.03 is offline / Unicorn-verified only** (physical camera test pending).
 
-| Field | `av-cam.bin` VA | Physical Addr | Type | Meaning |
-| --- | --- | --- | --- | --- |
-| `mode` | `0x6448e734` | `0x0448e734` | `u32` | `0` = Manual (`numer/denom`), `1..5` = Auto |
-| `denom` | `0x6448e738` | `0x0448e738` | `u32` | Shutter denominator (`250` for `1/250s`) |
-| `numer` | `0x6448e73c` | `0x0448e73c` | `u16` | Shutter numerator (`1`) |
+## Targets
 
-When `mode == 0`, `0x63bd3fdc` computes the APEX `Tv` limit (`0x1800` for `1/250s`), which `A` / `P` AE consumers read from `[ae + 0x50a]` to clamp shutter speed before raising ISO.
+| Target | `ORIL` (`+0xB8` / `+0xBC`) | Struct Physical Addresses |
+| --- | --- | --- |
+| `ZV-E10` 2.02/2.03 | `0x64560700` / `0x000D7A20` | AE: `0x0448E734/38/3C` |
+| `ILCE-7C` 2.03 | `0x64588400` / `0x000CA5C4` | AE: `0x044B393C/40/44`, `LiroSeq`: `0x044B6450/54/58` |
 
 ## Build & Test
 
 ```bash
-bash mods/iso_min_ss/build_v2_wsl.sh /tmp/iso_min_ss
-python3 mods/iso_min_ss/test_mod_v2_unicorn.py /tmp/iso_min_ss
+bash mods/iso_min_ss/build_v2_macos.sh /tmp/isominss-build
+python mods/iso_min_ss/test_mod_v2_unicorn.py /tmp/isominss-build
 ```

@@ -216,6 +216,24 @@
         "mods/cine_hud/build_macos.sh": "9305e1ee9255aa2c09341a2e624919feccb13b3320e188414ef9ac25c6fa8b7c"
       },
       "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"
+    },
+    {
+      "mod_path": "mods/iso_min_ss/IsoMinSS.mod",
+      "mod_sha256": "ac94d773b2120ad6326aba525a576cec8bbb28bfc22dec3ede9047fdf1a662a3",
+      "sources": {
+        "mods/iso_min_ss/iso_min_ss.c": "bb0b19cd639c76c08b70eccbfecab63b7408715acf6e5f4b996d6880664caecc",
+        "mods/iso_min_ss/build_v2_macos.sh": "10f2a278285f219102185676d05abbf56f707b8afe341715d738e25dd063bf9e"
+      },
+      "rebuild_cmd": "bash mods/iso_min_ss/build_v2_macos.sh /tmp/isominss-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/IsoMinSS.mod",
+      "mod_sha256": "ac94d773b2120ad6326aba525a576cec8bbb28bfc22dec3ede9047fdf1a662a3",
+      "sources": {
+        "mods/iso_min_ss/iso_min_ss.c": "bb0b19cd639c76c08b70eccbfecab63b7408715acf6e5f4b996d6880664caecc",
+        "mods/iso_min_ss/build_v2_macos.sh": "10f2a278285f219102185676d05abbf56f707b8afe341715d738e25dd063bf9e"
+      },
+      "rebuild_cmd": "bash mods/iso_min_ss/build_v2_macos.sh /tmp/isominss-build"
     }
   ]
 }
