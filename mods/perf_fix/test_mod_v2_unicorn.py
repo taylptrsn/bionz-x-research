@@ -11,8 +11,19 @@ from pathlib import Path
 import unicorn as uc
 from unicorn import arm_const as A
 
-BUILD_DIR = Path(sys.argv[1])
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from src.a6400.mod_manager.smod import parse_smod  # noqa: E402
+
+args = sys.argv[1:]
+TARGET = "ilce_6400"
+if "--target" in args:
+    ti = args.index("--target")
+    TARGET = args[ti + 1]
+    del args[ti : ti + 2]
+BUILD_DIR = Path(args[0])
 mod = (BUILD_DIR / "PerfFix.mod").read_bytes()
+parse_smod(mod, require_align8=True)
 
 magic, ver, flags, name, code_size, fnv, bss, on_off, off_off, hooks = struct.unpack_from(
     "<III32s6I", mod
@@ -24,15 +35,46 @@ assert bss == 32, f"unexpected bss {bss}"
 assert hooks == 7, f"expected 7 hooks, got {hooks}"
 assert (flags & 4) != 0, "expected FLAG_RELOC (4)"
 
-expected_hooks = [
-    (0x060E81D4, bytes.fromhex("2de9f04782b002af06468846")),
-    (0x060FFB10, bytes.fromhex("2de9f04100f5b67500af0446")),
-    (0x060FFE42, bytes.fromhex("2de9f04700f5b678044600af")),
-    (0x061325C8, bytes.fromhex("f0b583b000afc0f800330446")),
-    (0x06100576, bytes.fromhex("2de9f0479a46d0f89c3100af")),
-    (0x06100FFC, bytes.fromhex("2de9f041044600af0d469046")),
-    (0x0610285A, bytes.fromhex("2de9f04782b002af04461546")),
-]
+if TARGET == "ilce_7c_203":
+    expected_hooks = [
+        (0x05E34FD8, bytes.fromhex("2de9f04782b002af06468846")),
+        (0x05E4CDC4, bytes.fromhex("2de9f04100f5b67500af0446")),
+        (0x05E4D0F6, bytes.fromhex("2de9f04700f5b678044600af")),
+        (0x05E83628, bytes.fromhex("f0b583b000afc0f800330446")),
+        (0x05E4D82A, bytes.fromhex("2de9f0479a46d0f89c3100af")),
+        (0x05E4E2B0, bytes.fromhex("2de9f041044600af0d469046")),
+        (0x05E4FB0E, bytes.fromhex("2de9f04782b002af04461546")),
+    ]
+    WS_GET_ADDR = 0x0632F024
+    RESUME_STUBS = [
+        (0x05E34FE4, "02b0bde8f087"),
+        (0x05E4CDD0, "bde8f081"),
+        (0x05E4D102, "bde8f087"),
+        (0x05E83634, "03b0f0bd"),
+        (0x05E4D836, "bde8f087"),
+        (0x05E4E2BC, "bde8f081"),
+        (0x05E4FB1A, "02b0bde8f087"),
+    ]
+else:
+    expected_hooks = [
+        (0x060E81D4, bytes.fromhex("2de9f04782b002af06468846")),
+        (0x060FFB10, bytes.fromhex("2de9f04100f5b67500af0446")),
+        (0x060FFE42, bytes.fromhex("2de9f04700f5b678044600af")),
+        (0x061325C8, bytes.fromhex("f0b583b000afc0f800330446")),
+        (0x06100576, bytes.fromhex("2de9f0479a46d0f89c3100af")),
+        (0x06100FFC, bytes.fromhex("2de9f041044600af0d469046")),
+        (0x0610285A, bytes.fromhex("2de9f04782b002af04461546")),
+    ]
+    WS_GET_ADDR = 0x06308D30
+    RESUME_STUBS = [
+        (0x060E81E0, "02b0bde8f087"),
+        (0x060FFB1C, "bde8f081"),
+        (0x060FFE4E, "bde8f087"),
+        (0x061325D4, "03b0f0bd"),
+        (0x06100582, "bde8f087"),
+        (0x06101008, "bde8f081"),
+        (0x06102866, "02b0bde8f087"),
+    ]
 hook_entries = []
 for i, (exp_va, exp_bytes) in enumerate(expected_hooks):
     off = 68 + i * 40
@@ -57,7 +99,11 @@ assert rlc_libs == 1 and rlc_count == 8, f"expected 1 lib / 8 words, got {rlc_li
 BASE = 0x40AB3000
 STACK = 0x40FE0000
 LR_STOP = 0x40FF0000
-LIBOBJ_PAGES = [0x060E8000, 0x060FF000, 0x06100000, 0x06101000, 0x06102000, 0x06132000, 0x06308000]
+LIBOBJ_PAGES = sorted(
+    {a & ~0xFFF for a, _ in expected_hooks}
+    | {a & ~0xFFF for a, _ in RESUME_STUBS}
+    | {WS_GET_ADDR & ~0xFFF}
+)
 OBJ_BUF = 0x41000000
 WS_BUF = 0x41002000
 
@@ -72,18 +118,13 @@ for p in LIBOBJ_PAGES:
 mu.mem_write(BASE, code)
 mu.mem_write(BASE + code_size, b"\x00" * bss)
 
-# Stub WidgetSystem::sys_getInstance at 0x06308D30: ldr r0, [pc, #0]; bx lr; .word WS_BUF
-mu.mem_write(0x06308D30, bytes.fromhex("00487047") + struct.pack("<I", WS_BUF))
+# Stub WidgetSystem::sys_getInstance: ldr r0, [pc, #0]; bx lr; .word WS_BUF
+mu.mem_write(WS_GET_ADDR, bytes.fromhex("00487047") + struct.pack("<I", WS_BUF))
 mu.mem_write(WS_BUF + 0x480, struct.pack("<I", 1))  # 30 fps default
 
 # Stub resume targets
-mu.mem_write(0x060E81E0, bytes.fromhex("02b0bde8f087"))  # SetKeyRepeat
-mu.mem_write(0x060FFB1C, bytes.fromhex("bde8f081"))      # startAnimate
-mu.mem_write(0x060FFE4E, bytes.fromhex("bde8f087"))      # initAnimate
-mu.mem_write(0x061325D4, bytes.fromhex("03b0f0bd"))      # requestAnimation
-mu.mem_write(0x06100582, bytes.fromhex("bde8f087"))      # reqScrollTo(dir)
-mu.mem_write(0x06101008, bytes.fromhex("bde8f081"))      # setScrollAreaPos
-mu.mem_write(0x06102866, bytes.fromhex("02b0bde8f087"))  # reqScrollTo(iib)
+for addr, stub_hex in RESUME_STUBS:
+    mu.mem_write(addr, bytes.fromhex(stub_hex))
 
 def call(addr: int, r0=0, r1=0, r2=0, r3=0, stack_args=()):
     mu.reg_write(A.UC_ARM_REG_SP, STACK)

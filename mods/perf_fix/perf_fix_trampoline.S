@@ -2,6 +2,28 @@
 .thumb
 .section .text
 
+#ifdef TARGET_ILCE7C_203
+/* ILCE-7C FW 2.03 (reference_layout_ilce7c_203.txt: libObj.so RX base 0x05d18000) */
+#define PF_WS_GET_INST           0x0632f025
+#define PF_RES_SET_KEY_REPEAT    0x05e34fe5
+#define PF_RES_START_ANIMATE     0x05e4cdd1
+#define PF_RES_INIT_ANIMATE      0x05e4d103
+#define PF_RES_FLEX_REQ_ANIM     0x05e83635
+#define PF_RES_GRID_SCROLL_DIR   0x05e4d837
+#define PF_RES_GRID_SET_AREA_POS 0x05e4e2bd
+#define PF_RES_GRID_SCROLL_IIB   0x05e4fb1b
+#else
+/* ILCE-6400 FW 2.00 reference layout */
+#define PF_WS_GET_INST           0x06308d31
+#define PF_RES_SET_KEY_REPEAT    0x060e81e1
+#define PF_RES_START_ANIMATE     0x060ffb1d
+#define PF_RES_INIT_ANIMATE      0x060ffe4f
+#define PF_RES_FLEX_REQ_ANIM     0x061325d5
+#define PF_RES_GRID_SCROLL_DIR   0x06100583
+#define PF_RES_GRID_SET_AREA_POS 0x06101009
+#define PF_RES_GRID_SCROLL_IIB   0x06102867
+#endif
+
 .balign 4
 .global pf_get_widget_system
 .hidden pf_get_widget_system
@@ -11,7 +33,7 @@ pf_get_widget_system:
     bx r3
 .align 2
 .Lws_get_inst:
-    .word 0x06308d31
+    .word PF_WS_GET_INST
 
 .balign 4
 .global pf_orig_set_key_repeat
@@ -24,7 +46,7 @@ pf_orig_set_key_repeat:
     mov r6, r0
     mov r8, r1
     ldr.w pc, [pc, #0]
-    .word 0x060e81e1
+    .word PF_RES_SET_KEY_REPEAT
 
 .balign 4
 .global pf_orig_start_animate
@@ -36,7 +58,7 @@ pf_orig_start_animate:
     add r7, sp, #0
     mov r4, r0
     ldr.w pc, [pc, #0]
-    .word 0x060ffb1d
+    .word PF_RES_START_ANIMATE
 
 .balign 4
 .global pf_orig_init_animate
@@ -48,7 +70,7 @@ pf_orig_init_animate:
     mov r4, r0
     add r7, sp, #0
     ldr.w pc, [pc, #0]
-    .word 0x060ffe4f
+    .word PF_RES_INIT_ANIMATE
 
 .balign 4
 .global pf_orig_flex_req_anim
@@ -61,7 +83,7 @@ pf_orig_flex_req_anim:
     str.w r3, [r0, #768]
     mov r4, r0
     ldr.w pc, [pc, #0]
-    .word 0x061325d5
+    .word PF_RES_FLEX_REQ_ANIM
 
 .balign 4
 .global pf_orig_grid_scroll_dir
@@ -73,7 +95,7 @@ pf_orig_grid_scroll_dir:
     ldr.w r3, [r0, #412]
     add r7, sp, #0
     ldr.w pc, [pc, #0]
-    .word 0x06100583
+    .word PF_RES_GRID_SCROLL_DIR
 
 .balign 4
 .global pf_orig_grid_set_area_pos
@@ -86,7 +108,7 @@ pf_orig_grid_set_area_pos:
     mov r5, r1
     mov r8, r2
     ldr.w pc, [pc, #0]
-    .word 0x06101009
+    .word PF_RES_GRID_SET_AREA_POS
 
 .balign 4
 .global pf_orig_grid_scroll_iib
@@ -99,6 +121,6 @@ pf_orig_grid_scroll_iib:
     mov r4, r0
     mov r5, r2
     ldr.w pc, [pc, #0]
-    .word 0x06102867
+    .word PF_RES_GRID_SCROLL_IIB
 
 .section .note.GNU-stack,"",%progbits

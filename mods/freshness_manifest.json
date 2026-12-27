@@ -234,6 +234,16 @@
         "mods/iso_min_ss/build_v2_macos.sh": "10f2a278285f219102185676d05abbf56f707b8afe341715d738e25dd063bf9e"
       },
       "rebuild_cmd": "bash mods/iso_min_ss/build_v2_macos.sh /tmp/isominss-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/PerfFix.mod",
+      "mod_sha256": "2e2495087f9f39eb4e77c03870445e3a84f13438009c4c5fbdbcfb0e6a132dcf",
+      "sources": {
+        "mods/perf_fix/perf_fix.c": "ee57fd071cd197186a4a033842c4293cd15fa248b6ccd24c5275cdda85593941",
+        "mods/perf_fix/perf_fix_trampoline.S": "e35b6508fdc0fe2e90b13474ff6c5a24d7f421caa9da16602468d7f7c4af80f9",
+        "mods/perf_fix/build_v2_macos.sh": "822cb700c250c5731401c7e7f1d767e7c32ffd5ac3f5221ac29d939d5121d349"
+      },
+      "rebuild_cmd": "bash mods/perf_fix/build_v2_macos.sh /tmp/perffix-a7c --target ilce_7c_203"
     }
   ]
 }
