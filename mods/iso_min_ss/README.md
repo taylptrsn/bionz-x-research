@@ -4,7 +4,7 @@ Author / contributor: `taylptrsn`
 
 Enables **ISO AUTO Minimum Shutter Speed** with selectable floors (`1/250 s`, `1/500 s`, `1/1000 s`, `1/8000 s`, `1/16000 s`, `1/25600 s`) via a 1-row `SMNU` submenu and runtime `ORIL` header dispatch (`ALIGN(8)`, `AUTO_ON = 0`, `8 KiB` capped log).
 
-> **Verification status:** `ZV-E10` FW 2.02/2.03 existing contract preserved; **`ILCE-7C` FW 2.03 is offline / Unicorn-verified only** (physical camera test pending).
+> **Verification status:** `ZV-E10` FW 2.02/2.03 existing contract preserved; **`ILCE-7C` FW 2.03 is physically verified** (`E2600020`, `ILCE-7C` FW 2.03 only; `ILCE-6400`/other bodies untested).
 
 ## Targets
 

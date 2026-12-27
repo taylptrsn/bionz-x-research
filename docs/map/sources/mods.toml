@@ -38,6 +38,7 @@ records = [
   "E2600003",
   "E2600004",
   "E2600005",
+  "E2600020",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1069,3 +1070,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; constant pid=162, monotonic uptime_ms, zero unrecovered crashes): (1) OpenGate 6K PAL 25p (subs=[2,0], mid-rec phys-peek 0xFC0A1520=0x02d20f7c, 0xF3120320=0x05f70f72, 3x HOOK k w=0f000000 h_in=08700000 h_out=0a000000) coexisted cleanly with Cine422 (0x03EA59A8 row0 0x000f0003->0x00010001->0x000f0001->0x000f0003 STOCK_MATCH=True); mp4_verify passed 4/4 SD clips (C0047/C0048 3840x2160 tkhd 3840x2560 High 4:2:2 L5.1 10-bit All-Intra 25.0 fps 197.01/197.39 Mbps, C0049 4:2:0 Long-GOP control, C0050 85.92s 192.53 Mbps post-OG_OFF with tkhd 3840x2160). (2) FilmPost.mod activated on ILCE-7C FW 2.03 (43,916 B, code=41,952 B, ALIGN(8) OK, 3ca93351..., 10/10 Unicorn PASS) by hooking MprLib::MakeWriteStillImage (+0x0089ED48 -> MprLibCore +0x008A07F9) and adding -mno-unaligned-access to build_macos.sh (fixing klog Alignment trap ldrh.w r1,[r12,#3] in fp_jdec_parse_sof0 on stream2 0x2dc20231). Live 3/3 24 MP captures logged fp_prb (6000x4000 stream2 slot 1) and fp_jpg #0001 wh=1770x0fa0 (nw=3, 28.43-29.33 s, fp_off ok=0001 skip=0000). Paired SD JPEG pixel delta remains open (0x5004=19 RAW+JPEG returned .ARW over 0xFFFFC001 with 0xD222=1). (3) PrismLink.mod (32,944 B, code=29,312 B, 32f9aedd..., SD AUTO_ON=1 003d89dd..., 50/50 tests PASS) added pl_sync() on PC Remote->MSC and reverted the /proc/modules poll delay (live-verified MSC->PC Remote 12 s and PC Remote->MSC 15 s); prism_link.py added record_movie_clip() with 0.20 s 0xD2C8 hold and 0xD21D stop-state verification (3 retries, fail-closed)."
 evidence = ["E2600019"]
+
+[[claim]]
+id = "C2600020"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; pid=162, boot_id=9cb9045e-4148-4d77-ac88-6e251f566778, monotonic uptime_ms, zero crashes) verification batch: (1) IsoMinSS.mod (1,564 B) passed live writes to AE (0x044B393C) and LiroSeq (0x044B6450) across 1/250 s (0xfa), 1/8000 s (0x1f40), and 1/25600 s (0x6400) with exact OFF restore to mode=1, denom=60. (2) DcvSoft.mod initially failed closed (mov=x 4k=x bay=x) because dcv_soft.c only checked APS-C (ILCE-6400) FNV-1a hashes; added the verified Full-Frame (ILCE-7C FW 2.03 / ILCE-7M3 4.04) FNV-1a pair from cine422.c (0x05db01e5/0x60f4c3ea/0x4c57e1cf -> 0x156f910c/0x5d72d40e/0x37046986), rebuilt universal DcvSoft.mod (2,560 B, code_sz=2,400, ALIGN(8), sha256 162b60de..., 2/2 Unicorn PASS), hot-pushed over PLU0, and verified DCV_ON g=1/2 mov=m 4k=m bay=m with 3 /usr/sabin/dcv_psf_table_movie*.bin tmpfs bind-mounts followed by DCV_OFF g=1/2 mov=u 4k=u bay=u with 0 mounts. (3) SilentShutterUnlock (idx=14) toggled cleanly (inh=0x155 -> 0x0, gate=w, prop_diffs={}). (4) FilmPost Follow FilmSim saw default no-op /tmp_bt/mods/film_recipe.state (92 B, hal=4, grain=4), and PC Remote 0x5004 rejected 0x9207 with rc=0x2019 (remained 19 RAW+JPEG). (5) CineHUD.mod (4,716 B) passed offline Unicorn 5/5; physical live test deferred pending BUS1 v3 (CTX_VERSION 8) SD core.bin upgrade."
+evidence = ["E2600020"]

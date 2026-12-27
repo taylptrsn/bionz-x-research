@@ -5938,7 +5938,8 @@
         "C2600016",
         "C2600017",
         "C2600018",
-        "C2600019"
+        "C2600019",
+        "C2600020"
       ],
       "inactive_claims": [
         "C18",
@@ -37952,6 +37953,15 @@
         "kind": "claim",
         "id": "C2600019",
         "file": "2600019-ilce-7c-203-opengate-cine422-filmpost-and-prismlink-fixes.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600020": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600020",
+        "file": "2600020-ilce-7c-203-isominss-dcvsoft-silentunlock-and-cinehud.md",
         "status": "verified-physical"
       }
     ],
@@ -70501,6 +70511,9 @@
       "mods"
     ],
     "2600019-ilce-7c-203-opengate-cine422-filmpost-and-prismlink-fixes.md": [
+      "mods"
+    ],
+    "2600020-ilce-7c-203-isominss-dcvsoft-silentunlock-and-cinehud.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

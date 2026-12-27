@@ -100,7 +100,38 @@ static uint32_t want_size(int i) { return i == 2 ? 18288u : 10728u; }
 
 static uint32_t stock_fnv(int i) { return i == 0 ? 0xc895f1e0u : i == 1 ? 0xf7a5de6eu : 0x3075f916u; }
 
+#if defined(DCV_UNIVERSAL) || (GAIN_NUM == 1 && GAIN_DEN == 2)
+#define DCV_HAVE_FF_FNV 1
+/* Full-frame (ILCE-7C FW 2.03 / ILCE-7M3 4.04) FNV-1a 32 for GAIN_NUM/GAIN_DEN = 1/2 (from cine422.c) */
+static uint32_t stock_fnv_ff(int i) { return i == 0 ? 0x05db01e5u : i == 1 ? 0x60f4c3eau : 0x4c57e1cfu; }
+static uint32_t corr_fnv_ff(int i) { return i == 0 ? 0x156f910cu : i == 1 ? 0x5d72d40eu : 0x37046986u; }
+#endif
+
 static uint32_t corr_fnv(int i) { return i == 0 ? CORR_FNV_MOV : i == 1 ? CORR_FNV_4K : CORR_FNV_BAY; }
+
+static int is_stock_fnv(int i, uint32_t h) {
+    if (h == stock_fnv(i)) return 1;
+#ifdef DCV_HAVE_FF_FNV
+    if (h == stock_fnv_ff(i)) return 1;
+#endif
+    return 0;
+}
+
+static int is_corr_fnv(int i, uint32_t h) {
+    if (h == corr_fnv(i)) return 1;
+#ifdef DCV_HAVE_FF_FNV
+    if (h == corr_fnv_ff(i)) return 1;
+#endif
+    return 0;
+}
+
+static uint32_t corr_for_stock(int i, uint32_t h) {
+    if (h == stock_fnv(i)) return corr_fnv(i);
+#ifdef DCV_HAVE_FF_FNV
+    if (h == stock_fnv_ff(i)) return corr_fnv_ff(i);
+#endif
+    return 0u;
+}
 
 static uint32_t fnv1a(const uint8_t *p, uint32_t n) {
     uint32_t h = 0x811C9DC5u;
@@ -225,17 +256,18 @@ static int visible_fnv(int i, uint8_t *buf, uint32_t *h) {
 static char on_one(int i, uint8_t *buf, int dir_ok) {
     uint32_t h;
     if (visible_fnv(i, buf, &h)) return 'r';
-    if (h == corr_fnv(i)) {
+    if (is_corr_fnv(i, h)) {
         if (!own_mount(i)) return 'f';
         ST->active_mask |= 1u << i;
         return 'a';
     }
-    if (h != stock_fnv(i)) return 'x';
-    if (scale_table(buf, i) || fnv1a(buf, want_size(i)) != corr_fnv(i)) return 'v';
+    uint32_t exp_corr = corr_for_stock(i, h);
+    if (!exp_corr) return 'x';
+    if (scale_table(buf, i) || fnv1a(buf, want_size(i)) != exp_corr) return 'v';
     if (!dir_ok) return 'd';
     if (write_file(src_path(i), buf, want_size(i))) return 'w';
     if (sc5(21 /* mount */, (long)src_path(i), (long)dst_path(i), 0, 4096 /* MS_BIND */, 0) < 0) return 'e';
-    if (visible_fnv(i, buf, &h) || h != corr_fnv(i) || !own_mount(i)) {
+    if (visible_fnv(i, buf, &h) || h != exp_corr || !own_mount(i)) {
         if (sc3(52 /* umount2 */, (long)dst_path(i), 2 /* MNT_DETACH */, 0) < 0) {
             ST->active_mask |= 1u << i;
             return 'k';
@@ -249,11 +281,11 @@ static char on_one(int i, uint8_t *buf, int dir_ok) {
 static char off_one(int i, uint8_t *buf) {
     uint32_t h;
     if (visible_fnv(i, buf, &h)) return 'r';
-    if (h == stock_fnv(i)) { ST->active_mask &= ~(1u << i); return 's'; }
-    if (!own_mount(i)) return h == corr_fnv(i) ? 'f' : 'x';
+    if (is_stock_fnv(i, h)) { ST->active_mask &= ~(1u << i); return 's'; }
+    if (!own_mount(i)) return is_corr_fnv(i, h) ? 'f' : 'x';
     if (sc3(52 /* umount2 */, (long)dst_path(i), 2 /* MNT_DETACH */, 0) < 0) return 'e';
     ST->active_mask &= ~(1u << i);
-    if (visible_fnv(i, buf, &h) || h != stock_fnv(i)) return 'v';
+    if (visible_fnv(i, buf, &h) || !is_stock_fnv(i, h)) return 'v';
     return 'u';
 }
 
