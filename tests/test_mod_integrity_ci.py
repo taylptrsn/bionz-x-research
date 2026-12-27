@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import unittest
 
@@ -175,6 +176,114 @@ class TestModIntegrityCI(unittest.TestCase):
                         s = line.strip()
                         if s.startswith("mkdir ") and not s.startswith("mkdir -p "):
                             self.fail(f"Bare mkdir without -p at {sh}:{lineno}: {s}")
+
+    def test_all_smod_v2_smnu_and_size_invariants(self) -> None:
+        for mod_path in sorted(PROJECT_ROOT.glob("mods/**/*.mod")):
+            data = mod_path.read_bytes()
+            info = parse_smod(data, filename=mod_path.name)
+            if info.version != 2:
+                continue
+            self.assertLessEqual(len(data), 256 * 1024, f"{mod_path} exceeds 256 KiB file cap")
+            self.assertLessEqual(info.code_size + info.bss_size, 1024 * 1024, f"{mod_path} exceeds 1 MiB cap")
+            self.assertLessEqual(info.hook_count, 8, f"{mod_path} exceeds 8 hooks")
+            pos = 68 + info.hook_count * 40 + info.code_size
+            if info.has_reloc:
+                _, nlib, nrel = struct.unpack_from("<IHH", data, pos)
+                pos += 8 + nlib * 32 + nrel * 4 + 4
+            if info.has_submenu:
+                smnu_magic, nitems, _, _, _ = struct.unpack_from("<IBBHI", data, pos)
+                self.assertEqual(smnu_magic, 0x554E4D53, mod_path)
+                self.assertTrue(1 <= nitems <= 8, f"{mod_path} SMNU nitems={nitems}")
+                for idx in range(nitems):
+                    opt_count, _def, lbl_raw, opts_raw = struct.unpack_from(
+                        "<BB2x24s108s", data, pos + 12 + idx * 136
+                    )
+                    self.assertTrue(2 <= opt_count <= 6, f"{mod_path} item {idx} opt_count={opt_count}")
+                    lbl = lbl_raw.split(b"\x00", 1)[0]
+                    self.assertLessEqual(len(lbl), 23, f"{mod_path} item {idx} label > 23 B")
+                    for oi in range(opt_count):
+                        opt = opts_raw[oi * 18 : (oi + 1) * 18].split(b"\x00", 1)[0]
+                        self.assertLessEqual(len(opt), 17, f"{mod_path} item {idx} opt {oi} > 17 B")
+                pos += 12 + nitems * 136 + 4
+            if info.has_targets:
+                t_magic, t_cnt, _, _, _ = _TGT_HDR.unpack_from(data, pos)
+                self.assertEqual(t_magic, 0x31544754, mod_path)
+                cur = pos + _TGT_HDR.size
+                for ti in range(t_cnt):
+                    _, _, nh, nw, _ = _TGT_ENTRY.unpack_from(data, cur)
+                    self.assertLessEqual(nh, 8, f"{mod_path} target[{ti}] hooks={nh}")
+                    self.assertLessEqual(nw, 8, f"{mod_path} target[{ti}] word_patches={nw}")
+                    cur += _TGT_ENTRY.size + nh * _TGT_HOOK.size + nw * _TGT_WORD.size
+
+    def test_smod_v2_align8_no_new_regressions(self) -> None:
+        # Frozen legacy pre-ALIGN(8) committed .mod binaries (bss_size > 0, code_size % 8 != 0).
+        # Rebuild these with ALIGN(8) mod_v2.ld to remove entries; never add new entries here.
+        legacy_unaligned = {
+            "mods/bitrate_boost/BitrateBoost.mod",
+            "mods/film_sims/film_post_mod/FilmPost_ilce6400a.mod",
+            "mods/focus_bracket_a6100/FocusBracket.mod",
+            "mods/focus_bracket_a7c/FocusBracket.mod",
+            "mods/hd_comp0/HdComp0.mod",
+            "mods/ilce_6100/Cine422.mod",
+            "mods/ilce_6100/DcvSoft.mod",
+            "mods/ilce_6100/MenuTouchFull.mod",
+            "mods/ilce_6100/PictureProfileUnlock.mod",
+            "mods/ilce_6100/SLog3Ext.mod",
+            "mods/ilce_6100/SilentShutterUnlock.mod",
+            "mods/ilce_6400_8257/BitrateBoost.mod",
+            "mods/ilce_6400_8257/DcvSoft.mod",
+            "mods/ilce_6400_8257/MenuTouchFull.mod",
+            "mods/ilce_6400_8257/OpenGateSensor.mod",
+            "mods/ilce_6400_8257/SLog3Ext.mod",
+            "mods/ilce_6400a/OpenGateSensor.mod",
+            "mods/ilce_7c_203/MovieNR.mod",
+            "mods/ilce_7m3/MenuTouchFull.mod",
+            "mods/ilce_7m3/MovieNR.mod",
+            "mods/menu_touch_full/MenuTouchFull.mod",
+            "mods/movie_nr/MovieNR.mod",
+            "mods/open_gate/OpenGateSensor.mod",
+            "mods/opengate_v3/OpenGate.mod",
+            "mods/silent_shutter_unlock/SilentShutterUnlock.mod",
+            "mods/zv_e10_202/MovieNR.mod",
+            "mods/zv_e10_202/PhotonBin6MP.mod",
+            "mods/zv_e10_202/SLog3Ext.mod",
+        }
+        new_violations = []
+        for mod_path in sorted(PROJECT_ROOT.glob("mods/**/*.mod")):
+            rel = mod_path.relative_to(PROJECT_ROOT).as_posix()
+            info = parse_smod(mod_path.read_bytes(), filename=mod_path.name)
+            if info.version == 2 and info.bss_size > 0 and (info.code_size % 8) != 0:
+                if rel not in legacy_unaligned:
+                    new_violations.append(f"{rel} (code_size={info.code_size}, bss_size={info.bss_size})")
+        self.assertEqual(new_violations, [], f"New non-ALIGN(8) SMOD v2 mods: {new_violations}")
+
+    def test_mods_c_no_memavailable_or_unsync_devmem(self) -> None:
+        # Legacy /dev/mem open() calls omitting O_SYNC (photon_bin_6mp:610 tracked for PR 4.1 removal).
+        legacy_unsync_devmem = {
+            "mods/a6000/look/gammamod.c",
+            "mods/photon_bin_6mp/photon_bin_6mp.c",
+        }
+        memavail_hits = []
+        unsync_hits = []
+        for cp in sorted(PROJECT_ROOT.glob("mods/**/*.c")):
+            rel = cp.relative_to(PROJECT_ROOT).as_posix()
+            lines = cp.read_text(encoding="utf-8", errors="replace").splitlines()
+            for lineno, line in enumerate(lines, 1):
+                if '"MemAvailable"' in line or "MemAvailable:" in line:
+                    memavail_hits.append(f"{rel}:{lineno}")
+                stripped = line.strip()
+                if stripped.startswith(("*", "//")):
+                    continue
+                if "/dev/mem" in line and re.search(r"\b(open|sc3|sc|ml_open)\s*\(", line):
+                    # Skip dynamic flags variable pass-through helpers (e.g. eshutter_speed.c)
+                    if re.search(r",\s*flags\s*,", line):
+                        continue
+                    ctx = " ".join(lines[lineno - 1 : min(len(lines), lineno + 2)])
+                    if not re.search(r"O_SYNC|0x101000|0x101002|04010000|0101000", ctx):
+                        if rel not in legacy_unsync_devmem:
+                            unsync_hits.append(f"{rel}:{lineno}: {stripped}")
+        self.assertEqual(memavail_hits, [], f"Linux 3.0.27 lacks MemAvailable: {memavail_hits}")
+        self.assertEqual(unsync_hits, [], f"New /dev/mem open() without O_SYNC: {unsync_hits}")
 
 
 if __name__ == "__main__":

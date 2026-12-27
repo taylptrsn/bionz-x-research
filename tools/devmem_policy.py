@@ -125,6 +125,71 @@ PROVEN_FATAL = {
 
 
 @dataclass(frozen=True)
+class BodyMemProfile:
+    """Per-body /dev/mem verification and prohibition profile."""
+
+    name: str
+    oril_ram: tuple[int, int]
+    verified_oril_pages: dict[int, str]
+    verified_wbimem_pages: dict[int, str]
+    forbidden_pages: dict[int, str]
+
+
+_ILCE7C_203_VERIFIED_ORIL_PAGES = {
+    0x035C6000: "ILCE-7C FW 2.03 av-cam ORIL header (PA 0x035C6000)",
+    0x0447A000: "ILCE-7C FW 2.03 9x11 AE OPD pointer table (0x0447AAA4, EShutterSpeed v3)",
+    0x0447C000: "ILCE-7C FW 2.03 9x11 AE OPD active slot index (0x0447CB38, EShutterSpeed v3)",
+    0x04494000: "ILCE-7C FW 2.03 9x11 AE OPD buffer 0 (0x04494E04, EShutterSpeed v3)",
+    0x04495000: "ILCE-7C FW 2.03 9x11 AE OPD buffer 1 (0x04495668, EShutterSpeed v3)",
+    0x044B6000: "ILCE-7C FW 2.03 LiroSeq / EShutterSpeed Sites 1-5 (E2600001)",
+}
+_ILCE7C_203_FORBIDDEN_PAGES = {
+    0x0445C000: "Ydet 0x0445C27C has zero references in ILCE-7C FW 2.03 av-cam.bin; do not probe",
+}
+_CONSERVATIVE_ORIL_HEADER = {
+    0x035C6000: "av-cam ORIL header page (body-specific pages not yet promoted)",
+}
+
+BODY_PROFILES: dict[str, BodyMemProfile] = {
+    "ilce_6400_200": BodyMemProfile(
+        name="ilce_6400_200",
+        oril_ram=ORIL_RAM,
+        verified_oril_pages=VERIFIED_ORIL_PAGES,
+        verified_wbimem_pages=VERIFIED_WBIMEM_PAGES,
+        forbidden_pages={},
+    ),
+    "ilce_7c_203": BodyMemProfile(
+        name="ilce_7c_203",
+        oril_ram=ORIL_RAM,
+        verified_oril_pages=_ILCE7C_203_VERIFIED_ORIL_PAGES,
+        verified_wbimem_pages={},
+        forbidden_pages=_ILCE7C_203_FORBIDDEN_PAGES,
+    ),
+    "ilce_7m3_404": BodyMemProfile(
+        name="ilce_7m3_404",
+        oril_ram=ORIL_RAM,
+        verified_oril_pages=_CONSERVATIVE_ORIL_HEADER,
+        verified_wbimem_pages={},
+        forbidden_pages={},
+    ),
+    "ilce_7rm4a_113": BodyMemProfile(
+        name="ilce_7rm4a_113",
+        oril_ram=ORIL_RAM,
+        verified_oril_pages=_CONSERVATIVE_ORIL_HEADER,
+        verified_wbimem_pages={},
+        forbidden_pages={},
+    ),
+    "zve10_203": BodyMemProfile(
+        name="zve10_203",
+        oril_ram=ORIL_RAM,
+        verified_oril_pages=_CONSERVATIVE_ORIL_HEADER,
+        verified_wbimem_pages={},
+        forbidden_pages={},
+    ),
+}
+
+
+@dataclass(frozen=True)
 class Verdict:
     level: str        # "ALLOWED", "GO", "FORBIDDEN"
     reason: str
@@ -138,29 +203,40 @@ def _overlaps(pa: int, size: int, region: tuple[int, int]) -> bool:
     return pa < region[0] + region[1] and region[0] < pa + size
 
 
-def classify(pa: int, size: int = PAGE, method: str = "mmap", catching: bool = False) -> Verdict:
+def classify(
+    pa: int,
+    size: int = PAGE,
+    method: str = "mmap",
+    catching: bool = False,
+    target: str = "ilce_6400_200",
+) -> Verdict:
     """Classify one /dev/mem access of [pa, pa + size) made with `method` ("mmap" or "read").
 
     `catching` means the reader handles SIGBUS (ro_page v2), so a precise abort does not reboot.
     """
+    if target not in BODY_PROFILES:
+        raise ValueError(f"Unknown devmem_policy target {target!r}; expected one of {sorted(BODY_PROFILES)}")
+    profile = BODY_PROFILES[target]
     if method != "mmap":
         return Verdict("FORBIDDEN", "read()/write() on /dev/mem fault in kernel mode via the linear map")
     if pa % PAGE or size != PAGE:
         return Verdict("FORBIDDEN", "only single, page-aligned 4 KiB mappings are considered (no bulk ranges)")
+    if pa in profile.forbidden_pages:
+        return Verdict("FORBIDDEN", profile.forbidden_pages[pa])
     if pa in PROVEN_FATAL:
         return Verdict("GO" if catching else "FORBIDDEN", PROVEN_FATAL[pa])
     if _overlaps(pa, size, RESERVED_FIRST_MIB):
         return Verdict("GO" if catching else "FORBIDDEN",
                        "reserved first MiB (memrsv=1M@0) is not plain DRAM: 0x000F8000 is an AXI decode "
                        "error (E0647); only a SIGBUS-catching reader, one address per go-ahead")
-    if catching and _inside(pa, size, ORIL_RAM):
-        if pa in VERIFIED_ORIL_PAGES:
-            return Verdict("ALLOWED", VERIFIED_ORIL_PAGES[pa])
+    if catching and _inside(pa, size, profile.oril_ram):
+        if pa in profile.verified_oril_pages:
+            return Verdict("ALLOWED", profile.verified_oril_pages[pa])
         return Verdict("GO", "av-cam ORIL image in DRAM (PA 0x035C6000..0x048C5FFF, E0521/E0765): single-page "
                              "ro_page v2 reads ran without harm (E0752, E0754, E0755, E1880, E1895); one address per go-ahead")
     if catching and _inside(pa, size, WBIMEM_RAM):
-        if pa in VERIFIED_WBIMEM_PAGES:
-            return Verdict("ALLOWED", VERIFIED_WBIMEM_PAGES[pa])
+        if pa in profile.verified_wbimem_pages:
+            return Verdict("ALLOWED", profile.verified_wbimem_pages[pa])
         return Verdict("GO", "reserved wbimem region in DRAM (PA 0x03085000..0x03584FFF, wbimem=0x500000@0x03085000, "
                              "E0527/E1895): single-page ro_page v2 reads only; one address per go-ahead")
     for bank in DRAM_BANKS:
@@ -184,12 +260,16 @@ def classify(pa: int, size: int = PAGE, method: str = "mmap", catching: bool = F
                    "SIGBUS-catching reader, one address per go-ahead")
 
 
-def check_pages(pages: list[int], go: set[int] = frozenset(),
-                catching: bool = False) -> list[tuple[int, Verdict, bool]]:
+def check_pages(
+    pages: list[int],
+    go: set[int] = frozenset(),
+    catching: bool = False,
+    target: str = "ilce_6400_200",
+) -> list[tuple[int, Verdict, bool]]:
     """Return (page, verdict, permitted) for each page; GO pages are permitted only if listed in `go`."""
     out = []
     for pa in pages:
-        v = classify(pa, catching=catching)
+        v = classify(pa, catching=catching, target=target)
         out.append((pa, v, v.level == "ALLOWED" or (v.level == "GO" and pa in go)))
     return out
 

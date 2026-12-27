@@ -1,11 +1,22 @@
 """Unit tests for tools.research.pack_mod_v2.pack_targets_table."""
 from __future__ import annotations
 
+from pathlib import Path
 import struct
 import unittest
 
-from src.a6400.mod_manager.smod import parse_smod
-from tools.research.pack_mod_v2 import FLAG_BUS, FLAG_TARGETS, NO_FIXUP, pack_smod_v2, pack_targets_table
+from project_paths import PROJECT_ROOT
+from src.a6400.mod_manager.smod import SMOD_V2_FLAG_REQUIRES_ACK, parse_smod
+from tools.research.pack_mod_v2 import (
+    FLAG_BUS,
+    FLAG_REQUIRES_ACK,
+    FLAG_TARGETS,
+    NO_FIXUP,
+    find_layout_overlaps,
+    pack_smod_v2,
+    pack_targets_table,
+    read_layout,
+)
 
 
 class TestPackTargetsTable(unittest.TestCase):
@@ -167,6 +178,23 @@ class TestPackTargetsTable(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "fixup_off"):
             pack_targets_table(bad_fix, {}, code_len=64, bss_size=16)
+
+    def test_requires_ack_flag_roundtrips_through_parse_smod(self) -> None:
+        self.assertEqual(FLAG_REQUIRES_ACK, 512)
+        self.assertEqual(SMOD_V2_FLAG_REQUIRES_ACK, 512)
+        code = b"\x70\x47\x00\xbf" * 8
+        mod = pack_smod_v2("Ack Mod", code, 1, 1, 0, (), flags=FLAG_REQUIRES_ACK)
+        info = parse_smod(mod, filename="AckMod.mod")
+        self.assertTrue(info.requires_ack)
+        self.assertTrue(info.to_dict()["requires_ack"])
+
+    def test_find_layout_overlaps_detects_a7c_203_libobj_libmpr_overlap(self) -> None:
+        layout_path = PROJECT_ROOT / "tools" / "native_camera" / "mlv2" / "reference_layout_ilce7c_203.txt"
+        ranges = read_layout(layout_path)
+        overlaps = find_layout_overlaps(ranges)
+        self.assertIn(("libObj.so", "libmpr.so", 0x07144000, 0x071AC000), overlaps)
+        with self.assertRaisesRegex(ValueError, "overlapping library ranges"):
+            read_layout(layout_path, check_overlaps=True)
 
 
 if __name__ == "__main__":  # pragma: no cover

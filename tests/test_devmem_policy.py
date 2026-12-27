@@ -96,6 +96,24 @@ class DevmemPolicyTests(unittest.TestCase):
         self.assertTrue(res[0xFE006000])
         self.assertFalse(res[0x000F8000])
 
+    def test_body_mem_profiles_ilce7c_203_and_siblings(self):
+        # Verified ILCE-7C FW 2.03 pages are ALLOWED only with catching=True.
+        for pa in (0x035C6000, 0x0447A000, 0x0447C000, 0x04494000, 0x04495000, 0x044B6000):
+            self.assertEqual(p.classify(pa, catching=False, target="ilce_7c_203").level, "FORBIDDEN", hex(pa))
+            self.assertEqual(p.classify(pa, catching=True, target="ilce_7c_203").level, "ALLOWED", hex(pa))
+        # Unverified A7C ORIL pages stay GO.
+        for pa in (0x044B3000, 0x044E2000):
+            self.assertEqual(p.classify(pa, catching=True, target="ilce_7c_203").level, "GO", hex(pa))
+        # Ydet (0x0445C27C), VPH ch51, and Movie OSD fe_xram stay FORBIDDEN on A7C even with catching=True.
+        for pa in (0x0445C000, 0x16B2C000, 0xFE33A000):
+            self.assertEqual(p.classify(pa, catching=True, target="ilce_7c_203").level, "FORBIDDEN", hex(pa))
+        # Sibling profiles stay fail-closed (header only).
+        for target in ("ilce_7m3_404", "ilce_7rm4a_113", "zve10_203"):
+            self.assertEqual(p.classify(0x035C6000, catching=True, target=target).level, "ALLOWED", target)
+            self.assertEqual(p.classify(0x044B6000, catching=True, target=target).level, "GO", target)
+        with self.assertRaises(ValueError):
+            p.classify(0x035C6000, catching=True, target="unknown_body")
+
 
 if __name__ == "__main__":
     unittest.main()

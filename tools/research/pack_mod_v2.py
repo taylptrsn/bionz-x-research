@@ -40,6 +40,7 @@ FLAG_SUBMENU = 32  # nested submenu item: SMNU trailer defines configurable opti
 FLAG_TARGETS = 64  # multi-target descriptor table: TGT1 trailer selects hooks/words by ORIL
 FLAG_EXCL = 128    # mutual-exclusion group: EXC1 trailer auto-disables conflicting active mods
 FLAG_BUS = 256     # mod requires core.bin providing MlBusApi ("BUS1", CTX_VERSION >= 7)
+FLAG_REQUIRES_ACK = 512  # mod requires explicit user acknowledgment before auto-on
 RELOC_MAGIC = 0x31434C52
 SUBMENU_MAGIC = 0x554E4D53
 TARGET_MAGIC = 0x31544754
@@ -213,7 +214,27 @@ def load_bss_caps(layout: Path) -> dict[str, int] | None:
     return caps
 
 
-def read_layout(path: Path, bss_caps: dict[str, int] | None = None) -> dict[str, tuple[int, int]]:
+def find_layout_overlaps(ranges: dict[str, tuple[int, int]]) -> list[tuple[str, str, int, int]]:
+    """Return overlapping library spans as (name_a, name_b, ov_lo, ov_hi)."""
+    ordered = sorted((lo, hi, name) for name, (lo, hi) in ranges.items())
+    overlaps: list[tuple[str, str, int, int]] = []
+    for i, (lo_a, hi_a, name_a) in enumerate(ordered):
+        for lo_b, hi_b, name_b in ordered[i + 1 :]:
+            if lo_b >= hi_a:
+                break
+            ov_lo = max(lo_a, lo_b)
+            ov_hi = min(hi_a, hi_b)
+            if ov_lo < ov_hi:
+                overlaps.append((name_a, name_b, ov_lo, ov_hi))
+    return overlaps
+
+
+def read_layout(
+    path: Path,
+    bss_caps: dict[str, int] | None = None,
+    *,
+    check_overlaps: bool = False,
+) -> dict[str, tuple[int, int]]:
     """Library file name -> reference range: all mappings of that file plus a directly following
     anonymous mapping (its bss), from a /proc/PID/maps capture.
 
@@ -221,7 +242,9 @@ def read_layout(path: Path, bss_caps: dict[str, int] | None = None) -> dict[str,
     placed (and merged) right after it; that neighbour changes with every load base. With bss caps
     (by default the layout's .bss.json sidecar, see load_bss_caps) the extension stops at the bss
     pages of the library's own ELF, so a value in a neighbour is never relocated. Libraries without a
-    cap, and layouts without a sidecar, keep the full-extension behaviour."""
+    cap, and layouts without a sidecar, keep the full-extension behaviour.
+
+    When ``check_overlaps`` is True, raises ``ValueError`` if any two library ranges overlap."""
     if bss_caps is None:
         bss_caps = load_bss_caps(path) or {}
     ranges: dict[str, list[int]] = {}
@@ -242,7 +265,13 @@ def read_layout(path: Path, bss_caps: dict[str, int] | None = None) -> dict[str,
             last = None
         else:
             last = None
-    return {k: (v[0], v[1]) for k, v in ranges.items()}
+    result = {k: (v[0], v[1]) for k, v in ranges.items()}
+    if check_overlaps:
+        overlaps = find_layout_overlaps(result)
+        if overlaps:
+            desc = ", ".join(f"{a} & {b} ({lo:#x}..{hi:#x})" for a, b, lo, hi in overlaps)
+            raise ValueError(f"{path.name}: overlapping library ranges: {desc}")
+    return result
 
 
 LARGE_POOL = 256
@@ -380,6 +409,8 @@ def main():
                     help="mutual-exclusion group ID (1..255); enabling auto-disables active mods in same group")
     ap.add_argument("--bus", action="store_true",
                     help="Set SMOD_V2_FLAG_BUS (256): mod requires core.bin providing MlBusApi (BUS1)")
+    ap.add_argument("--requires-ack", action="store_true",
+                    help="Set SMOD_V2_FLAG_REQUIRES_ACK (512): require explicit user acknowledgment before auto-on")
     a = ap.parse_args()
     if not 0 <= a.excl_group <= 255:
         raise SystemExit("--excl-group must be 0..255")
@@ -435,7 +466,8 @@ def main():
                          flags=(FLAG_RELOC if table else 0) | (FLAG_AUTO_ON if a.auto_on else 0) |
                          (FLAG_ACTION if a.action else 0) | (FLAG_SUBMENU if submenu_blob else 0) |
                          (FLAG_TARGETS if targets_blob else 0) | (FLAG_EXCL if excl_blob else 0) |
-                         (FLAG_BUS if a.bus else 0))
+                         (FLAG_BUS if a.bus else 0) |
+                         (FLAG_REQUIRES_ACK if a.requires_ack else 0))
             + table + submenu_blob + targets_blob + excl_blob)
     a.out.write_bytes(blob)
     info = {"name": a.name, "file": str(a.out), "code_bytes": len(code), "hooks": len(hooks),

@@ -24,6 +24,7 @@ SMOD_V2_FLAG_SUBMENU = 32
 SMOD_V2_FLAG_TARGETS = 64
 SMOD_V2_FLAG_EXCL = 128
 SMOD_V2_FLAG_BUS = 256
+SMOD_V2_FLAG_REQUIRES_ACK = 512
 
 SMOD_RELOC_MAGIC = 0x31434C52  # "RLC1"
 SMOD_RELOC_MAX_LIBS = 8
@@ -112,6 +113,7 @@ class SmodInfo:
     has_excl: bool = False
     excl_group: int = 0
     has_bus: bool = False
+    requires_ack: bool = False
     has_submenu: bool = False
     targets_count: int = 0
     # Per-target (oril_b8, oril_bc, oril_aux48) from the TGT1 trailer; aux is 0 when the
@@ -145,6 +147,7 @@ class SmodInfo:
             "has_excl": self.has_excl,
             "excl_group": self.excl_group,
             "has_bus": self.has_bus,
+            "requires_ack": self.requires_ack,
             "has_submenu": self.has_submenu,
             "targets_count": self.targets_count,
             "target_orils": [
@@ -445,6 +448,7 @@ def _parse_v2(data: bytes, *, require_align8: bool = False) -> SmodInfo:
         has_excl=has_excl,
         excl_group=excl_group,
         has_bus=bool(flags & SMOD_V2_FLAG_BUS),
+        requires_ack=bool(flags & SMOD_V2_FLAG_REQUIRES_ACK),
         has_submenu=bool(flags & SMOD_V2_FLAG_SUBMENU),
         targets_count=len(target_orils),
         target_orils=target_orils,

@@ -244,12 +244,16 @@ def check_tmp_free_kb(
     tmp_free_kb: int | None,
     needed_bytes: int,
     *,
-    reserve_kb: int = 96,
+    reserve_kb: int = 256,
 ) -> None:
-    """Fail fast before risking Senser ENOSPC (0x10000009) on 1 MiB /tmp_bt."""
+    """Fail fast before risking Senser ENOSPC (0x10000009) on 1 MiB /tmp_bt.
+
+    Rounds ``needed_bytes`` up to Linux tmpfs 4 KiB page granularity.
+    """
     if tmp_free_kb is None or tmp_free_kb <= 0:
         return
-    need_kb = (max(0, int(needed_bytes)) + 1023) // 1024 + reserve_kb
+    file_kb = ((max(0, int(needed_bytes)) + 4095) // 4096) * 4
+    need_kb = file_kb + reserve_kb
     if tmp_free_kb < need_kb:
         raise RuntimeError(
             f"/tmp_bt has {tmp_free_kb} KiB free, need ~{need_kb} KiB "

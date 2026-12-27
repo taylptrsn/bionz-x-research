@@ -1307,10 +1307,14 @@ class TestPrismLinkHostCliHelpers(unittest.TestCase):
         ens_msc.assert_not_called()
         self.assertEqual(json.loads(buf.getvalue())["transport"], "ptp")
 
-        # 5. gates.check_tmp_free_kb + usb_host permission error & unmountDisk force fallback
+        # 5. gates.check_tmp_free_kb (256 KiB default reserve + 4 KiB tmpfs rounding) + usb_host
         with self.assertRaises(RuntimeError):
             gates.check_tmp_free_kb(64, 30000, reserve_kb=96)
         gates.check_tmp_free_kb(512, 30000, reserve_kb=96)
+        with self.assertRaises(RuntimeError):
+            gates.check_tmp_free_kb(287, 30000)  # 32 KiB (4K-rounded) + 256 KiB = 288 KiB
+        gates.check_tmp_free_kb(288, 30000)
+        gates.check_tmp_free_kb(256, 0)
         self.assertTrue(usb_host.is_usb_permission_error(OSError(13, "Access denied")))
         self.assertFalse(usb_host.is_usb_permission_error(OSError(5, "Input/output error")))
 
