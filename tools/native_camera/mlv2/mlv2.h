@@ -106,6 +106,8 @@
 #define MLV2_MENU_REFRESH_OFF 0x8629f8u
 #define MLV2_V1_ANCHOR        (MLV2_REF_VIEW_BASE + 0xe4fb10u)   /* end of .bss (0xda7230 + 0xa88e0) */
 #define MLV2_REF_SHIM_ADDR    0x05662800u
+/* 8.2.7.6 sibling of ILCE-7C: keep cacheflush on CPUs 0-1 (E9318 exec.coremode=1 guard). */
+#define MLV2_FLUSH_CPU_MASK   0x3u
 #elif defined(MLV2_TARGET_ILCE7RM4A)
 /* ILCE-7RM4A 1.13, build 39103_07.2026013101 (viewUnified2.so d838dd8d..., E0828, ilce7rm4a_layout.py):
  * the ILCE-6400 PAS_MenuListTab code; the hooked functions are instruction-identical to the ILCE-6400
@@ -209,11 +211,13 @@ typedef struct ShimState {
 _Static_assert(sizeof(ShimState) <= 4096u, "ShimState fits 4 KiB page");
 #define MLV2_LAYOUT_MAGIC     0x3159414cu   /* "LAY1" */
 #define MLV2_UI_API_MAGIC     0x31304955u   /* "UI01" */
-#define MLV2_UI_API_VER       1u
+#define MLV2_UI_API_VER       2u
 #define MLV2_BUS_API_MAGIC    0x31535542u   /* "BUS1" */
-#define MLV2_BUS_API_VER      2u
-#define MLV2_BUS_MAX_SUBS     16u
-#define MLV2_BUS_MAX_UI_DRAIN 4u
+#define MLV2_BUS_API_VER      3u
+#define MLV2_BUS_MAX_SUBS     20u
+#define MLV2_BUS_MAX_UI_DRAIN 16u
+#define MLV2_BUS_MAX_BKUP_OVR 16u
+#define MLV2_BUS_STATE_BYTES  8192u
 
 /* ---- SMOD file formats ---- */
 #define SMOD_MAGIC            0x444f4d53u   /* "SMOD" */
@@ -302,6 +306,8 @@ typedef struct __attribute__((packed)) {
 #define SMOD_EXCL_MAGIC           0x31435845u   /* "EXC1" */
 /* flags bit 8: mod requires core.bin providing MlBusApi ("BUS1", CTX_VERSION >= 7). */
 #define SMOD_V2_FLAG_BUS          256u
+/* flags bit 9: mod requires explicit user acknowledgment / MODS.CFG entry before auto-on. */
+#define SMOD_V2_FLAG_REQUIRES_ACK 512u
 #define SMOD_RELOC_MAGIC      0x31434c52u   /* "RLC1" */
 #define SMOD_RELOC_MAX_LIBS   8u
 #define SMOD_RELOC_MAX        1024u
@@ -381,10 +387,11 @@ typedef struct {
     uint8_t  sub_count;
     uint8_t  is_action;
     uint8_t  has_off;
-    uint8_t  pad;
+    uint8_t  sub_flags;    /* UI01 v2: SMOD_SUBMENU_FLAG_* (formerly pad; ABI size stays 1180 B) */
     uint8_t  sub_vals[SMOD_SUBMENU_MAX_ITEMS];
     SmodSubmenuItem sub_items[SMOD_SUBMENU_MAX_ITEMS];
 } MlUiModInfo;
+_Static_assert(sizeof(MlUiModInfo) == 1180u, "MlUiModInfo ABI size");
 
 typedef struct {
     uint32_t magic;
@@ -412,6 +419,12 @@ typedef struct {
 #define MLV2_BUS_CAP_VIEW      (1u << 4)    /* 16: ViewManager live-view query + widget lookup */
 #define MLV2_BUS_CAP_UXC       (1u << 5)    /* 32: UXC override registration hook slot */
 #define MLV2_BUS_CAP_UI_DISPATCH (1u << 6)  /* 64: ViewManager::dispatchEvent silent ui_drain hook */
+#define MLV2_BUS_CAP_RAW_INPUT (1u << 7)    /* 128: InfraInput::SendAttachEvent shared raw-input bus */
+#define MLV2_BUS_CAP_BKUP_OVR  (1u << 8)    /* 256: libbackup.so:Backup_read RAM override table */
+
+/* Backup_read RAM override flags (H01: all overrides auto-clear on KEY_POWER_OFF and owner cleanup). */
+#define MLV2_BKUP_OVR_CLEAR_ON_WRITE 1u
+#define MLV2_BKUP_OVR_BLOCK_WRITE    2u
 
 /* Private sentinel event ID used to wake ui_tid silently for BUS1 v2 ui_drain callbacks. */
 #define MLV2_UI_DRAIN_EVENT    0x150FFF01u
@@ -433,6 +446,7 @@ typedef void     (*MlBusPpfCb)(void *job, void *user);
 typedef uint32_t (*MlBusTouchCb)(uint32_t kind, int32_t px, int32_t py, int32_t rx, int32_t ry, void *user);
 typedef int      (*MlBusUxcOverrideCb)(const char *uxc_name, void *buf, uint32_t *size_inout, void *user);
 typedef void     (*MlBusUiDrainCb)(void *user);
+typedef int      (*MlBusRawInputCb)(void *mgr, void *ev, uint32_t a2, void *user);
 
 typedef struct MlOrilInfo {
     uint8_t  valid;
@@ -485,6 +499,27 @@ typedef struct MlBusApi {
     /* BUS1 v2 (append-only): UI-thread drain callbacks run inside core_before_set_root / core_after_refresh */
     int      (*ui_drain_register)(uint32_t owner, MlBusUiDrainCb cb, void *user);
     int      (*ui_drain_unregister)(int handle);
+
+    /* BUS1 v3 (append-only): shared InfraInput::SendAttachEvent raw-input bus */
+    int      (*raw_input_subscribe)(uint32_t owner, int8_t prio, MlBusRawInputCb cb, void *user);
+    int      (*raw_input_unsubscribe)(int handle);
+
+    /* BUS1 v3 (append-only): shared libbackup.so:Backup_read RAM override table (H01 cleared on POWER_OFF) */
+    int      (*bkup_ovr_set)(uint32_t owner, uint32_t bk4_id, const void *data, uint8_t len, uint8_t flags);
+    int      (*bkup_ovr_clear)(uint32_t owner, uint32_t bk4_id);
+
+    /* BUS1 v3 (append-only): split atomic modal_owner / capture_owner CAS locks */
+    int      (*modal_try_acquire)(uint32_t owner);
+    int      (*modal_release)(uint32_t owner);
+    uint32_t (*modal_get_owner)(void);
+    int      (*capture_try_acquire)(uint32_t owner);
+    int      (*capture_release)(uint32_t owner);
+    uint32_t (*capture_get_owner)(void);
+
+    /* BUS1 v3 (append-only): shared fail-safe display/menu state queries */
+    int      (*query_panel_dev)(void);
+    int      (*query_classic_disp)(void);
+    int      (*query_fn_menu)(void);
 } MlBusApi;
 _Static_assert(sizeof(MlBusApi) <= 4096u, "MlBusApi fits 4 KiB page");
 

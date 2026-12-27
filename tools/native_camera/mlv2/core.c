@@ -22,9 +22,9 @@
 #include "../mods_tab_look_layout.h"
 
 #define CTX_MAGIC    0x58544332u  /* "2CTX" */
-#define CTX_VERSION  7u
-#define MAX_MODS     16u
-#define MAX_PAGES    3u
+#define CTX_VERSION  8u
+#define MAX_MODS     32u
+#define MAX_PAGES    6u
 #define MAX_FOLDERS  4u
 #define KIND_V1      1u
 #define KIND_V2      2u
@@ -99,12 +99,49 @@ typedef struct {
     uint8_t  in_folder;
     void **original_children;
     int32_t original_child_count;
-    uint8_t  oril_checked, oril_ok, fsys_synced, oril_pad;
+    uint8_t  oril_checked, oril_ok, fsys_synced, fsys_drv;
     uint32_t oril_b8, oril_bc;
     uint32_t oril_aux48;   /* ORIL header word at +0x48 (TGT1 aux disambiguator, E9106) */
 } Ctx;
 
 #define CTX_BYTES ((sizeof(Ctx) + 0xfffu) & ~0xfffu)
+
+/* ---- CTX_VERSION 7 layout (frozen for target-universal v7 -> v8 handover) ---- */
+#define V7_MAX_MODS  16u
+#define V7_MAX_PAGES 3u
+typedef struct {
+    uint32_t magic, version;
+    uint32_t mod_count, page_count;
+    uint32_t vtable_ready;
+    int32_t  sub_mod;
+    Node    *orig_root;
+    Node    *orig_tab5;
+    uint32_t last_menu;
+    void    *vtable[72];
+    void    *root_children[8];
+    Node     tab_node;
+    Node     pages[V7_MAX_PAGES];
+    Node     items[V7_MAX_MODS];
+    Node     opts[2];
+    void    *page_ptrs[V7_MAX_PAGES];
+    void    *item_ptrs[V7_MAX_MODS];
+    void    *opt_ptrs[2];
+    Mod      mods[V7_MAX_MODS];
+    Mod      scan[V7_MAX_MODS];
+    Mod      keep[V7_MAX_MODS];
+    Mod      tmp;
+    uint32_t scan_count;
+    uint8_t  scan_buf[512];
+    uint32_t folder_count, view_count;
+    char     folder_names[MAX_FOLDERS][24];
+    int16_t  view_map[V7_MAX_MODS];
+    uint8_t  in_folder;
+    void **original_children;
+    int32_t original_child_count;
+    uint8_t  oril_checked, oril_ok, fsys_synced, fsys_drv;
+    uint32_t oril_b8, oril_bc;
+    uint32_t oril_aux48;
+} V7Ctx;
 
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
     !defined(MLV2_TARGET_A7C_203) && !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
@@ -396,10 +433,44 @@ static const char *base_name(const char *p) {
     return b;
 }
 
+static int eq_ci(const char *a, const char *b);
 static int already_listed(Ctx *c, const char *path) {
     for (uint32_t i = 0; i < c->scan_count; i++)
-        if (!ml_strcmp(base_name(c->scan[i].path), base_name(path))) return 1;
+        if (eq_ci(base_name(c->scan[i].path), base_name(path))) return 1;
     return 0;
+}
+
+/* Return 1 if [addr, addr + len) is covered by at least one VMA in /proc/self/maps. */
+static int maps_vma_present(uint32_t addr, uint32_t len) {
+    if (!addr || !len) return 0;
+    uint32_t end = addr + len;
+    if (end < addr) return 0;
+    int fd = ml_open("/proc/self/maps", ML_O_RDONLY);
+    if (fd < 0) return 0;
+    char buf[512], line[200];
+    uint32_t llen = 0;
+    int got, found = 0;
+    while (!found && (got = ml_read(fd, buf, sizeof(buf))) > 0) {
+        for (int k = 0; k < got; k++) {
+            char ch = buf[k];
+            if (ch != '\n') { if (llen + 1u < sizeof(line)) line[llen++] = ch; continue; }
+            line[llen] = 0;
+            uint32_t lo = 0, hi = 0, i = 0;
+            while (line[i] && line[i] != '-') {
+                char ch2 = line[i++];
+                lo = lo * 16u + (uint32_t)(ch2 <= '9' ? ch2 - '0' : (ch2 | 0x20) - 'a' + 10);
+            }
+            if (line[i] == '-') i++;
+            while (line[i] && line[i] != ' ') {
+                char ch2 = line[i++];
+                hi = hi * 16u + (uint32_t)(ch2 <= '9' ? ch2 - '0' : (ch2 | 0x20) - 'a' + 10);
+            }
+            if (lo <= addr && end <= hi) { found = 1; break; }
+            llen = 0;
+        }
+    }
+    ml_close(fd);
+    return found;
 }
 
 
@@ -440,17 +511,134 @@ static int maps_bases(const SmodRelocLib *libs, uint32_t n, uint32_t *base) {
     return 1;
 }
 
+#ifdef MLV2_TARGET_A7C_203
+/* Sony libInfraFsys.so bindings pinned to ILCE-7C FW 2.03 (ilce7c-fw203-8276.json).
+ * Fsys_Seek (0x0001988c, FNV-1a 0xbc89de27) verified via Thumb-2 disassembly:
+ *   r0=handle, (r2,r3)=int64_t offset, [sp+0]=whence (<=2), [sp+4]=int64_t *new_pos (nullable). */
+typedef int (*fsys_open_t)(const char *path, uint32_t *handle, int flags);
+typedef int (*fsys_read_t)(int handle, void *buf, int32_t len);
+typedef int (*fsys_seek_t)(int handle, int64_t offset, int whence, int64_t *new_pos);
+typedef int (*fsys_close_t)(int handle);
+typedef int (*fsys_findfirst_t)(const char *pattern, uint32_t attr_mask, void *fi);
+typedef int (*fsys_findnext_t)(void *fi);
+
+typedef struct {
+    fsys_open_t      f_open;
+    fsys_read_t      f_read;
+    fsys_seek_t      f_seek;
+    fsys_close_t     f_close;
+    fsys_findfirst_t f_first;
+    fsys_findnext_t  f_next;
+} FsysApi;
+
+static int fsys_resolve_api(FsysApi *out) {
+    SmodRelocLib lib;
+    ml_memset(&lib, 0, sizeof(lib));
+    const char *ln = "libInfraFsys.so";
+    for (uint32_t i = 0; ln[i]; i++) lib.name[i] = ln[i];
+    uint32_t base = 0u;
+    if (!maps_bases(&lib, 1u, &base) || !base) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001e57cu), 6u) != 0xff2623ddu) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x00019088u), 6u) != 0x99be8b36u) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001988cu), 6u) != 0xbc89de27u) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x00018fc0u), 8u) != 0xa0fd0e8cu) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x00019e88u), 6u) != 0xebef8eccu) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001a074u), 6u) != 0x44f97f31u) return 0;
+    out->f_open  = (fsys_open_t)((base + 0x0001e57cu) | 1u);
+    out->f_read  = (fsys_read_t)((base + 0x00019088u) | 1u);
+    out->f_seek  = (fsys_seek_t)((base + 0x0001988cu) | 1u);
+    out->f_close = (fsys_close_t)((base + 0x00018fc0u) | 1u);
+    out->f_first = (fsys_findfirst_t)((base + 0x00019e88u) | 1u);
+    out->f_next  = (fsys_findnext_t)((base + 0x0001a074u) | 1u);
+    return 1;
+}
+
+typedef struct {
+    int          is_fsys;
+    int          fd;
+    uint32_t     fsys_h;
+    fsys_read_t  f_read;
+    fsys_seek_t  f_seek;
+    fsys_close_t f_close;
+} MlFile;
+#else
+typedef struct {
+    int is_fsys;
+    int fd;
+} MlFile;
+#endif
+
+static int mlf_open(MlFile *f, const char *path) {
+    ml_memset(f, 0, sizeof(*f));
+    f->fd = -1;
+#ifdef MLV2_TARGET_A7C_203
+    if (path && path[0] && path[1] == ':') {
+        FsysApi api;
+        if (!fsys_resolve_api(&api) || !api.f_seek) return 0;
+        uint32_t h = 0u;
+        if (api.f_open(path, &h, 1) != 0) return 0;
+        f->is_fsys = 1;
+        f->fsys_h  = h;
+        f->f_read  = api.f_read;
+        f->f_seek  = api.f_seek;
+        f->f_close = api.f_close;
+        return 1;
+    }
+#endif
+    int fd = ml_open(path, ML_O_RDONLY);
+    if (fd < 0) return 0;
+    f->fd = fd;
+    return 1;
+}
+
+static int mlf_read(MlFile *f, void *buf, uint32_t len) {
+#ifdef MLV2_TARGET_A7C_203
+    if (f->is_fsys) {
+        uint8_t *dst = (uint8_t *)buf;
+        uint32_t got = 0u;
+        while (got < len) {
+            int nr = f->f_read((int)f->fsys_h, dst + got, (int32_t)(len - got));
+            if (nr <= 0) break;
+            got += (uint32_t)nr;
+        }
+        return (int)got;
+    }
+#endif
+    return ml_read(f->fd, buf, len);
+}
+
+static int mlf_seek(MlFile *f, uint32_t off) {
+#ifdef MLV2_TARGET_A7C_203
+    if (f->is_fsys) return f->f_seek((int)f->fsys_h, (int64_t)off, 0, 0);
+#endif
+    return ml_lseek(f->fd, off);
+}
+
+static void mlf_close(MlFile *f) {
+#ifdef MLV2_TARGET_A7C_203
+    if (f->is_fsys) {
+        if (f->f_close) f->f_close((int)f->fsys_h);
+        f->is_fsys = 0;
+        return;
+    }
+#endif
+    if (f->fd >= 0) {
+        ml_close(f->fd);
+        f->fd = -1;
+    }
+}
+
 /* Read and check the table at the current file position; fills libs and bias. Returns nrel or -1.
  * With code != 0 the listed words of the loaded code are relocated. */
-static int reloc_apply(int fd, uint32_t code_size, uint8_t *code, SmodRelocLib *libs, uint32_t *bias,
+static int reloc_apply(MlFile *f, uint32_t code_size, uint8_t *code, SmodRelocLib *libs, uint32_t *bias,
                        uint32_t *nlib_out) {
     uint32_t hdr[2], base[SMOD_RELOC_MAX_LIBS];
-    if (ml_read(fd, hdr, 8) != 8 || hdr[0] != SMOD_RELOC_MAGIC) return -1;
+    if (mlf_read(f, hdr, 8) != 8 || hdr[0] != SMOD_RELOC_MAGIC) return -1;
     uint32_t nlib = hdr[1] & 0xffffu, nrel = hdr[1] >> 16;
     if (!nlib || nlib > SMOD_RELOC_MAX_LIBS || nrel > SMOD_RELOC_MAX) return -1;
     *nlib_out = nlib;
     uint32_t h = ml_fnv1a((const uint8_t *)hdr, 8);
-    if (ml_read(fd, libs, nlib * sizeof(SmodRelocLib)) != (int)(nlib * sizeof(SmodRelocLib))) return -1;
+    if (mlf_read(f, libs, nlib * sizeof(SmodRelocLib)) != (int)(nlib * sizeof(SmodRelocLib))) return -1;
     h = ml_fnv1a_more(h, (const uint8_t *)libs, nlib * sizeof(SmodRelocLib));
     for (uint32_t i = 0; i < nlib; i++) {
         libs[i].name[23] = 0;
@@ -463,7 +651,7 @@ static int reloc_apply(int fd, uint32_t code_size, uint8_t *code, SmodRelocLib *
     uint32_t words[64];
     for (uint32_t done = 0; done < nrel;) {
         uint32_t chunk = nrel - done > 64u ? 64u : nrel - done;
-        if (ml_read(fd, words, chunk * 4u) != (int)(chunk * 4u)) return -1;
+        if (mlf_read(f, words, chunk * 4u) != (int)(chunk * 4u)) return -1;
         h = ml_fnv1a_more(h, (const uint8_t *)words, chunk * 4u);
         for (uint32_t k = 0; k < chunk; k++) {
             uint32_t off = words[k] & 0xffffffu, lib = words[k] >> 24;
@@ -478,24 +666,24 @@ static int reloc_apply(int fd, uint32_t code_size, uint8_t *code, SmodRelocLib *
         done += chunk;
     }
     uint32_t want;
-    if (ml_read(fd, &want, 4) != 4 || want != h) return -1;
+    if (mlf_read(f, &want, 4) != 4 || want != h) return -1;
     if (!have_bases) return -2;
     return (int)nrel;
 }
 
 /* Parse SMOD_V2_FLAG_SUBMENU ("SMNU") trailer at the current file position. */
-static int submenu_parse(int fd, Mod *m) {
+static int submenu_parse(MlFile *f, Mod *m) {
     SmodSubmenuHeader sh;
-    if (ml_read(fd, &sh, sizeof(sh)) != (int)sizeof(sh) || sh.magic != SMOD_SUBMENU_MAGIC) return 0;
+    if (mlf_read(f, &sh, sizeof(sh)) != (int)sizeof(sh) || sh.magic != SMOD_SUBMENU_MAGIC) return 0;
     if (!sh.item_count || sh.item_count > SMOD_SUBMENU_MAX_ITEMS) return 0;
     if (sh.flags & (uint16_t)~(SMOD_SUBMENU_FLAG_RADIO | SMOD_SUBMENU_FLAG_AUTO_CLOSE)) return 0;
     if (sh.cfg_call_off && (!(sh.cfg_call_off & 1u) || sh.cfg_call_off >= m->code_size)) return 0;
     uint32_t bytes = (uint32_t)sh.item_count * (uint32_t)sizeof(SmodSubmenuItem);
-    if (ml_read(fd, m->sub_items, bytes) != (int)bytes) return 0;
+    if (mlf_read(f, m->sub_items, bytes) != (int)bytes) return 0;
     uint32_t h = ml_fnv1a((const uint8_t *)&sh, sizeof(sh));
     h = ml_fnv1a_more(h, (const uint8_t *)m->sub_items, bytes);
     uint32_t want = 0;
-    if (ml_read(fd, &want, 4) != 4 || want != h) return 0;
+    if (mlf_read(f, &want, 4) != 4 || want != h) return 0;
 
     if (sh.flags & SMOD_SUBMENU_FLAG_RADIO) {
         uint32_t radio_count = 0u, toggle_count = 0u;
@@ -584,10 +772,10 @@ static int read_oril_id(Ctx *c) {
 
 /* Parse SMOD_V2_FLAG_TARGETS ("TGT1") trailer at file_off. Returns 1 if well-formed
  * (setting m->invalid=1 if no target matches or a library is unmapped), 0 if corrupt. */
-static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *next_off) {
+static int targets_parse(MlFile *f, Ctx *c, Mod *m, uint32_t file_off, uint32_t *next_off) {
     if (m->hook_count != 0u) return 0;
     SmodTargetHeader th;
-    if (ml_read(fd, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC) return 0;
+    if (mlf_read(f, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC) return 0;
     if (!th.target_count || th.target_count > SMOD_MAX_TARGETS) return 0;
     if (th.bss_idx_off != SMOD_TARGET_NO_BSS &&
         ((th.bss_idx_off & 3u) || m->extra_size < 4u || th.bss_idx_off > m->extra_size - 4u))
@@ -608,20 +796,20 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
     if (th.aux_off) {
         uint32_t acount = 0u, afnv = 0u;
         if (th.aux_off < (uint32_t)sizeof(th) + 4u) return 0;
-        ml_lseek(fd, file_off + th.aux_off);
-        if (ml_read(fd, &acount, 4u) != 4 || acount != th.target_count) return 0;
+        mlf_seek(f, file_off + th.aux_off);
+        if (mlf_read(f, &acount, 4u) != 4 || acount != th.target_count) return 0;
         uint32_t ah = ml_fnv1a((const uint8_t *)&acount, 4u);
         for (uint32_t ai = 0; ai < acount; ai++) {
-            if (ml_read(fd, &aux_words[ai], 4u) != 4) return 0;
+            if (mlf_read(f, &aux_words[ai], 4u) != 4) return 0;
             ah = ml_fnv1a_more(ah, (const uint8_t *)&aux_words[ai], 4u);
         }
-        if (ml_read(fd, &afnv, 4u) != 4 || afnv != ah) return 0;
+        if (mlf_read(f, &afnv, 4u) != 4 || afnv != ah) return 0;
         aux_len = 4u + acount * 4u + 4u;
-        ml_lseek(fd, file_off + (uint32_t)sizeof(th));
+        mlf_seek(f, file_off + (uint32_t)sizeof(th));
     }
     for (uint32_t ti = 0; ti < th.target_count; ti++) {
         SmodTargetEntry te;
-        if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) return 0;
+        if (mlf_read(f, &te, sizeof(te)) != (int)sizeof(te)) return 0;
         off += (uint32_t)sizeof(te);
         h = ml_fnv1a_more(h, (const uint8_t *)&te, sizeof(te));
         if ((!te.oril_b8 && !te.oril_bc) || te.hook_count > SMOD_MAX_HOOKS ||
@@ -635,7 +823,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
             aux_mismatch = 1;
         for (uint32_t hi = 0; hi < te.hook_count; hi++) {
             SmodTargetHook hk;
-            if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) return 0;
+            if (mlf_read(f, &hk, sizeof(hk)) != (int)sizeof(hk)) return 0;
             off += (uint32_t)sizeof(hk);
             h = ml_fnv1a_more(h, (const uint8_t *)&hk, sizeof(hk));
             if (!hk.patch_size || hk.patch_size > SMOD_MAX_PATCH ||
@@ -646,7 +834,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
         }
         for (uint32_t pi = 0; pi < te.patch_count; pi++) {
             SmodTargetWord wp;
-            if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) return 0;
+            if (mlf_read(f, &wp, sizeof(wp)) != (int)sizeof(wp)) return 0;
             off += (uint32_t)sizeof(wp);
             h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
             if ((wp.code_off & 3u) || m->code_size < 4u || wp.code_off > m->code_size - 4u) return 0;
@@ -657,7 +845,7 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
         }
     }
     uint32_t want = 0;
-    if (ml_read(fd, &want, 4u) != 4 || want != h) return 0;
+    if (mlf_read(f, &want, 4u) != 4 || want != h) return 0;
     off += 4u;
     if (th.aux_off && th.aux_off != off - file_off) return 0;
     off += aux_len;
@@ -693,9 +881,9 @@ static int targets_parse(int fd, Ctx *c, Mod *m, uint32_t file_off, uint32_t *ne
     return 1;
 }
 
-static int excl_parse(int fd, Mod *m) {
+static int excl_parse(MlFile *f, Mod *m) {
     SmodExclTrailer ex;
-    if (ml_read(fd, &ex, sizeof(ex)) != (int)sizeof(ex)) return 0;
+    if (mlf_read(f, &ex, sizeof(ex)) != (int)sizeof(ex)) return 0;
     if (ex.magic != SMOD_EXCL_MAGIC || !ex.group) return 0;
     if (ml_fnv1a((const uint8_t *)&ex, 8u) != ex.fnv1a_32) return 0;
     m->excl_group = ex.group;
@@ -703,13 +891,13 @@ static int excl_parse(int fd, Mod *m) {
 }
 
 static int targets_apply_words(const Mod *m, uint8_t *dst) {
-    int fd = ml_open(m->path, ML_O_RDONLY);
-    if (fd < 0) return 3;
-    ml_lseek(fd, m->tgt_off);
+    MlFile mf;
+    if (!mlf_open(&mf, m->path)) return 3;
+    mlf_seek(&mf, m->tgt_off);
     SmodTargetHeader th;
-    if (ml_read(fd, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC ||
+    if (mlf_read(&mf, &th, sizeof(th)) != (int)sizeof(th) || th.magic != SMOD_TARGET_MAGIC ||
         m->tgt_idx >= th.target_count) {
-        ml_close(fd);
+        mlf_close(&mf);
         return 9;
     }
     uint32_t h = ml_fnv1a((const uint8_t *)&th, sizeof(th));
@@ -717,24 +905,24 @@ static int targets_apply_words(const Mod *m, uint8_t *dst) {
     uint8_t sel_nwords = 0u;
     for (uint32_t ti = 0; ti < th.target_count; ti++) {
         SmodTargetEntry te;
-        if (ml_read(fd, &te, sizeof(te)) != (int)sizeof(te)) { ml_close(fd); return 9; }
+        if (mlf_read(&mf, &te, sizeof(te)) != (int)sizeof(te)) { mlf_close(&mf); return 9; }
         h = ml_fnv1a_more(h, (const uint8_t *)&te, sizeof(te));
         if (te.hook_count > SMOD_MAX_HOOKS || te.patch_count > SMOD_MAX_TARGET_PATCHES) {
-            ml_close(fd);
+            mlf_close(&mf);
             return 9;
         }
         for (uint32_t hi = 0; hi < te.hook_count; hi++) {
             SmodTargetHook hk;
-            if (ml_read(fd, &hk, sizeof(hk)) != (int)sizeof(hk)) { ml_close(fd); return 9; }
+            if (mlf_read(&mf, &hk, sizeof(hk)) != (int)sizeof(hk)) { mlf_close(&mf); return 9; }
             h = ml_fnv1a_more(h, (const uint8_t *)&hk, sizeof(hk));
         }
         for (uint32_t pi = 0; pi < te.patch_count; pi++) {
             SmodTargetWord wp;
-            if (ml_read(fd, &wp, sizeof(wp)) != (int)sizeof(wp)) { ml_close(fd); return 9; }
+            if (mlf_read(&mf, &wp, sizeof(wp)) != (int)sizeof(wp)) { mlf_close(&mf); return 9; }
             h = ml_fnv1a_more(h, (const uint8_t *)&wp, sizeof(wp));
             if (ti == m->tgt_idx) {
                 if ((wp.code_off & 3u) || m->code_size < 4u || wp.code_off > m->code_size - 4u) {
-                    ml_close(fd);
+                    mlf_close(&mf);
                     return 9;
                 }
                 wp.lib_name[23] = 0;
@@ -743,8 +931,8 @@ static int targets_apply_words(const Mod *m, uint8_t *dst) {
         }
     }
     uint32_t want = 0;
-    if (ml_read(fd, &want, 4u) != 4 || want != h) { ml_close(fd); return 9; }
-    ml_close(fd);
+    if (mlf_read(&mf, &want, 4u) != 4 || want != h) { mlf_close(&mf); return 9; }
+    mlf_close(&mf);
     for (uint32_t pi = 0; pi < sel_nwords; pi++) {
         uint32_t val = sel_words[pi].value;
         if (sel_words[pi].lib_name[0]) {
@@ -759,10 +947,10 @@ static int targets_apply_words(const Mod *m, uint8_t *dst) {
 
 /* Parse one .mod header into m; returns 1 if valid. */
 static int parse_mod(Ctx *c, const char *path, Mod *m) {
-    int fd = ml_open(path, ML_O_RDONLY);
-    if (fd < 0) return 0;
+    MlFile mf;
+    if (!mlf_open(&mf, path)) return 0;
     uint8_t hdr[68];
-    int ok = ml_read(fd, hdr, sizeof(hdr)) == (int)sizeof(hdr);
+    int ok = mlf_read(&mf, hdr, sizeof(hdr)) == (int)sizeof(hdr);
     const SmodV1Header *h1 = (const SmodV1Header *)hdr;
     const SmodV2Header *h2 = (const SmodV2Header *)hdr;
     ml_memset(m, 0, sizeof(*m));
@@ -782,7 +970,7 @@ static int parse_mod(Ctx *c, const char *path, Mod *m) {
         ml_memcpy(m->name, h1->name, 31);
         for (uint32_t i = 0; i < m->hook_count && ok; i++) {
             SmodV1Hook hk;
-            ok = ml_read(fd, &hk, sizeof(hk)) == (int)sizeof(hk) && hk.patch_size >= 1u &&
+            ok = mlf_read(&mf, &hk, sizeof(hk)) == (int)sizeof(hk) && hk.patch_size >= 1u &&
                  hk.patch_size <= SMOD_MAX_PATCH && hk.target_addr >= 0x00100000u;
             if (!ok) break;
             m->hooks[i].target = hk.target_addr;
@@ -809,7 +997,7 @@ static int parse_mod(Ctx *c, const char *path, Mod *m) {
         ml_memcpy(m->name, h2->name, 31);
         for (uint32_t i = 0; i < m->hook_count && ok; i++) {
             SmodV2Hook hk;
-            ok = ml_read(fd, &hk, sizeof(hk)) == (int)sizeof(hk) && hk.patch_size >= 1u &&
+            ok = mlf_read(&mf, &hk, sizeof(hk)) == (int)sizeof(hk) && hk.patch_size >= 1u &&
                  hk.patch_size <= SMOD_MAX_PATCH && hk.target_addr >= 0x00100000u &&
                  (hk.fixup_off == SMOD_V2_NO_FIXUP || hk.fixup_off + 4u <= hk.patch_size);
             if (!ok) break;
@@ -824,9 +1012,9 @@ static int parse_mod(Ctx *c, const char *path, Mod *m) {
         if (ok && (m->flags & SMOD_V2_FLAG_RELOC)) {
             SmodRelocLib libs[SMOD_RELOC_MAX_LIBS];
             uint32_t bias[SMOD_RELOC_MAX_LIBS];
-            ml_lseek(fd, trailer_off);
+            mlf_seek(&mf, trailer_off);
             uint32_t nlib = 0;
-            int nrel = reloc_apply(fd, m->code_size, 0, libs, bias, &nlib);
+            int nrel = reloc_apply(&mf, m->code_size, 0, libs, bias, &nlib);
             if (nrel == -2) {
                 m->invalid = 1;               /* a listed library is not mapped: shown as ERR */
                 ml_log("reloc_nolib", 0);
@@ -847,24 +1035,24 @@ static int parse_mod(Ctx *c, const char *path, Mod *m) {
             if (m->flags & SMOD_V2_FLAG_ACTION) {
                 ok = 0;
             } else if (trailer_off) {
-                ml_lseek(fd, trailer_off);
-                if (!submenu_parse(fd, m)) ok = 0;
+                mlf_seek(&mf, trailer_off);
+                if (!submenu_parse(&mf, m)) ok = 0;
                 else trailer_off += (uint32_t)sizeof(SmodSubmenuHeader) +
                                     (uint32_t)m->sub_count * (uint32_t)sizeof(SmodSubmenuItem) + 4u;
             }
         }
         if (ok && (m->flags & SMOD_V2_FLAG_TARGETS) && trailer_off) {
-            ml_lseek(fd, trailer_off);
-            if (!targets_parse(fd, c, m, trailer_off, &trailer_off)) ok = 0;
+            mlf_seek(&mf, trailer_off);
+            if (!targets_parse(&mf, c, m, trailer_off, &trailer_off)) ok = 0;
         }
         if (ok && (m->flags & SMOD_V2_FLAG_EXCL) && trailer_off) {
-            ml_lseek(fd, trailer_off);
-            if (!excl_parse(fd, m)) ok = 0;
+            mlf_seek(&mf, trailer_off);
+            if (!excl_parse(&mf, m)) ok = 0;
         }
     } else {
         ok = 0;
     }
-    ml_close(fd);
+    mlf_close(&mf);
     if (!ok) { ml_log("scan_bad", h1->magic); return 0; }
     ml_memset(m->path, 0, sizeof(m->path));
     for (uint32_t k = 0; k < sizeof(m->path) - 1u && path[k]; k++) m->path[k] = path[k];
@@ -921,50 +1109,26 @@ static void scan_dir(Ctx *c, const char *dir) { scan_mods_in(c, dir, 0); }
 static void preserve_sub_vals(const Mod *old, Mod *nm);
 
 #ifdef MLV2_TARGET_A7C_203
-/* Path B: copy .mod files from UHS-II SD card <drv>:/MODS/ into /tmp_bt/mods/ via Sony libInfraFsys.so.
- * Offsets & 6-byte FNV-1a prologues pinned to ILCE-7C FW 2.03 (ilce7c-fw203-8276.json).
- * Fail-closed: if libInfraFsys.so is absent or prologues do not match, returns immediately. */
-typedef int (*fsys_open_t)(const char *path, uint32_t *handle, int flags);
-typedef int (*fsys_read_t)(int handle, void *buf, int32_t len);
-typedef int (*fsys_close_t)(int handle);
-typedef int (*fsys_findfirst_t)(const char *pattern, uint32_t attr_mask, void *fi);
-typedef int (*fsys_findnext_t)(void *fi);
+/* Zero-copy SD scan via Sony libInfraFsys.so: lists <drv>:/MODS/ mod files across Family-B drives
+ * ('B'..'Z', skipping A: PMHOME) and calls parse_mod() directly on "<drv>:/MODS/<name>".
+ * Zero files are written into /tmp_bt/mods/. Volatile /tmp_bt/mods/ entries already scanned
+ * win via case-insensitive already_listed(). */
+static void scan_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb) {
+    FsysApi api;
+    if (!fsys_resolve_api(&api)) return;
 
-static void sync_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb, uint8_t *fsys_io, uint32_t fsys_io_sz) {
-    SmodRelocLib lib;
-    ml_memset(&lib, 0, sizeof(lib));
-    const char *ln = "libInfraFsys.so";
-    for (uint32_t i = 0; ln[i]; i++) lib.name[i] = ln[i];
-    uint32_t base = 0u;
-    if (!maps_bases(&lib, 1u, &base) || !base) return;
-
-    /* Verify exact ILCE-7C FW 2.03 prologues before calling any function pointer. */
-    if (ml_fnv1a((const uint8_t *)(base + 0x0001e57cu), 6u) != 0xff2623ddu) return;
-    if (ml_fnv1a((const uint8_t *)(base + 0x00019088u), 6u) != 0x99be8b36u) return;
-    if (ml_fnv1a((const uint8_t *)(base + 0x00018fc0u), 8u) != 0xa0fd0e8cu) return;
-    if (ml_fnv1a((const uint8_t *)(base + 0x00019e88u), 6u) != 0xebef8eccu) return;
-    if (ml_fnv1a((const uint8_t *)(base + 0x0001a074u), 6u) != 0x44f97f31u) return;
-
-    fsys_open_t      f_open  = (fsys_open_t)((base + 0x0001e57cu) | 1u);
-    fsys_read_t      f_read  = (fsys_read_t)((base + 0x00019088u) | 1u);
-    fsys_close_t     f_close = (fsys_close_t)((base + 0x00018fc0u) | 1u);
-    fsys_findfirst_t f_first = (fsys_findfirst_t)((base + 0x00019e88u) | 1u);
-    fsys_findnext_t  f_next  = (fsys_findnext_t)((base + 0x0001a074u) | 1u);
-
-    ml_sc3(39 /* SYS_mkdir */, (int)"/tmp_bt/mods", 0700, 0);
-
-    /* Scan drives A:..Z: (on ILCE-7C, A: is PMHOME INFO/LICENSE; SD card gets another letter!). */
     char sd_dir[16];
     char pat[16];
     char off_p[16];
     int found_drv = 0;
-    for (char drv = 'A'; drv <= 'Z'; drv++) {
+    for (char drv = 'B'; drv <= 'Z'; drv++) {
         off_p[0] = drv; off_p[1] = ':'; off_p[2] = '/';
         off_p[3] = 'M'; off_p[4] = 'L'; off_p[5] = 'V'; off_p[6] = '2';
         off_p[7] = '.'; off_p[8] = 'O'; off_p[9] = 'F'; off_p[10] = 'F'; off_p[11] = 0;
         uint32_t oh = 0u;
-        if (f_open(off_p, &oh, 1) == 0) {
-            f_close((int)oh);
+        if (api.f_open(off_p, &oh, 1) == 0) {
+            api.f_close((int)oh);
+            c->fsys_drv = (uint8_t)drv;
             c->fsys_synced = 1u;
             ml_log("fsys_mlv2_off", (uint32_t)(uint8_t)drv);
             return;
@@ -972,33 +1136,33 @@ static void sync_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb, uint8_t *fsys_io
         pat[0] = drv; pat[1] = ':'; pat[2] = '/';
         pat[3] = 'M'; pat[4] = 'O'; pat[5] = 'D'; pat[6] = 'S';
         pat[7] = '/'; pat[8] = '*'; pat[9] = 0;
-        int rc = f_first(pat, 0x80u, fsys_fb);
+        int rc = api.f_first(pat, 0x80u, fsys_fb);
         if (rc == 2) {
             pat[9] = '.'; pat[10] = '*'; pat[11] = 0;
-            rc = f_first(pat, 0x80u, fsys_fb);
+            rc = api.f_first(pat, 0x80u, fsys_fb);
         }
         if (rc == 0) {
             sd_dir[0] = drv; sd_dir[1] = ':'; sd_dir[2] = '/';
             sd_dir[3] = 'M'; sd_dir[4] = 'O'; sd_dir[5] = 'D'; sd_dir[6] = 'S';
             sd_dir[7] = '/'; sd_dir[8] = 0;
             found_drv = (int)(uint8_t)drv;
+            c->fsys_drv = (uint8_t)drv;
             ml_log("fsys_drv", (uint32_t)found_drv);
             break;
         }
     }
     if (!found_drv) {
-        /* Log which drives mounted at all (for diagnostics), then retry on next MENU open. */
         uint32_t mask = 0u;
-        for (char drv = 'A'; drv <= 'Z'; drv++) {
+        for (char drv = 'B'; drv <= 'Z'; drv++) {
             pat[0] = drv; pat[1] = ':'; pat[2] = '/'; pat[3] = '*'; pat[4] = 0;
-            if (f_first(pat, 0x80u, fsys_fb) == 0) mask |= (1u << (uint32_t)(drv - 'A'));
+            if (api.f_first(pat, 0x80u, fsys_fb) == 0) mask |= (1u << (uint32_t)(drv - 'A'));
         }
         ml_log("fsys_drvmask", mask);
         return;
     }
 
-    uint32_t copied = 0u;
-    for (uint32_t step = 0u; step < 64u; step++) {
+    uint32_t listed = 0u;
+    for (uint32_t step = 0u; step < 64u && c->scan_count < MAX_MODS; step++) {
         const char *name = *(const char * const *)fsys_fb;
         if (name && name[0]) {
             uint32_t nlen = 0u;
@@ -1013,73 +1177,97 @@ static void sync_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb, uint8_t *fsys_io
                 (name[nlen - 3u] == 'm' || name[nlen - 3u] == 'M') &&
                 (name[nlen - 2u] == 'o' || name[nlen - 2u] == 'O') &&
                 (name[nlen - 1u] == 'd' || name[nlen - 1u] == 'D')) {
-                char src_p[64], tmp_p[64], dst_p[64];
-                const char *spfx = sd_dir;
-                const char *dpfx = "/tmp_bt/mods/";
-                uint32_t i = 0u, j = 0u;
-                while (spfx[i]) { src_p[i] = spfx[i]; i++; }
+                char src_p[64];
+                uint32_t i = 0u;
+                while (sd_dir[i]) { src_p[i] = sd_dir[i]; i++; }
                 for (uint32_t k = 0u; k < nlen; k++) src_p[i++] = name[k];
                 src_p[i] = 0;
-
-                while (dpfx[j]) { dst_p[j] = dpfx[j]; tmp_p[j] = dpfx[j]; j++; }
-                for (uint32_t k = 0u; k < nlen - 3u; k++) { dst_p[j] = name[k]; tmp_p[j] = name[k]; j++; }
-                /* Normalize .MOD -> .mod so core.c ends_with_mod() always matches! */
-                dst_p[j] = 'm'; tmp_p[j] = 'm'; j++;
-                dst_p[j] = 'o'; tmp_p[j] = 'o'; j++;
-                dst_p[j] = 'd'; tmp_p[j] = 'd'; j++;
-                dst_p[j] = 0;
-                tmp_p[j] = '.'; tmp_p[j + 1u] = 't'; tmp_p[j + 2u] = 'm'; tmp_p[j + 3u] = 'p'; tmp_p[j + 4u] = 0;
-
-                uint32_t h = 0u;
-                if (f_open(src_p, &h, 1) == 0) {
-                    int out = ml_open(tmp_p, 01 | 0100 | 01000 /* O_WRONLY|O_CREAT|O_TRUNC */);
-                    if (out >= 0) {
-                        uint32_t total = 0u;
-                        int ok = 1;
-                        while (total < 524288u) {
-                            int nr = f_read((int)h, fsys_io, (int32_t)fsys_io_sz);
-                            if (nr <= 0) break;
-                            if (ml_write(out, fsys_io, (uint32_t)nr) != nr) { ok = 0; break; }
-                            total += (uint32_t)nr;
-                        }
-                        ml_close(out);
-                        if (ok && total >= 64u) {
-                            ml_sc3(38 /* SYS_rename */, (int)tmp_p, (int)dst_p, 0);
-                            copied++;
-                        } else {
-                            ml_unlink(tmp_p);
-                        }
+                if (!already_listed(c, src_p)) {
+                    Mod *m = &c->scan[c->scan_count];
+                    if (parse_mod(c, src_p, m)) {
+                        ml_memset(m->folder, 0, sizeof(m->folder));
+                        c->scan_count++;
+                        listed++;
                     }
-                    f_close((int)h);
                 }
             }
         }
-        if (f_next(fsys_fb) != 0) break;
+        if (api.f_next(fsys_fb) != 0) break;
     }
     c->fsys_synced = 1u;
-    ml_log("fsys_synced", copied);
+    ml_log("fsys_zc_scan", listed);
 }
 
-static void sync_sd_mods_via_fsys(Ctx *c) {
-    if (c->fsys_synced) return;
-    uint32_t scratch = ml_mmap_rwx(8192u);
+static void scan_sd_mods_via_fsys(Ctx *c) {
+    uint32_t scratch = ml_mmap_rwx(4096u);
     if (!scratch) return;
     ml_memset((void *)scratch, 0, 2112u);
-    sync_sd_mods_via_fsys_buf(c, (uint8_t *)scratch, (uint8_t *)(scratch + 4096u), 4096u);
-    ml_munmap(scratch, 8192u);
+    scan_sd_mods_via_fsys_buf(c, (uint8_t *)scratch);
+    ml_munmap(scratch, 4096u);
 }
 #endif
 
-static void rescan(Ctx *c) {
+/* Read optional /tmp_bt/mlv2/mods.cfg (or <drv>:/MODS/MODS.CFG fallback, <=1023 B):
+ * returns 1 if Name=1, 0 if Name=0, -1 if absent. */
+static int mods_cfg_lookup(Ctx *c, const char *mod_name) {
+    MlFile mf;
+    int opened = mlf_open(&mf, "/tmp_bt/mlv2/mods.cfg");
 #ifdef MLV2_TARGET_A7C_203
-    sync_sd_mods_via_fsys(c);
+    if (!opened && c->fsys_drv) {
+        char sd_cfg[24];
+        sd_cfg[0] = (char)c->fsys_drv;
+        const char *rest = ":/MODS/MODS.CFG";
+        uint32_t k = 0u;
+        while (rest[k]) { sd_cfg[1u + k] = rest[k]; k++; }
+        sd_cfg[1u + k] = 0;
+        opened = mlf_open(&mf, sd_cfg);
+    }
 #endif
-    /* Folders in priority order, NUL-separated (built at run time; no pointer table). */
-    const char *dirs = "/mnt/mmca1/mods\0/media/mmca1/mods\0/mnt/sd/mods\0/tmp_bt/mods\0";
+    (void)c;
+    if (!opened) return -1;
+    char buf[1024];
+    int n = mlf_read(&mf, buf, sizeof(buf) - 1u);
+    mlf_close(&mf);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    int pos = 0;
+    while (pos < n) {
+        while (pos < n && (buf[pos] == '\n' || buf[pos] == '\r' || buf[pos] == ' ' || buf[pos] == '\t')) pos++;
+        if (pos >= n) break;
+        if (buf[pos] == '#') { while (pos < n && buf[pos] != '\n') pos++; continue; }
+        int kstart = pos;
+        while (pos < n && buf[pos] != '=' && buf[pos] != '\n' && buf[pos] != '\r') pos++;
+        if (pos >= n || buf[pos] != '=') { while (pos < n && buf[pos] != '\n') pos++; continue; }
+        int kend = pos;
+        while (kend > kstart && (buf[kend - 1] == ' ' || buf[kend - 1] == '\t')) kend--;
+        pos++; /* skip '=' */
+        while (pos < n && (buf[pos] == ' ' || buf[pos] == '\t')) pos++;
+        char val = (pos < n) ? buf[pos] : 0;
+        while (pos < n && buf[pos] != '\n') pos++;
+        char key[48];
+        int klen = kend - kstart;
+        if (klen > 0 && klen < (int)sizeof(key)) {
+            ml_memcpy(key, buf + kstart, (uint32_t)klen);
+            key[klen] = 0;
+            if (eq_ci(key, mod_name)) {
+                if (val == '1') return 1;
+                if (val == '0') return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+static void rescan(Ctx *c) {
+    /* Folders in priority order, NUL-separated (built at run time; no pointer table).
+     * /tmp_bt/mods is scanned FIRST so volatile PrismLink push builds always override SD. */
+    const char *dirs = "/tmp_bt/mods\0/mnt/mmca1/mods\0/media/mmca1/mods\0/mnt/sd/mods\0";
+    int is_managed = 0;
     int managed = ml_open(MLV2_SD_MANAGED, ML_O_RDONLY);
     if (managed >= 0) {
         ml_close(managed);
         dirs = "/tmp_bt/mods\0";
+        is_managed = 1;
     }
     c->scan_count = 0;
     for (const char *d = dirs; *d; ) {
@@ -1087,6 +1275,10 @@ static void rescan(Ctx *c) {
         while (*d) d++;
         d++;
     }
+#ifdef MLV2_TARGET_A7C_203
+    if (!is_managed) scan_sd_mods_via_fsys(c);
+#endif
+    (void)is_managed;
     Mod *out = c->scan;
     Mod *keep = c->keep;
     uint32_t keep_n = 0;
@@ -1107,8 +1299,15 @@ static void rescan(Ctx *c) {
         int known = 0;
         for (uint32_t i = 0; i < c->mod_count; i++)
             if (!ml_strcmp(c->mods[i].path, nm->path)) known = 1;
-        if (!known && nm->kind == KIND_V2 && (nm->flags & SMOD_V2_FLAG_AUTO_ON) && !nm->invalid)
-            nm->present = 3;              /* first appearance of an auto-on mod: switched ON below */
+        if (!known && nm->kind == KIND_V2 && !nm->invalid) {
+            int cfg = mods_cfg_lookup(c, base_name(nm->path));
+            if (cfg == 1) {
+                nm->present = 3;          /* explicitly enabled via mods.cfg */
+            } else if (cfg != 0 && (nm->flags & SMOD_V2_FLAG_AUTO_ON) &&
+                       !(nm->flags_hi & (uint8_t)(SMOD_V2_FLAG_REQUIRES_ACK >> 8))) {
+                nm->present = 3;          /* first appearance of auto-on mod (not REQUIRES_ACK) */
+            }
+        }
         for (uint32_t i = 0; i < c->mod_count; i++) {
             Mod *old = &c->mods[i];
             if (old->enabled || ml_strcmp(old->path, nm->path)) continue;
@@ -1228,10 +1427,13 @@ static void build_tree(Ctx *c) {
         c->sub_mod = -1;
         n_items = c->view_count ? c->view_count : 1u;
     }
-    uint32_t n_pages = n_items > 12u ? 3u : (n_items > 6u ? 2u : 1u);
+    uint32_t n_pages = (n_items + 5u) / 6u;
+    if (!n_pages) n_pages = 1u;
+    if (n_pages > MAX_PAGES) n_pages = MAX_PAGES;
     c->page_count = n_pages;
     for (uint32_t i = 0; i < n_items && i < MAX_MODS; i++) {
-        uint32_t pg_idx = i >= 12u ? 2u : (i >= 6u ? 1u : 0u);
+        uint32_t pg_idx = i / 6u;
+        if (pg_idx >= MAX_PAGES) break;
         uint32_t pos1 = i - pg_idx * 6u + 1u;
         Node *it = &c->items[i];
         it->vtable = c->vtable;
@@ -1696,6 +1898,10 @@ static int hooks_revert(Mod *m, uint32_t upto) {
     int failed = 0;
     for (uint32_t h = upto; h-- > 0; ) {
         Hook *hk = &m->hooks[h];
+        if (!maps_vma_present(hk->target, hk->size)) {
+            failed = 1;
+            continue;
+        }
         void *target = (void *)hk->target;
         if (!ml_memcmp(target, hk->orig, hk->size)) continue;
         uint8_t bytes[SMOD_MAX_PATCH];
@@ -1725,29 +1931,28 @@ static int load_code(Mod *m) {
         return 4;
     }
     int rc = 0;
-    int fd = ml_open(m->path, ML_O_RDONLY);
-    if (fd < 0) { rc = 3; goto fail; }
-    ml_lseek(fd, m->data_off);
-    int n = ml_read(fd, (void *)dst, m->code_size);
+    MlFile mf;
+    if (!mlf_open(&mf, m->path)) { rc = 3; goto fail; }
+    mlf_seek(&mf, m->data_off);
+    int n = mlf_read(&mf, (void *)dst, m->code_size);
     if (m->kind == KIND_V1 && (m->flags & SMOD_V1_FLAG_STATE_INIT)) {
-        if (ml_read(fd, (void *)m->state_addr, m->extra_size) != (int)m->extra_size) n = -1;
+        if (mlf_read(&mf, (void *)m->state_addr, m->extra_size) != (int)m->extra_size) n = -1;
     } else if (m->kind == KIND_V1 && m->state_addr && m->extra_size) {
         ml_memset((void *)m->state_addr, 0, m->extra_size);
     } else if (m->kind == KIND_V2 && m->extra_size) {
         ml_memset((void *)(dst + m->code_size), 0, m->extra_size);
     }
-    ml_close(fd);
+    mlf_close(&mf);
     if (n != (int)m->code_size) { rc = 5; goto fail; }
     if (ml_fnv1a((const uint8_t *)dst, m->code_size) != m->fnv) { rc = 6; goto fail; }
     if (m->kind == KIND_V2 && (m->flags & SMOD_V2_FLAG_RELOC)) {
         SmodRelocLib libs[SMOD_RELOC_MAX_LIBS];
         uint32_t bias[SMOD_RELOC_MAX_LIBS];
-        fd = ml_open(m->path, ML_O_RDONLY);
-        if (fd < 0) { rc = 3; goto fail; }
-        ml_lseek(fd, m->data_off + m->code_size);
+        if (!mlf_open(&mf, m->path)) { rc = 3; goto fail; }
+        mlf_seek(&mf, m->data_off + m->code_size);
         uint32_t nlib = 0;
-        int nrel = reloc_apply(fd, m->code_size, (uint8_t *)dst, libs, bias, &nlib);
-        ml_close(fd);
+        int nrel = reloc_apply(&mf, m->code_size, (uint8_t *)dst, libs, bias, &nlib);
+        mlf_close(&mf);
         if (nrel < 0) { rc = 8; goto fail; }
     }
     if (m->kind == KIND_V2 && m->has_target) {
@@ -2149,7 +2354,20 @@ static void reload_mod(Ctx *c, const char *name) {
     if (i >= c->mod_count || !c->mods[i].enabled) { reload_result("reload_scan", i < c->mod_count); return; }
     Mod *m = &c->mods[i], *n = &c->tmp;
     if (m->invalid) { reload_result("reload_err_state", 0); return; }
-    if (!parse_mod(c, m->path, n)) { reload_result("reload_err_file", 0); return; }
+    {
+        /* Volatile /tmp_bt/mods/<name> overrides SD m->path so PrismLink hot-push wins. */
+        char ovr_p[64];
+        const char *pfx = "/tmp_bt/mods/";
+        uint32_t k = 0u, j = 0u;
+        while (pfx[k]) { ovr_p[k] = pfx[k]; k++; }
+        const char *bn = base_name(m->path);
+        while (bn[j] && k + 1u < sizeof(ovr_p)) ovr_p[k++] = bn[j++];
+        ovr_p[k] = 0;
+        if (!parse_mod(c, ovr_p, n) && !parse_mod(c, m->path, n)) {
+            reload_result("reload_err_file", 0);
+            return;
+        }
+    }
     if (n->kind != KIND_V2) { reload_result("reload_err_kind", n->kind); return; }
     if (n->invalid) { reload_result("reload_err_invalid", 0); return; }
     if (!reload_targets_ok(m, n)) { reload_result("reload_err_target", 0); return; }
@@ -2243,7 +2461,7 @@ static int process_reload(Ctx *c) {
 static void menu_switch_view(Ctx *c, uint32_t menu, int32_t new_sub_mod, uint32_t focus_idx) {
     c->sub_mod = new_sub_mod;
     build_tree(c);
-    uint32_t pg = focus_idx >= 12u ? 2u : (focus_idx >= 6u ? 1u : 0u);
+    uint32_t pg = focus_idx / 6u;
     if (pg >= c->page_count) pg = 0u;
     uint32_t rw = focus_idx - pg * 6u;
     if ((int32_t)rw >= c->pages[pg].child_count) rw = 0u;
@@ -2319,7 +2537,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                     if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
                     ml_log("mod_cfg", ((1u + t) << 8) | nxt);
                 }
-                uint32_t row = idx >= 12u ? idx - 12u : (idx >= 6u ? idx - 6u : idx);
+                uint32_t row = idx % 6u;
                 ((set_text_t)VIEW(MLV2_SET_TEXT))(
                     (void *)(menu + MLV2_MENU_ROWS + row * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), it->opts[nxt]);
             }
@@ -2352,7 +2570,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                 if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
                 ml_log("mod_cfg", ((uint32_t)s << 8) | nxt);
             }
-            uint32_t row = idx >= 12u ? idx - 12u : (idx >= 6u ? idx - 6u : idx);
+            uint32_t row = idx % 6u;
             ((set_text_t)VIEW(MLV2_SET_TEXT))(
                 (void *)(menu + MLV2_MENU_ROWS + row * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), m->sub_items[s].opts[nxt]);
         }
@@ -2415,6 +2633,7 @@ static int ui_get_mod(uint32_t idx, MlUiModInfo *out) {
     out->sub_count = has_submenu(m) ? m->sub_count : 0u;
     out->is_action = (uint8_t)(is_action(m) ? 1u : 0u);
     out->has_off = (uint8_t)(m->off_off ? 1u : 0u);
+    out->sub_flags = m->sub_flags;
     for (uint32_t i = 0; i < out->sub_count && i < SMOD_SUBMENU_MAX_ITEMS; i++) {
         out->sub_vals[i] = m->sub_vals[i];
         ml_memcpy(&out->sub_items[i], &m->sub_items[i], sizeof(SmodSubmenuItem));
@@ -2450,8 +2669,19 @@ static int ui_set_sub_val(uint32_t idx, uint32_t sub_idx, uint8_t val) {
     Ctx *c = ctx_get();
     if (!c || idx >= c->mod_count) return -1;
     Mod *m = &c->mods[idx];
-    if (!has_submenu(m) || sub_idx >= m->sub_count) return -1;
-    if (val >= m->sub_items[sub_idx].opt_count) val = 0u;
+    if (!has_submenu(m)) return -1;
+    if (is_radio_submenu(m)) {
+        if (sub_idx == 0u) {
+            if (val > m->sub_radio_count) val = 0u;
+        } else {
+            const SmodSubmenuItem *it = radio_toggle_item(m, sub_idx - 1u);
+            if (!it) return -1;
+            if (val >= it->opt_count) val = 0u;
+        }
+    } else {
+        if (sub_idx >= m->sub_count) return -1;
+        if (val >= m->sub_items[sub_idx].opt_count) val = 0u;
+    }
     m->sub_vals[sub_idx] = val;
     if (m->enabled && m->kind == KIND_V2 && m->addr) {
         sync_sub_config(m);
@@ -2480,16 +2710,27 @@ static void ui_force_stock_refresh(void) {
 __attribute__((section(".rodata"), used)) static const char bus_cap_marker[4] = { 'B', 'U', 'S', '1' };
 
 #define BUS_MAX_LIVE_VIEWS  16u
-#define BUS_MAX_BLOCK_VIEWS 24u
+#define BUS_MAX_BLOCK_VIEWS 48u
 
 typedef struct {
     uint32_t target;
     uint32_t refcount;
     uint8_t  installed;
-    uint8_t  pad[3];
-    uint8_t  orig[12];
-    uint8_t  patch[12];
+    uint8_t  patch_size;   /* 12 or 14/16 bytes (e.g. libbackup.so Backup_read = 14 B) */
+    uint8_t  pad[2];
+    uint8_t  orig[16];
+    uint8_t  patch[16];
 } BusHookSlot;
+
+typedef struct {
+    uint32_t owner;
+    uint32_t bk4_id;
+    uint8_t  len;
+    uint8_t  flags;
+    uint8_t  active;
+    uint8_t  pad;
+    uint8_t  data[8];
+} BusBkupOvr;
 
 typedef struct {
     uint32_t owner;
@@ -2543,36 +2784,55 @@ typedef struct MlBusState {
     uint32_t ppf_entry_stub[2]    __attribute__((aligned(4)));
     uint32_t uxc_entry_stub[2]    __attribute__((aligned(4)));
     uint32_t ui_dispatch_entry_stub[2] __attribute__((aligned(4)));
-    uint8_t  ev_orig_tramp[20]     __attribute__((aligned(4))); /* 12B orig + ldr.w pc,[pc,#0] + resume */
-    uint8_t  render_orig_tramp[20] __attribute__((aligned(4)));
-    uint8_t  ppf_orig_tramp[20]    __attribute__((aligned(4)));
-    uint8_t  uxc_orig_tramp[20]    __attribute__((aligned(4)));
-    uint8_t  ui_dispatch_orig_tramp[20] __attribute__((aligned(4)));
+    uint32_t raw_input_entry_stub[2]   __attribute__((aligned(4)));
+    uint32_t bkup_read_entry_stub[2]   __attribute__((aligned(4)));
+    uint8_t  ev_orig_tramp[24]     __attribute__((aligned(4))); /* up to 16B orig + ldr.w pc,[pc,#0] + resume */
+    uint8_t  render_orig_tramp[24] __attribute__((aligned(4)));
+    uint8_t  ppf_orig_tramp[24]    __attribute__((aligned(4)));
+    uint8_t  uxc_orig_tramp[24]    __attribute__((aligned(4)));
+    uint8_t  ui_dispatch_orig_tramp[24] __attribute__((aligned(4)));
+    uint8_t  raw_input_orig_tramp[24]   __attribute__((aligned(4)));
+    uint8_t  bkup_read_orig_tramp[24]   __attribute__((aligned(4)));
     BusHookSlot ev_hook;
     BusHookSlot render_hook;
     BusHookSlot ppf_hook;
     BusHookSlot uxc_hook;
     BusHookSlot ui_dispatch_hook;
+    BusHookSlot raw_input_hook;
+    BusHookSlot bkup_read_hook;
     BusSub      ev_subs[MLV2_BUS_MAX_SUBS];
     BusSub      render_subs[MLV2_BUS_MAX_SUBS];
     BusSub      ppf_subs[MLV2_BUS_MAX_SUBS];
     BusSub      touch_subs[MLV2_BUS_MAX_SUBS];
+    BusSub      raw_input_subs[MLV2_BUS_MAX_SUBS];
     BusUxcSub   uxc_subs[MLV2_BUS_MAX_SUBS];
     BusUiDrainSub ui_drain_subs[MLV2_BUS_MAX_UI_DRAIN];
+    BusBkupOvr  bkup_ovrs[MLV2_BUS_MAX_BKUP_OVR];
     uint32_t    view_mgr_va;
     uint32_t    id_gen_get_va;
     uint32_t    wgt_lookup_va;
+    uint32_t    ev_dtor_va;
+    uint32_t    op_delete_va;
+    uint32_t    panel_dev_va;
+    uint32_t    classic_disp_va;
+    uint32_t    fn_menu_va;
+    volatile uint32_t modal_owner;
+    volatile uint32_t capture_owner;
+    volatile uint32_t bkup_active_count;
+    volatile uint8_t  classic_disp_cached;
+    uint8_t     pad_v3[3];
     uint32_t    next_seq;
     uint16_t    next_gen;
     volatile uint8_t lock;
+    volatile uint8_t hook_lock;
     uint8_t     view_ids_ready;
     uint8_t     n_live_views;
     uint8_t     n_block_views;
-    uint8_t     pad2[2];
+    uint8_t     pad2;
     int32_t     live_view_ids[BUS_MAX_LIVE_VIEWS];
     int32_t     block_view_ids[BUS_MAX_BLOCK_VIEWS];
 } MlBusState;
-_Static_assert(sizeof(MlBusState) <= 4096u, "MlBusState fits 4 KiB page");
+_Static_assert(sizeof(MlBusState) <= MLV2_BUS_STATE_BYTES, "MlBusState fits 8 KiB (2 pages)");
 
 static MlBusState *bus_state_get(void) {
     if (!core_slot) return 0;
@@ -2582,14 +2842,23 @@ static MlBusState *bus_state_get(void) {
     return (b && b->pub.magic == MLV2_BUS_API_MAGIC) ? b : 0;
 }
 
-static void bus_lock(MlBusState *b) {
-    while (__atomic_exchange_n(&b->lock, 1u, __ATOMIC_ACQ_REL) != 0u)
-        ml_sc3(158 /* sched_yield */, 0, 0, 0);
+static void bus_spin_lock(volatile uint8_t *lk) {
+    uint32_t spins = 0u;
+    while (__atomic_exchange_n(lk, 1u, __ATOMIC_ACQ_REL) != 0u) {
+        if (++spins <= 16u) {
+            ml_sc3(158 /* sched_yield */, 0, 0, 0);
+        } else {
+            /* SCHED_FIFO RT priority-inversion guard: sleep 1 ms so SCHED_OTHER holder runs. */
+            int32_t ts[2] = { 0, 1000000 };
+            ml_sc3(162 /* nanosleep */, (int)ts, 0, 0);
+        }
+    }
 }
 
-static void bus_unlock(MlBusState *b) {
-    __atomic_store_n(&b->lock, 0u, __ATOMIC_RELEASE);
-}
+static void bus_lock(MlBusState *b) { bus_spin_lock(&b->lock); }
+static void bus_unlock(MlBusState *b) { __atomic_store_n(&b->lock, 0u, __ATOMIC_RELEASE); }
+static void bus_hook_lock(MlBusState *b) { bus_spin_lock(&b->hook_lock); }
+static void bus_hook_unlock(MlBusState *b) { __atomic_store_n(&b->hook_lock, 0u, __ATOMIC_RELEASE); }
 
 static uint16_t bus_alloc_gen(MlBusState *b) {
     uint16_t g = (uint16_t)(b->next_gen + 1u);
@@ -2603,51 +2872,69 @@ static int bus_make_handle(uint16_t gen, uint32_t idx) {
     return (int)(((uint32_t)gen << 8) | (idx & 0xffu));
 }
 
-static int bus_hook_acquire(BusHookSlot *slot, uint8_t orig_tramp[20], const uint32_t entry_stub[2]) {
-    if (!slot->target) return -1;
+static int bus_hook_acquire(BusHookSlot *slot, uint8_t orig_tramp[24], const uint32_t entry_stub[2]) {
+    uint32_t psz = slot->patch_size ? slot->patch_size : 12u;
+    if (!slot->target || psz < 12u || psz > 16u) return -1;
     if (slot->refcount > 0u) {
         if (!slot->installed) return -2;
         slot->refcount++;
         return 0;
     }
-    if (ml_memcmp((void *)slot->target, slot->orig, 12u) != 0) return -2;
-    if (ml_make_rwx(slot->target, 12u) < 0) return -3;
-    ml_memcpy(orig_tramp, slot->orig, 12u);
+    if (!maps_vma_present(slot->target, psz)) return -3;
+    if (ml_memcmp((void *)slot->target, slot->orig, psz) != 0) return -2;
+    if (ml_make_rwx(slot->target, psz) < 0) return -3;
+    ml_memcpy(orig_tramp, slot->orig, psz);
     uint32_t ldr_pc = 0xf000f8dfu;
-    uint32_t resume = (slot->target + 12u) | 1u;
-    ml_memcpy(orig_tramp + 12u, &ldr_pc, 4u);
-    ml_memcpy(orig_tramp + 16u, &resume, 4u);
-    ml_flush_all((uint32_t)orig_tramp, (uint32_t)orig_tramp + 20u);
+    uint32_t resume = (slot->target + psz) | 1u;
+    /* Keep 4-byte literal alignment after orig bytes (12 -> 12, 14 -> 16 w/ nop). */
+    uint32_t off = psz;
+    if (off & 3u) {
+        uint16_t nop = 0xbf00u;
+        ml_memcpy(orig_tramp + off, &nop, 2u);
+        off += 2u;
+    }
+    ml_memcpy(orig_tramp + off, &ldr_pc, 4u);
+    ml_memcpy(orig_tramp + off + 4u, &resume, 4u);
+    ml_flush_all((uint32_t)orig_tramp, (uint32_t)orig_tramp + off + 8u);
 
     uint32_t stub_va = (uint32_t)entry_stub | 1u;
     if ((slot->target & 3u) == 0u) {
-        /* 4-byte aligned Thumb-2 site: ldr.w pc, [pc, #4]; nop; nop; .word stub_va */
+        /* 4-byte aligned Thumb-2 site: ldr.w pc, [pc, #4]; nop; nop; .word stub_va; [trailing nop(s)] */
         static const uint8_t tmpl0[8] = { 0xdf, 0xf8, 0x04, 0xf0, 0x00, 0xbf, 0x00, 0xbf };
         ml_memcpy(slot->patch, tmpl0, 8u);
         ml_memcpy(slot->patch + 8u, &stub_va, 4u);
+        for (uint32_t k = 12u; k + 1u < psz; k += 2u) {
+            slot->patch[k] = 0x00u;
+            slot->patch[k + 1u] = 0xbfu;
+        }
     } else if ((slot->target & 3u) == 2u) {
-        /* 2-byte aligned Thumb-2 site (e.g. render_end): nop; ldr.w pc, [pc, #0]; .word stub_va; nop */
+        /* 2-byte aligned Thumb-2 site (e.g. render_end): nop; ldr.w pc, [pc, #0]; .word stub_va; [trailing nop(s)] */
         static const uint8_t tmpl2[6] = { 0x00, 0xbf, 0xdf, 0xf8, 0x00, 0xf0 };
         ml_memcpy(slot->patch, tmpl2, 6u);
         ml_memcpy(slot->patch + 6u, &stub_va, 4u);
-        slot->patch[10] = 0x00u;
-        slot->patch[11] = 0xbfu;
+        for (uint32_t k = 10u; k + 1u < psz; k += 2u) {
+            slot->patch[k] = 0x00u;
+            slot->patch[k + 1u] = 0xbfu;
+        }
     } else {
         return -4;
     }
-    patch_code_words(slot->target, slot->patch, 12u);
+    patch_code_words(slot->target, slot->patch, psz);
     slot->installed = 1u;
     slot->refcount = 1u;
     return 0;
 }
 
 static void bus_hook_release(BusHookSlot *slot) {
+    uint32_t psz = slot->patch_size ? slot->patch_size : 12u;
     if (!slot->refcount) return;
     slot->refcount--;
     if (slot->refcount > 0u) return;
     if (!slot->installed || !slot->target) return;
-    if (ml_memcmp((void *)slot->target, slot->patch, 12u) == 0 && ml_make_rwx(slot->target, 12u) == 0)
-        patch_code_words(slot->target, slot->orig, 12u);
+    if (maps_vma_present(slot->target, psz) &&
+        ml_memcmp((void *)slot->target, slot->patch, psz) == 0 &&
+        ml_make_rwx(slot->target, psz) == 0)
+        patch_code_words(slot->target, slot->orig, psz);
     slot->installed = 0u;
 }
 
@@ -2692,6 +2979,15 @@ static uint32_t bus_ev_handler(void *mgr, void *ev, uint32_t notify) {
     bus_unlock(b);
 
     int is_power_off = (event_id == MLV2_KEY_POWER_OFF);
+    if (is_power_off) {
+        /* H01: unconditionally clear modal/capture locks and RAM Backup overrides on POWER_OFF. */
+        __atomic_store_n(&b->modal_owner, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&b->capture_owner, 0u, __ATOMIC_RELEASE);
+        bus_lock(b);
+        for (uint32_t k = 0; k < MLV2_BUS_MAX_BKUP_OVR; k++) b->bkup_ovrs[k].active = 0u;
+        __atomic_store_n(&b->bkup_active_count, 0u, __ATOMIC_RELEASE);
+        bus_unlock(b);
+    }
     int swallowed = 0;
     for (uint32_t i = 0; i < n; i++) {
         int rc = ((MlBusEvCb)snap[i].cb)(event_id, mgr, ev, notify, snap[i].user);
@@ -2701,8 +2997,49 @@ static uint32_t bus_ev_handler(void *mgr, void *ev, uint32_t notify) {
             break;
         }
     }
-    if (swallowed && !is_power_off) return 0u;
+    if (swallowed && !is_power_off) {
+        /* Free swallowed Event* heap allocation when dtor/delete VAs are verified (C49). */
+        if (b->ev_dtor_va && b->op_delete_va && ev && (uint32_t)ev >= 0x00100000u &&
+            *(const volatile uint32_t *)ev >= 0x00100000u) {
+            ((void (*)(void *))b->ev_dtor_va)(ev);
+            ((void (*)(void *))b->op_delete_va)(ev);
+        }
+        return 0u;
+    }
     return ((uint32_t (*)(void *, void *, uint32_t))((uint32_t)b->ev_orig_tramp | 1u))(mgr, ev, notify);
+}
+
+static int bus_raw_input_handler(void *mgr, void *ev, uint32_t a2) {
+    MlBusState *b = bus_state_get();
+    if (!b) return 0;
+    BusSnap snap[MLV2_BUS_MAX_SUBS];
+    bus_lock(b);
+    uint32_t n = bus_snapshot_sorted(b->raw_input_subs, snap);
+    bus_unlock(b);
+    for (uint32_t i = 0; i < n; i++) {
+        int rc = ((MlBusRawInputCb)snap[i].cb)(mgr, ev, a2, snap[i].user);
+        if (rc == MLV2_EVT_SWALLOW) return 0;
+    }
+    return ((int (*)(void *, void *, uint32_t))((uint32_t)b->raw_input_orig_tramp | 1u))(mgr, ev, a2);
+}
+
+static int bus_bkup_read_handler(uint32_t bk4_id, uint8_t *buf) {
+    MlBusState *b = bus_state_get();
+    if (!b) return -1;
+    int rc = ((int (*)(uint32_t, uint8_t *))((uint32_t)b->bkup_read_orig_tramp | 1u))(bk4_id, buf);
+    /* Preserve positive byte-count ABI (rc >= 0) and apply lock-free fast-path skip when idle. */
+    if (rc >= 0 && buf && __atomic_load_n(&b->bkup_active_count, __ATOMIC_ACQUIRE) > 0u) {
+        bus_lock(b);
+        for (uint32_t i = 0; i < MLV2_BUS_MAX_BKUP_OVR; i++) {
+            const BusBkupOvr *o = &b->bkup_ovrs[i];
+            if (o->active && o->bk4_id == bk4_id && o->len > 0u && o->len <= 8u) {
+                ml_memcpy(buf, o->data, o->len);
+                break;
+            }
+        }
+        bus_unlock(b);
+    }
+    return rc;
 }
 
 static void bus_render_handler(void *cmd, const void *records, int count) {
@@ -2820,18 +3157,24 @@ static void bus_ui_dispatch_handler(void *vm, void *ev) {
 }
 
 /* ---- MlBusApi exported methods ---- */
-static int bus_sub_add(MlBusState *b, BusSub *table, BusHookSlot *hook, uint8_t orig_tramp[20],
+static int bus_sub_add(MlBusState *b, BusSub *table, BusHookSlot *hook, uint8_t orig_tramp[24],
                        const uint32_t entry_stub[2], uint32_t owner, uint8_t phase, int8_t prio,
                        void *cb, void *user) {
     if (!b || !owner || !bus_valid_cb(cb)) return -1;
+    if (hook) {
+        bus_hook_lock(b);
+        int hrc = bus_hook_acquire(hook, orig_tramp, entry_stub);
+        bus_hook_unlock(b);
+        if (hrc < 0) return hrc;
+    }
     bus_lock(b);
     uint32_t free_idx = MLV2_BUS_MAX_SUBS;
     for (uint32_t i = 0; i < MLV2_BUS_MAX_SUBS; i++)
         if (!table[i].active) { free_idx = i; break; }
-    if (free_idx >= MLV2_BUS_MAX_SUBS) { bus_unlock(b); return -4; }
-    if (hook) {
-        int hrc = bus_hook_acquire(hook, orig_tramp, entry_stub);
-        if (hrc < 0) { bus_unlock(b); return hrc; }
+    if (free_idx >= MLV2_BUS_MAX_SUBS) {
+        bus_unlock(b);
+        if (hook) { bus_hook_lock(b); bus_hook_release(hook); bus_hook_unlock(b); }
+        return -4;
     }
     BusSub *s = &table[free_idx];
     s->owner = owner;
@@ -2859,8 +3202,8 @@ static int bus_sub_del(MlBusState *b, BusSub *table, BusHookSlot *hook, int hand
     s->owner = 0u;
     s->cb = 0;
     s->user = 0;
-    if (hook) bus_hook_release(hook);
     bus_unlock(b);
+    if (hook) { bus_hook_lock(b); bus_hook_release(hook); bus_hook_unlock(b); }
     return 0;
 }
 
@@ -2965,7 +3308,13 @@ static void bus_init_view_ids(MlBusState *b) {
         "view/PANORAMAPB\0view/3DPB\0view/PLAYING_MEDIA\0view/MODE_DIAL_GUIDE\0"
         "view/DRIVE_MODE\0view/CAMERA_AF_MODE\0view/COMMON_DEDICATED_SCREEN_BASE\0"
         "view/EXECUTECONFIRMDLG\0view/FOCUSMODE\0view/USBAUTO\0"
-        "view/USBMASSSTORAGE\0view/USBMTP\0";
+        "view/USBMASSSTORAGE\0view/USBMTP\0"
+        "view/FOCUS_MAGNIFICATION\0view/FOCUS_MAGNIFICATION_MOVIE\0view/CUSTOM_WB\0"
+        "view/RECALLSHOOTSET\0view/AUTO_POWER_OFF\0view/DUMMY_BLACK\0"
+        "view/CAUTION\0view/FORMAT\0view/HARDKEYMENU_MOVIE\0view/HARDKEYMENU_STILL\0"
+        "view/ISOSENSITIVITY\0view/WHITEBALANCE\0view/EXPOSURE_COMPENSATION\0"
+        "view/PICTUREPROFILE\0view/CREATIVE_STYLE\0view/SEND_TO_SMARTPHONE\0"
+        "view/REMOTE_CAMERA_CONTROL\0view/USBREMOTEPC\0";
     b->n_live_views = 0u;
     b->n_block_views = 0u;
     for (const char *p = live_names; *p && b->n_live_views < BUS_MAX_LIVE_VIEWS; ) {
@@ -3124,46 +3473,199 @@ static int bus_ui_drain_unregister(int handle) {
     return 0;
 }
 
+static int bus_raw_input_subscribe(uint32_t owner, int8_t prio, MlBusRawInputCb cb, void *user) {
+    MlBusState *b = bus_state_get();
+    if (!b || !(b->pub.caps & MLV2_BUS_CAP_RAW_INPUT)) return -1;
+    return bus_sub_add(b, b->raw_input_subs, &b->raw_input_hook, b->raw_input_orig_tramp,
+                       b->raw_input_entry_stub, owner, 0u, prio, (void *)cb, user);
+}
+
+static int bus_raw_input_unsubscribe(int handle) {
+    MlBusState *b = bus_state_get();
+    return b ? bus_sub_del(b, b->raw_input_subs, &b->raw_input_hook, handle) : -1;
+}
+
+static int bus_bkup_ovr_set(uint32_t owner, uint32_t bk4_id, const void *data, uint8_t len, uint8_t flags) {
+    MlBusState *b = bus_state_get();
+    if (!b || !(b->pub.caps & MLV2_BUS_CAP_BKUP_OVR) || !owner || !data || len == 0u || len > 8u) return -1;
+    bus_lock(b);
+    uint32_t slot = MLV2_BUS_MAX_BKUP_OVR;
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_BKUP_OVR; i++) {
+        if (b->bkup_ovrs[i].active && b->bkup_ovrs[i].bk4_id == bk4_id && b->bkup_ovrs[i].owner == owner) {
+            slot = i;
+            break;
+        }
+        if (!b->bkup_ovrs[i].active && slot == MLV2_BUS_MAX_BKUP_OVR) slot = i;
+    }
+    if (slot >= MLV2_BUS_MAX_BKUP_OVR) { bus_unlock(b); return -4; }
+    int was_active = b->bkup_ovrs[slot].active;
+    bus_unlock(b);
+    if (!was_active) {
+        bus_hook_lock(b);
+        int hrc = bus_hook_acquire(&b->bkup_read_hook, b->bkup_read_orig_tramp, b->bkup_read_entry_stub);
+        bus_hook_unlock(b);
+        if (hrc < 0) return hrc;
+    }
+    bus_lock(b);
+    BusBkupOvr *o = &b->bkup_ovrs[slot];
+    o->owner = owner;
+    o->bk4_id = bk4_id;
+    o->len = len;
+    o->flags = flags;
+    ml_memcpy(o->data, data, len);
+    if (!o->active) {
+        o->active = 1u;
+        __atomic_add_fetch(&b->bkup_active_count, 1u, __ATOMIC_RELEASE);
+    }
+    bus_unlock(b);
+    return 0;
+}
+
+static int bus_bkup_ovr_clear(uint32_t owner, uint32_t bk4_id) {
+    MlBusState *b = bus_state_get();
+    if (!b || !owner) return -1;
+    uint32_t cleared = 0u;
+    bus_lock(b);
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_BKUP_OVR; i++) {
+        if (b->bkup_ovrs[i].active && b->bkup_ovrs[i].owner == owner &&
+            (!bk4_id || b->bkup_ovrs[i].bk4_id == bk4_id)) {
+            b->bkup_ovrs[i].active = 0u;
+            b->bkup_ovrs[i].owner = 0u;
+            b->bkup_ovrs[i].bk4_id = 0u;
+            __atomic_sub_fetch(&b->bkup_active_count, 1u, __ATOMIC_RELEASE);
+            cleared++;
+        }
+    }
+    bus_unlock(b);
+    if (cleared) {
+        bus_hook_lock(b);
+        for (uint32_t k = 0; k < cleared; k++) bus_hook_release(&b->bkup_read_hook);
+        bus_hook_unlock(b);
+    }
+    return (int)cleared;
+}
+
+static int bus_modal_try_acquire(uint32_t owner) {
+    MlBusState *b = bus_state_get();
+    if (!b || !owner) return 0;
+    uint32_t exp = 0u;
+    if (__atomic_compare_exchange_n(&b->modal_owner, &exp, owner, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 1;
+    return exp == owner ? 1 : 0;
+}
+
+static int bus_modal_release(uint32_t owner) {
+    MlBusState *b = bus_state_get();
+    if (!b || !owner) return 0;
+    uint32_t exp = owner;
+    return __atomic_compare_exchange_n(&b->modal_owner, &exp, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? 1 : 0;
+}
+
+static uint32_t bus_modal_get_owner(void) {
+    MlBusState *b = bus_state_get();
+    return b ? __atomic_load_n(&b->modal_owner, __ATOMIC_ACQUIRE) : 0u;
+}
+
+static int bus_capture_try_acquire(uint32_t owner) {
+    MlBusState *b = bus_state_get();
+    if (!b || !owner) return 0;
+    uint32_t exp = 0u;
+    if (__atomic_compare_exchange_n(&b->capture_owner, &exp, owner, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return 1;
+    return exp == owner ? 1 : 0;
+}
+
+static int bus_capture_release(uint32_t owner) {
+    MlBusState *b = bus_state_get();
+    if (!b || !owner) return 0;
+    uint32_t exp = owner;
+    return __atomic_compare_exchange_n(&b->capture_owner, &exp, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? 1 : 0;
+}
+
+static uint32_t bus_capture_get_owner(void) {
+    MlBusState *b = bus_state_get();
+    return b ? __atomic_load_n(&b->capture_owner, __ATOMIC_ACQUIRE) : 0u;
+}
+
+static int bus_query_panel_dev(void) {
+    MlBusState *b = bus_state_get();
+    if (!b || !b->panel_dev_va) return 0;
+    return ((int (*)(void))b->panel_dev_va)();
+}
+
+static int bus_query_classic_disp(void) {
+    MlBusState *b = bus_state_get();
+    if (!b || !b->classic_disp_va) return 0;
+    return (int)__atomic_load_n(&b->classic_disp_cached, __ATOMIC_ACQUIRE);
+}
+
+static int bus_query_fn_menu(void) {
+    MlBusState *b = bus_state_get();
+    if (!b || !b->fn_menu_va) return 0;
+    return ((int (*)(void))b->fn_menu_va)();
+}
+
 static uint32_t bus_cleanup_owner(uint32_t owner) {
     MlBusState *b = bus_state_get();
     if (!b || !owner) return 0u;
     uint32_t removed = 0u;
+    uint32_t rel_ev = 0u, rel_ren = 0u, rel_ppf = 0u, rel_uxc = 0u, rel_ui = 0u, rel_ri = 0u, rel_bk = 0u;
+    uint32_t exp_m = owner, exp_c = owner;
+    __atomic_compare_exchange_n(&b->modal_owner, &exp_m, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    __atomic_compare_exchange_n(&b->capture_owner, &exp_c, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     bus_lock(b);
     for (uint32_t i = 0; i < MLV2_BUS_MAX_SUBS; i++) {
         if (b->ev_subs[i].active && b->ev_subs[i].owner == owner) {
             b->ev_subs[i].active = 0u; b->ev_subs[i].owner = 0u; b->ev_subs[i].cb = 0;
-            bus_hook_release(&b->ev_hook);
-            removed++;
+            rel_ev++; removed++;
         }
         if (b->render_subs[i].active && b->render_subs[i].owner == owner) {
             b->render_subs[i].active = 0u; b->render_subs[i].owner = 0u; b->render_subs[i].cb = 0;
-            bus_hook_release(&b->render_hook);
-            removed++;
+            rel_ren++; removed++;
         }
         if (b->ppf_subs[i].active && b->ppf_subs[i].owner == owner) {
             b->ppf_subs[i].active = 0u; b->ppf_subs[i].owner = 0u; b->ppf_subs[i].cb = 0;
-            bus_hook_release(&b->ppf_hook);
-            removed++;
+            rel_ppf++; removed++;
         }
         if (b->touch_subs[i].active && b->touch_subs[i].owner == owner) {
             b->touch_subs[i].active = 0u; b->touch_subs[i].owner = 0u; b->touch_subs[i].cb = 0;
             removed++;
         }
+        if (b->raw_input_subs[i].active && b->raw_input_subs[i].owner == owner) {
+            b->raw_input_subs[i].active = 0u; b->raw_input_subs[i].owner = 0u; b->raw_input_subs[i].cb = 0;
+            rel_ri++; removed++;
+        }
         if (b->uxc_subs[i].active && b->uxc_subs[i].owner == owner) {
             b->uxc_subs[i].active = 0u; b->uxc_subs[i].owner = 0u; b->uxc_subs[i].cb = 0;
             ml_memset(b->uxc_subs[i].name, 0, sizeof(b->uxc_subs[i].name));
-            if (b->uxc_hook.target) bus_hook_release(&b->uxc_hook);
-            removed++;
+            rel_uxc++; removed++;
         }
     }
     for (uint32_t i = 0; i < MLV2_BUS_MAX_UI_DRAIN; i++) {
         if (b->ui_drain_subs[i].active && b->ui_drain_subs[i].owner == owner) {
             b->ui_drain_subs[i].active = 0u; b->ui_drain_subs[i].owner = 0u; b->ui_drain_subs[i].cb = 0;
-            if (b->ui_dispatch_hook.refcount > 0u) bus_hook_release(&b->ui_dispatch_hook);
-            removed++;
+            rel_ui++; removed++;
+        }
+    }
+    for (uint32_t i = 0; i < MLV2_BUS_MAX_BKUP_OVR; i++) {
+        if (b->bkup_ovrs[i].active && b->bkup_ovrs[i].owner == owner) {
+            b->bkup_ovrs[i].active = 0u; b->bkup_ovrs[i].owner = 0u; b->bkup_ovrs[i].bk4_id = 0u;
+            __atomic_sub_fetch(&b->bkup_active_count, 1u, __ATOMIC_RELEASE);
+            rel_bk++; removed++;
         }
     }
     bus_unlock(b);
+    if (rel_ev || rel_ren || rel_ppf || rel_uxc || rel_ui || rel_ri || rel_bk) {
+        bus_hook_lock(b);
+        while (rel_ev--)  bus_hook_release(&b->ev_hook);
+        while (rel_ren--) bus_hook_release(&b->render_hook);
+        while (rel_ppf--) bus_hook_release(&b->ppf_hook);
+        while (rel_uxc--) if (b->uxc_hook.target) bus_hook_release(&b->uxc_hook);
+        while (rel_ui--)  if (b->ui_dispatch_hook.refcount > 0u) bus_hook_release(&b->ui_dispatch_hook);
+        while (rel_ri--)  if (b->raw_input_hook.target) bus_hook_release(&b->raw_input_hook);
+        while (rel_bk--)  if (b->bkup_read_hook.target) bus_hook_release(&b->bkup_read_hook);
+        bus_hook_unlock(b);
+    }
     if (removed) ml_log("bus_cleanup", removed);
     return removed;
 }
@@ -3175,14 +3677,21 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b, int check_v1_busy) {
     static const uint8_t orig_ppf[12]    = { 0x2d, 0xe9, 0xf0, 0x41, 0x84, 0xb0, 0x05, 0x46, 0x04, 0xaf, 0x03, 0x6b };
     static const uint8_t orig_uxc[12]    = { 0x2d, 0xe9, 0xf0, 0x47, 0x86, 0xb0, 0x05, 0x46, 0x02, 0xaf, 0x08, 0x46 };
     static const uint8_t orig_ui_disp[12] = { 0xf0, 0xb5, 0xc1, 0xb0, 0x04, 0x46, 0x00, 0xaf, 0x0d, 0x46, 0xa1, 0x64 };
-    if (!b->ev_hook.installed)          ml_memcpy(b->ev_hook.orig, orig_ev, 12u);
-    if (!b->render_hook.installed)      ml_memcpy(b->render_hook.orig, orig_render, 12u);
-    if (!b->ppf_hook.installed)         ml_memcpy(b->ppf_hook.orig, orig_ppf, 12u);
-    if (!b->uxc_hook.installed)         ml_memcpy(b->uxc_hook.orig, orig_uxc, 12u);
-    if (!b->ui_dispatch_hook.installed) ml_memcpy(b->ui_dispatch_hook.orig, orig_ui_disp, 12u);
+    static const uint8_t orig_raw_input[12] = { 0xb0, 0xb5, 0x84, 0xb0, 0x0d, 0x46, 0x04, 0xaf, 0x14, 0x46, 0x09, 0x6a };
+    static const uint8_t orig_bkup_read[14] = { 0x80, 0xb5, 0x84, 0xb0, 0x02, 0xaf, 0x07, 0xf1, 0x08, 0x03, 0x4f, 0xf0, 0xff, 0x32 };
+    if (!b->ev_hook.installed)          { b->ev_hook.patch_size = 12u; ml_memcpy(b->ev_hook.orig, orig_ev, 12u); }
+    if (!b->render_hook.installed)      { b->render_hook.patch_size = 12u; ml_memcpy(b->render_hook.orig, orig_render, 12u); }
+    if (!b->ppf_hook.installed)         { b->ppf_hook.patch_size = 12u; ml_memcpy(b->ppf_hook.orig, orig_ppf, 12u); }
+    if (!b->uxc_hook.installed)         { b->uxc_hook.patch_size = 12u; ml_memcpy(b->uxc_hook.orig, orig_uxc, 12u); }
+    if (!b->ui_dispatch_hook.installed) { b->ui_dispatch_hook.patch_size = 12u; ml_memcpy(b->ui_dispatch_hook.orig, orig_ui_disp, 12u); }
+    if (!b->raw_input_hook.installed)   { b->raw_input_hook.patch_size = 12u; ml_memcpy(b->raw_input_hook.orig, orig_raw_input, 12u); }
+    if (!b->bkup_read_hook.installed)   { b->bkup_read_hook.patch_size = 14u; ml_memcpy(b->bkup_read_hook.orig, orig_bkup_read, 14u); }
 
     uint32_t ev_off = 0u, render_off = 0u, ppf_off = 0u, uxc_off = 0u, ui_disp_off = 0u;
+    uint32_t raw_input_off = 0u, ev_dtor_off = 0u, op_del_off = 0u;
     uint32_t vm_off = 0u, idg_off = 0u, wgt_off = 0u;
+    uint32_t panel_dev_off = 0u, classic_disp_off = 0u, fn_menu_off = 0u;
+    uint32_t bkup_read_off = 0u;
     if (core_libobj_ok) {
         uint32_t lo = REF_LIBOBJ_BASE + core_libobj_bias;
 #if defined(MLV2_TARGET_ILCE6400A)
@@ -3207,9 +3716,16 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b, int check_v1_busy) {
         ppf_off = 0x00774ff0u;
         uxc_off = 0x008539ecu;
         ui_disp_off = 0x008a2d8cu;
+        raw_input_off = 0x008c2490u;
+        ev_dtor_off = 0x008a033fu;
+        op_del_off = 0x0010a278u;
         vm_off = 0x0148d34cu;
         idg_off = 0x0015193bu;
         wgt_off = 0x005f05efu;
+        panel_dev_off = 0x00473f71u;
+        classic_disp_off = 0x004a1641u;
+        fn_menu_off = 0x004a487du;
+        bkup_read_off = 0x00001204u;
 #elif defined(MLV2_TARGET_ILCE7M3)
         (void)c;
         ev_off = 0x00863f88u;
@@ -3259,23 +3775,46 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b, int check_v1_busy) {
             wgt_off = 0x005ca7dfu;
         }
 #endif
-        if (!b->ev_hook.installed)          b->ev_hook.target          = ev_off      ? (lo + ev_off)      : 0u;
-        if (!b->render_hook.installed)      b->render_hook.target      = render_off  ? (lo + render_off)  : 0u;
-        if (!b->ppf_hook.installed)         b->ppf_hook.target         = ppf_off     ? (lo + ppf_off)     : 0u;
-        if (!b->uxc_hook.installed)         b->uxc_hook.target         = uxc_off     ? (lo + uxc_off)     : 0u;
-        if (!b->ui_dispatch_hook.installed) b->ui_dispatch_hook.target = ui_disp_off ? (lo + ui_disp_off) : 0u;
-        b->view_mgr_va   = vm_off  ? (lo + vm_off)  : 0u;
-        b->id_gen_get_va = idg_off ? (lo + idg_off) : 0u;
-        b->wgt_lookup_va = wgt_off ? (lo + wgt_off) : 0u;
+        if (!b->ev_hook.installed)          b->ev_hook.target          = ev_off        ? (lo + ev_off)        : 0u;
+        if (!b->render_hook.installed)      b->render_hook.target      = render_off    ? (lo + render_off)    : 0u;
+        if (!b->ppf_hook.installed)         b->ppf_hook.target         = ppf_off       ? (lo + ppf_off)       : 0u;
+        if (!b->uxc_hook.installed)         b->uxc_hook.target         = uxc_off       ? (lo + uxc_off)       : 0u;
+        if (!b->ui_dispatch_hook.installed) b->ui_dispatch_hook.target = ui_disp_off   ? (lo + ui_disp_off)   : 0u;
+        if (!b->raw_input_hook.installed)   b->raw_input_hook.target   = raw_input_off ? (lo + raw_input_off) : 0u;
+        b->view_mgr_va     = vm_off           ? (lo + vm_off)                          : 0u;
+        b->id_gen_get_va   = idg_off          ? (lo + idg_off)                         : 0u;
+        b->wgt_lookup_va   = wgt_off          ? (lo + wgt_off)                         : 0u;
+        b->ev_dtor_va      = ev_dtor_off      ? (lo + ev_dtor_off)                     : 0u;
+        b->op_delete_va    = op_del_off       ? (lo + op_del_off)                      : 0u;
+        b->panel_dev_va    = panel_dev_off    ? (VIEW(MLV2_REF_VIEW_BASE + panel_dev_off))    : 0u;
+        b->classic_disp_va = classic_disp_off ? (VIEW(MLV2_REF_VIEW_BASE + classic_disp_off)) : 0u;
+        b->fn_menu_va      = fn_menu_off      ? (VIEW(MLV2_REF_VIEW_BASE + fn_menu_off))      : 0u;
     } else {
         if (!b->ev_hook.installed)          b->ev_hook.target = 0u;
         if (!b->render_hook.installed)      b->render_hook.target = 0u;
         if (!b->ppf_hook.installed)         b->ppf_hook.target = 0u;
         if (!b->uxc_hook.installed)         b->uxc_hook.target = 0u;
         if (!b->ui_dispatch_hook.installed) b->ui_dispatch_hook.target = 0u;
+        if (!b->raw_input_hook.installed)   b->raw_input_hook.target = 0u;
         b->view_mgr_va = 0u;
         b->id_gen_get_va = 0u;
         b->wgt_lookup_va = 0u;
+        b->ev_dtor_va = 0u;
+        b->op_delete_va = 0u;
+        b->panel_dev_va = 0u;
+        b->classic_disp_va = 0u;
+        b->fn_menu_va = 0u;
+    }
+    if (!b->bkup_read_hook.installed) {
+        b->bkup_read_hook.target = 0u;
+        if (bkup_read_off) {
+            SmodRelocLib bklib;
+            ml_memset(&bklib, 0, sizeof(bklib));
+            ml_memcpy(bklib.name, "libbackup.so", 13);
+            uint32_t bkbase = 0u;
+            if (maps_bases(&bklib, 1u, &bkbase) && bkbase)
+                b->bkup_read_hook.target = bkbase + bkup_read_off;
+        }
     }
     uint32_t caps = MLV2_BUS_CAP_TOUCH;
     uint32_t busy_mask = 0u;
@@ -3305,6 +3844,20 @@ static void bus_resolve_targets(Ctx *c, MlBusState *b, int check_v1_busy) {
         else
             busy_mask |= MLV2_BUS_CAP_UI_DISPATCH;
     }
+    if (b->raw_input_hook.target) {
+        if (!check_v1_busy || b->raw_input_hook.installed ||
+            ml_memcmp((void *)b->raw_input_hook.target, b->raw_input_hook.orig, 12u) == 0)
+            caps |= MLV2_BUS_CAP_RAW_INPUT;
+        else
+            busy_mask |= MLV2_BUS_CAP_RAW_INPUT;
+    }
+    if (b->bkup_read_hook.target) {
+        if (!check_v1_busy || b->bkup_read_hook.installed ||
+            ml_memcmp((void *)b->bkup_read_hook.target, b->bkup_read_hook.orig, 14u) == 0)
+            caps |= MLV2_BUS_CAP_BKUP_OVR;
+        else
+            busy_mask |= MLV2_BUS_CAP_BKUP_OVR;
+    }
     if (busy_mask) ml_log("bus_site_busy", busy_mask);
     if (b->view_mgr_va && b->id_gen_get_va && b->wgt_lookup_va) caps |= MLV2_BUS_CAP_VIEW;
     b->pub.caps = caps;
@@ -3328,21 +3881,25 @@ static void bus_init(ShimState *s, Ctx *c) {
             ml_log("bus_upgrade", b->pub.version);
             upgraded_from_v1 = 1;
         }
-        b = (MlBusState *)ml_mmap_rwx(4096u);
+        b = (MlBusState *)ml_mmap_rwx(MLV2_BUS_STATE_BYTES);
         if (!b) return;
         ml_memset(b, 0, sizeof(*b));
     }
-    b->ev_entry_stub[0]     = 0xf000f8dfu;
-    b->ev_entry_stub[1]     = (uint32_t)bus_ev_handler | 1u;
-    b->render_entry_stub[0] = 0xf000f8dfu;
-    b->render_entry_stub[1] = (uint32_t)bus_render_handler | 1u;
-    b->ppf_entry_stub[0]    = 0xf000f8dfu;
-    b->ppf_entry_stub[1]    = (uint32_t)bus_ppf_handler | 1u;
+    b->ev_entry_stub[0]          = 0xf000f8dfu;
+    b->ev_entry_stub[1]          = (uint32_t)bus_ev_handler | 1u;
+    b->render_entry_stub[0]      = 0xf000f8dfu;
+    b->render_entry_stub[1]      = (uint32_t)bus_render_handler | 1u;
+    b->ppf_entry_stub[0]         = 0xf000f8dfu;
+    b->ppf_entry_stub[1]         = (uint32_t)bus_ppf_handler | 1u;
     b->uxc_entry_stub[0]         = 0xf000f8dfu;
     b->uxc_entry_stub[1]         = (uint32_t)bus_uxc_handler | 1u;
     b->ui_dispatch_entry_stub[0] = 0xf000f8dfu;
     b->ui_dispatch_entry_stub[1] = (uint32_t)bus_ui_dispatch_handler | 1u;
-    ml_flush_all((uint32_t)b->ev_entry_stub, (uint32_t)&b->ui_dispatch_entry_stub[2]);
+    b->raw_input_entry_stub[0]   = 0xf000f8dfu;
+    b->raw_input_entry_stub[1]   = (uint32_t)bus_raw_input_handler | 1u;
+    b->bkup_read_entry_stub[0]   = 0xf000f8dfu;
+    b->bkup_read_entry_stub[1]   = (uint32_t)bus_bkup_read_handler | 1u;
+    ml_flush_all((uint32_t)b->ev_entry_stub, (uint32_t)&b->bkup_read_entry_stub[2]);
 
     b->pub.magic                   = marker_magic;
     b->pub.version                 = MLV2_BUS_API_VER;
@@ -3366,6 +3923,19 @@ static void bus_init(ShimState *s, Ctx *c) {
     b->pub.cleanup_owner           = bus_cleanup_owner;
     b->pub.ui_drain_register       = bus_ui_drain_register;
     b->pub.ui_drain_unregister     = bus_ui_drain_unregister;
+    b->pub.raw_input_subscribe     = bus_raw_input_subscribe;
+    b->pub.raw_input_unsubscribe   = bus_raw_input_unsubscribe;
+    b->pub.bkup_ovr_set            = bus_bkup_ovr_set;
+    b->pub.bkup_ovr_clear          = bus_bkup_ovr_clear;
+    b->pub.modal_try_acquire       = bus_modal_try_acquire;
+    b->pub.modal_release           = bus_modal_release;
+    b->pub.modal_get_owner         = bus_modal_get_owner;
+    b->pub.capture_try_acquire     = bus_capture_try_acquire;
+    b->pub.capture_release         = bus_capture_release;
+    b->pub.capture_get_owner       = bus_capture_get_owner;
+    b->pub.query_panel_dev         = bus_query_panel_dev;
+    b->pub.query_classic_disp      = bus_query_classic_disp;
+    b->pub.query_fn_menu           = bus_query_fn_menu;
 
     bus_resolve_targets(c, b, upgraded_from_v1);
     s->bus_api = &b->pub;
@@ -3425,6 +3995,47 @@ int core_init(ShimState *s) {
         ml_log("ctx_v6_migrated", c->mod_count);
     }
     if (c && (c->magic != CTX_MAGIC || c->version != CTX_VERSION)) {
+        if (c->magic == CTX_MAGIC && c->version == 7u) {
+            V7Ctx *v7 = (V7Ctx *)c;
+            if (v7->mod_count > V7_MAX_MODS || v7->page_count > V7_MAX_PAGES || v7->folder_count > MAX_FOLDERS) {
+                ml_log("core_refuse", v7->version);
+                return -1;
+            }
+            Ctx *nc = (Ctx *)ml_mmap_rwx(CTX_BYTES);
+            if (!nc) return -2;
+            ml_memset(nc, 0, sizeof(*nc));
+            nc->magic = CTX_MAGIC;
+            nc->version = CTX_VERSION;
+            nc->mod_count = v7->mod_count;
+            nc->page_count = v7->page_count;
+            nc->vtable_ready = v7->vtable_ready;
+            nc->sub_mod = -1;
+            nc->orig_root = v7->orig_root;
+            nc->orig_tab5 = v7->orig_tab5;
+            nc->last_menu = v7->last_menu;
+            ml_memcpy(nc->vtable, v7->vtable, sizeof(nc->vtable));
+            ml_memcpy(nc->root_children, v7->root_children, sizeof(nc->root_children));
+            ml_memcpy(nc->mods, v7->mods, v7->mod_count * sizeof(Mod));
+            nc->folder_count = v7->folder_count;
+            ml_memcpy(nc->folder_names, v7->folder_names, sizeof(nc->folder_names));
+            nc->original_children = v7->original_children;
+            nc->original_child_count = v7->original_child_count;
+            nc->oril_checked = v7->oril_checked;
+            nc->oril_ok = v7->oril_ok;
+            nc->fsys_synced = v7->fsys_synced;
+            nc->oril_b8 = v7->oril_b8;
+            nc->oril_bc = v7->oril_bc;
+            nc->oril_aux48 = v7->oril_aux48;
+            rebuild_view(nc);
+            build_tree(nc);
+            nc->tab_node.parent = nc->orig_root;
+            if (nc->orig_root && nc->orig_root->children == v7->root_children) {
+                nc->root_children[6] = &nc->tab_node;
+                nc->orig_root->children = nc->root_children;
+            }
+            c = nc;
+            ml_log("ctx_v7_migrated", nc->mod_count);
+        } else
 #if !defined(MLV2_TARGET_ILCE6400A) && !defined(MLV2_TARGET_A6100) && !defined(MLV2_TARGET_A7C) && \
     !defined(MLV2_TARGET_A7C_203) && !defined(MLV2_TARGET_ILCE7M3) && !defined(MLV2_TARGET_ILCE7RM3A) && \
     !defined(MLV2_TARGET_ZVE10) && !defined(MLV2_TARGET_ILCE7RM4A)

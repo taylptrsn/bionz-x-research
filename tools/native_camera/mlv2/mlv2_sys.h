@@ -130,8 +130,8 @@ static inline void ml_log_to(const char *path, int flags, const char *msg, uint3
     if (fd < 0) return;
     /* Append-mode logs are size-capped by real file size (truncating callers keep their flags):
      * mod_loader.log otherwise grows without bound on the shared tmpfs. */
-    if ((flags & 0x400) && ml_sc3(19 /* lseek */, fd, 0, 2 /* SEEK_END */) >= 65536) {
-        static const char note[] = "[log] truncated at 64 KiB\n";
+    if ((flags & 0x400) && ml_sc3(19 /* lseek */, fd, 0, 2 /* SEEK_END */) >= 16384) {
+        static const char note[] = "[log] truncated at 16 KiB\n";
         ml_close(fd);
         fd = ml_open(path, ML_O_WR_CREAT_TRUNC);
         if (fd < 0) return;

@@ -79,23 +79,49 @@ PATCH = {'set_root': JUMP + struct.pack('<I', entries[0]) + b'\x00\xbf' * 4,
          'open_item': JUMP + struct.pack('<I', entries[2]) + L.FW203_HOOKS['open_item']['original'][8:]}
 
 
-def maps_text():
-    return (
+FSYS_BASE = 0x20000000
+FSYS_FILE = (LIB / 'libInfraFsys.so').read_bytes()
+FSYS_PROLOGUES = {
+    0x0001e57c: 6,
+    0x00019088: 6,
+    0x0001988c: 6,
+    0x00018fc0: 8,
+    0x00019e88: 6,
+    0x0001a074: 6,
+}
+
+
+def maps_text(with_fsys=False):
+    s = (
         f'{OB:08x}-{OB + 0x1494000:08x} r-xp 00000000 fc:0f 2111       /usr/lib/libObj.so\n'
         f'{VB:08x}-{VB + 0xAE6000:08x} r-xp 00000000 fc:0f 2255       /usr/lib/viewUnified2.so\n'
-    ).encode()
+        f'{TARGETS:08x}-{TARGETS + 0x1000:08x} r-xp 00000000 fc:0f 2999       /tmp/targets\n'
+    )
+    if with_fsys:
+        s += f'{FSYS_BASE:08x}-{FSYS_BASE + 0x20000:08x} r-xp 00000000 fc:0f 3111       /usr/lib/libInfraFsys.so\n'
+    return s.encode()
 
 
 class Cam:
-    def __init__(self, files, core=CORE):
-        self.files = {'/tmp_bt/mlv2/core.bin': core, '/tmp_bt/mlv2/sd-managed': b'',
-                      '/proc/self/maps': maps_text()}
+    def __init__(self, files, core=CORE, sd_files=None, managed=True):
+        self.files = {'/tmp_bt/mlv2/core.bin': core,
+                      '/proc/self/maps': maps_text(with_fsys=sd_files is not None)}
+        if managed:
+            self.files['/tmp_bt/mlv2/sd-managed'] = b''
         self.files.update(files)
+        self.sd_files = sd_files or {}
+        self.sd_fds, self.sd_nfd = {}, 10
+        self.sd_find_list, self.sd_find_idx = [], 0
+        self.fsys_paths, self.fsys_seeks = [], []
         self.events, self.native_refresh, self.stubbed = [], 0, []
         self.fds, self.nfd, self.mm, self.maps = {}, 3, MMAP0, []
         self.texts, self.modes, self.entries_hit = [], [], []
         self.mod_entries = {}
         m = self.m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
+        if sd_files is not None:
+            m.mem_map(FSYS_BASE, 0x20000, uc.UC_PROT_READ | uc.UC_PROT_EXEC)
+            for off, sz in FSYS_PROLOGUES.items():
+                m.mem_write(FSYS_BASE + off, FSYS_FILE[off:off + sz])
         view = bytearray(VIEW_FILE[:RX_FILESZ])
         for name, at in (('set_root', SR), ('refresh', RF), ('open_item', OI)):
             assert view[at:at + len(PATCH[name])] == L.FW203_HOOKS[name]['original'][:len(PATCH[name])]
@@ -167,6 +193,73 @@ class Cam:
         elif pc == OB + EV_PUSH:
             self.events.append(('push', m.reg_read(A.UC_ARM_REG_R0), m.reg_read(A.UC_ARM_REG_R1), m.reg_read(A.UC_ARM_REG_R2)))
             self.ret(1)
+        elif self.sd_files is not None and pc in (FSYS_BASE + o for o in FSYS_PROLOGUES):
+            off = pc - FSYS_BASE
+            if off == 0x0001e57c:  # Fsys_Open(path, &handle, flags)
+                p = self.cstr(m.reg_read(A.UC_ARM_REG_R0))
+                self.fsys_paths.append(p)
+                hp = m.reg_read(A.UC_ARM_REG_R1)
+                if p in self.sd_files:
+                    h = self.sd_nfd
+                    self.sd_nfd += 1
+                    self.sd_fds[h] = [p, 0]
+                    m.mem_write(hp, struct.pack('<I', h))
+                    self.ret(0)
+                else:
+                    self.ret(2)
+            elif off == 0x00019088:  # Fsys_Read(handle, buf, len)
+                h, bp, ln = m.reg_read(A.UC_ARM_REG_R0), m.reg_read(A.UC_ARM_REG_R1), m.reg_read(A.UC_ARM_REG_R2)
+                f = self.sd_fds.get(h)
+                data = self.sd_files.get(f[0], b'')[f[1]:f[1] + ln] if f else b''
+                if data:
+                    m.mem_write(bp, data)
+                if f:
+                    f[1] += len(data)
+                self.ret(len(data))
+            elif off == 0x0001988c:  # Fsys_Seek(handle, int64_t off in (r2,r3), [sp+0]=whence, [sp+4]=new_pos)
+                h = m.reg_read(A.UC_ARM_REG_R0)
+                lo, hi = m.reg_read(A.UC_ARM_REG_R2), m.reg_read(A.UC_ARM_REG_R3)
+                sp = m.reg_read(A.UC_ARM_REG_SP)
+                whence, new_pos = struct.unpack('<II', m.mem_read(sp, 8))
+                self.fsys_seeks.append((lo, hi, whence, new_pos))
+                f = self.sd_fds.get(h)
+                if f and whence == 0 and hi == 0:
+                    f[1] = lo
+                    if new_pos:
+                        m.mem_write(new_pos, struct.pack('<Q', lo))
+                    self.ret(0)
+                else:
+                    self.ret(0x80000030)
+            elif off == 0x00018fc0:  # Fsys_Close(handle)
+                self.sd_fds.pop(m.reg_read(A.UC_ARM_REG_R0), None)
+                self.ret(0)
+            elif off == 0x00019e88:  # Fsys_FindFirst(pat, attr, fi)
+                pat = self.cstr(m.reg_read(A.UC_ARM_REG_R0))
+                self.fsys_paths.append(pat)
+                fi = m.reg_read(A.UC_ARM_REG_R2)
+                if pat.endswith('/*'):
+                    pfx = pat[:-1]
+                    self.sd_find_list = sorted(k[len(pfx):] for k in self.sd_files if k.startswith(pfx) and '/' not in k[len(pfx):])
+                    self.sd_find_idx = 0
+                    if self.sd_find_list:
+                        nm = self.sd_find_list[0].encode() + b'\0'
+                        m.mem_write(NODES + 0xF000, nm)
+                        m.mem_write(fi, struct.pack('<I', NODES + 0xF000))
+                        self.ret(0)
+                    else:
+                        self.ret(2)
+                else:
+                    self.ret(2)
+            elif off == 0x0001a074:  # Fsys_FindNext(fi)
+                fi = m.reg_read(A.UC_ARM_REG_R0)
+                self.sd_find_idx += 1
+                if self.sd_find_idx < len(self.sd_find_list):
+                    nm = self.sd_find_list[self.sd_find_idx].encode() + b'\0'
+                    m.mem_write(NODES + 0xF000, nm)
+                    m.mem_write(fi, struct.pack('<I', NODES + 0xF000))
+                    self.ret(0)
+                else:
+                    self.ret(1)
         elif pc in self.resume:
             self.resume[pc](self.regs())
         else:
@@ -479,6 +572,70 @@ check(cam4.u32(sbase + TSYMS['t_counter']) == 0x1101 and bytes(cam4.m.mem_read(T
 cam4.texts.clear()
 cam4.call(VB + OI, MENU, cam4.leaf(0))
 check(any(t == 'Mods' for o, t in cam4.texts if o == TITLE) and cam4.native_refresh == 2, 'Back returns to the Mods list')
+
+# --- 5. BUS1 v3 & UI01 v2 ABI + split modal_owner / capture_owner CAS locks + REQUIRES_ACK ---
+st_ptr = cam4.u32(TB + 0x2800)
+ui_magic, ui_api = cam4.u32(st_ptr + 44), cam4.u32(st_ptr + 48)
+bus_magic, bus_api = cam4.u32(st_ptr + 52), cam4.u32(st_ptr + 56)
+check(ui_magic == 0x31304955 and cam4.u32(ui_api + 4) == 2, f'UI01 v2 published (ver={cam4.u32(ui_api + 4)})')
+bus_ver, bus_caps = cam4.u32(bus_api + 4), cam4.u32(bus_api + 8)
+check(bus_magic == 0x31535542 and bus_ver == 3 and (bus_caps & (1 << 7)),
+      f'BUS1 v3 published with RAW_INPUT cap (ver={bus_ver}, caps={bus_caps:#x})')
+# Append-only v3 slots after u32[4] + 20 fptrs (96 B):
+# +96 raw_input_sub, +100 raw_input_unsub, +104 bkup_set, +108 bkup_clr,
+# +112 modal_try, +116 modal_rel, +120 modal_get, +124 cap_try, +128 cap_rel, +132 cap_get,
+# +136 query_panel_dev, +140 query_classic_disp, +144 query_fn_menu
+fn_modal_try = cam4.u32(bus_api + 112)
+fn_modal_rel = cam4.u32(bus_api + 116)
+fn_modal_get = cam4.u32(bus_api + 120)
+fn_cap_try = cam4.u32(bus_api + 124)
+fn_cap_rel = cam4.u32(bus_api + 128)
+fn_cap_get = cam4.u32(bus_api + 132)
+check(cam4.call(fn_modal_try, 0x1111) == 1 and cam4.call(fn_modal_try, 0x2222) == 0,
+      'modal_owner CAS lock exclusive')
+check(cam4.call(fn_cap_try, 0x2222) == 1 and cam4.call(fn_modal_get) == 0x1111 and cam4.call(fn_cap_get) == 0x2222,
+      'modal_owner and capture_owner hold independent simultaneous owners')
+check(cam4.call(fn_modal_rel, 0x2222) == 0 and cam4.call(fn_modal_rel, 0x1111) == 1 and cam4.call(fn_modal_get) == 0,
+      'modal_owner release enforces owner token')
+check(cam4.call(fn_cap_rel, 0x2222) == 1 and cam4.call(fn_cap_get) == 0,
+      'capture_owner release clears cleanly')
+
+# REQUIRES_ACK (flag bit 9 = 512) blocks AUTO_ON (flag bit 3 = 8) unless mods.cfg enables it.
+ack_mod = bytearray(TESTMOD)
+hdr_flags = struct.unpack_from('<I', ack_mod, 8)[0]
+struct.pack_into('<I', ack_mod, 8, hdr_flags | 8 | 512)
+cam5 = Cam({'/tmp_bt/mods/AckTest.mod': bytes(ack_mod)})
+cam5.call(VB + SR_FN, MENU, cam5.root)
+check('auto_on' not in cam5.log() and 'mod_on' not in cam5.log(), 'REQUIRES_ACK blocks AUTO_ON without mods.cfg')
+cam6 = Cam({'/tmp_bt/mods/AckTest.mod': bytes(ack_mod), '/tmp_bt/mlv2/mods.cfg': b'# allow\nAckTest.mod=1\n'})
+cam6.call(VB + SR_FN, MENU, cam6.root)
+check('mod_on' in cam6.log(), 'mods.cfg Name=1 enables REQUIRES_ACK mod')
+
+# --- 6. Zero-copy Fsys_Read/Fsys_Seek SD streaming, override precedence, MODS.CFG, MLV2.OFF & Family-B A: guard ---
+sd_only = Cam({}, sd_files={'B:/MODS/SDMOD.MOD': TESTMOD}, managed=False)
+sd_only.call(VB + SR_FN, MENU, sd_only.root)
+check(not any(p.startswith('A:') for p in sd_only.fsys_paths), 'Family-B scan never probes A:')
+check(not any(k.startswith('/tmp_bt/mods/') and k.lower().endswith('.mod') for k in sd_only.files),
+      'zero-copy SD scan writes 0 .mod files to /tmp_bt/mods/')
+check('fsys_zc_scan 00000001' in sd_only.log(), 'zero-copy SD scan discovered B:/MODS/SDMOD.MOD')
+sd_only.call(VB + OI, MENU, sd_only.leaf(0))
+check(bytes(sd_only.m.mem_read(TARGETS + 0x100, 12)) != ORIG12 and 'mod_on' in sd_only.log(),
+      'zero-copy SD mod loaded, hooked, and ran on()')
+check(sd_only.fsys_seeks and all(hi == 0 and w == 0 and np == 0 for _, hi, w, np in sd_only.fsys_seeks),
+      'Fsys_Seek called with verified int64 ABI (r3=0, whence=0, new_pos=0)')
+
+ovr = Cam({'/tmp_bt/mods/sdmod.mod': bytes(ack_mod)}, sd_files={'B:/MODS/SDMOD.MOD': TESTMOD}, managed=False)
+ovr.call(VB + SR_FN, MENU, ovr.root)
+check('fsys_zc_scan 00000000' in ovr.log(), 'volatile /tmp_bt/mods/sdmod.mod overrides B:/MODS/SDMOD.MOD (eq_ci)')
+
+sd_cfg = Cam({}, sd_files={'B:/MODS/ACKSD.MOD': bytes(ack_mod), 'B:/MODS/MODS.CFG': b'ACKSD.MOD=1\n'}, managed=False)
+sd_cfg.call(VB + SR_FN, MENU, sd_cfg.root)
+check('mod_on' in sd_cfg.log(), 'B:/MODS/MODS.CFG enables REQUIRES_ACK mod without /tmp_bt/mlv2/mods.cfg')
+
+sd_off = Cam({}, sd_files={'B:/MLV2.OFF': b'', 'B:/MODS/SDMOD.MOD': TESTMOD}, managed=False)
+sd_off.call(VB + SR_FN, MENU, sd_off.root)
+check('fsys_mlv2_off' in sd_off.log() and 'fsys_zc_scan' not in sd_off.log(),
+      'B:/MLV2.OFF suppresses SD mod scanning')
 
 print('core log:', cam.log().replace('\n', ' | '))
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
