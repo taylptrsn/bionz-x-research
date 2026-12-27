@@ -407,6 +407,7 @@ typedef struct {
     uint32_t crash_stack_va;
     int32_t  crash_kmsg_fd;
     uint32_t crash_saved_sa[4][5];
+    uint32_t shot_buf_last_ms;
 } PrismLinkState;
 
 _Static_assert(__builtin_offsetof(PrismLinkState, tgt_idx) == PL_OFF_TGT_IDX, "tgt_idx off");

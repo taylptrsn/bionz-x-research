@@ -54,6 +54,7 @@
 #define MLV2_BUS_CAP_RENDER (1u << 1)
 #define MLV2_BUS_CAP_PPF    (1u << 2)
 #define MLV2_BUS_CAP_VIEW   (1u << 4)
+#define MLV2_RENDER_BEFORE  0u
 #define MLV2_RENDER_AFTER   1u
 #define MLV2_EVT_PASS       0
 #define MLV2_EVT_SWALLOW    1
@@ -74,7 +75,8 @@
 #define ES_KEY_RIGHT_REL    0x15010071u
 #define ES_KEY_LEFT_PRESS   0x15010082u
 #define ES_KEY_LEFT_REL     0x15010081u
-#define ES_KEY_PLAYBACK     0x150100E2u
+#define ES_KEY_PLAYBACK     0x150100D2u
+#define ES_KEY_FN_PRESS     0x15010102u
 #define ES_KEY_MENU_EVENT   0x150100F2u
 #define ES_KEY_DIAL_CW      0x1507003Au
 #define ES_KEY_DIAL_CCW     0x1507003Bu
@@ -618,8 +620,16 @@ static void write_log(const char *tag, uint32_t tv, uint32_t err, uint32_t activ
     long fd = sc3(5 /* open */, (long)"/tmp_bt/mods/eshutter_speed.log",
                   01 | 0100 | 02000 /* O_WRONLY | O_CREAT | O_APPEND */, 0644);
     if (fd >= 0) {
-        sc3(4 /* write */, fd, (long)buf, (long)(p - buf));
-        sc3(6 /* close */, fd, 0, 0);
+        long sz = sc3(19 /* lseek */, fd, 0, 2 /* SEEK_END */);
+        if (sz >= 8192) {
+            sc3(6 /* close */, fd, 0, 0);
+            fd = sc3(5 /* open */, (long)"/tmp_bt/mods/eshutter_speed.log",
+                     01 | 0100 | 01000 /* O_WRONLY | O_CREAT | O_TRUNC */, 0644);
+        }
+        if (fd >= 0) {
+            sc3(4 /* write */, fd, (long)buf, (long)(p - buf));
+            sc3(6 /* close */, fd, 0, 0);
+        }
     }
 }
 
@@ -1202,7 +1212,7 @@ static void es_bus_render_cb(void *cmd, const void *records, int count, uint8_t 
     (void)records;
     (void)count;
     (void)user;
-    if (phase != MLV2_RENDER_AFTER) return;
+    if (phase != MLV2_RENDER_BEFORE) return;
     volatile struct es_state *st = ST;
     if (!st->active || (!st->var_enabled && !st->hud_was_drawn)) return;
     es_render_hud_all(st);
@@ -1316,8 +1326,9 @@ static int es_hybrid_step(
         st->low_ticks = 0u;
         return -1;
     }
-    /* Do not auto-revert Silent=On while Variable Shutter is active in Stills mode */
-    if (!st->hybrid_owns_silent || st->var_enabled) {
+    /* Allow hybrid_owns_silent to revert when dialing BULB even if var_enabled == 1. */
+    int is_bulb = (ss_valid && ss_num == 0xFFFFu);
+    if (!st->hybrid_owns_silent || (st->var_enabled && !is_bulb)) {
         st->low_ticks = 0u;
         return 0;
     }
@@ -2533,15 +2544,15 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
                 st->swallow_enter_rel = 1u;
                 return MLV2_EVT_SWALLOW;
             }
-            if (event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK) {
+            if (event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK || event_id == ES_KEY_FN_PRESS) {
                 st->scan_req = 0u;
                 st->down_press_ms = 0u;
                 st->up_press_ms = 0u;
                 return MLV2_EVT_PASS;
             }
         }
-        /* Unconditionally clear hold timers on REL or MENU/PLAYBACK. */
-        if (event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK) {
+        /* Unconditionally clear hold timers on REL or MENU/PLAYBACK/Fn. */
+        if (event_id == ES_KEY_MENU_EVENT || event_id == ES_KEY_PLAYBACK || event_id == ES_KEY_FN_PRESS) {
             st->down_press_ms = 0u;
             st->up_press_ms = 0u;
             return MLV2_EVT_PASS;
@@ -2603,7 +2614,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         st->hud_dirty = 1u;
         return MLV2_EVT_PASS;
     }
-    if (event_id == ES_KEY_PLAYBACK) {
+    if (event_id == ES_KEY_PLAYBACK || event_id == ES_KEY_FN_PRESS) {
         st->var_armed = 0u;
         st->skip_first_menu = 0u;
         st->down_press_ms = 0u;
@@ -2728,11 +2739,11 @@ int es_on(void) {
 
     es_bus_api_t *bus = es_discover_runtime(st);
     if (bus && st->bus_ev_handle <= 0 && (bus->caps & MLV2_BUS_CAP_EV)) {
-        int h = bus->ev_subscribe(ES_BUS_OWNER, -100, es_bus_ev_cb, (void *)0);
+        int h = bus->ev_subscribe(ES_BUS_OWNER, -20, es_bus_ev_cb, (void *)0);
         if (h > 0) st->bus_ev_handle = h;
     }
     if (bus && st->bus_render_handle <= 0 && (bus->caps & MLV2_BUS_CAP_RENDER) && bus->render_subscribe) {
-        int rh = bus->render_subscribe(ES_BUS_OWNER, MLV2_RENDER_AFTER, 10, es_bus_render_cb, (void *)0);
+        int rh = bus->render_subscribe(ES_BUS_OWNER, MLV2_RENDER_BEFORE, 10, es_bus_render_cb, (void *)0);
         if (rh > 0) st->bus_render_handle = rh;
     }
     if (bus && st->bus_ppf_handle <= 0 && (bus->caps & MLV2_BUS_CAP_PPF) && bus->ppf_subscribe) {

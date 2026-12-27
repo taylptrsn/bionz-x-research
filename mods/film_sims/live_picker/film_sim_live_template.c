@@ -69,8 +69,8 @@ int raise(int sig) {
  * app-level (`0x15xxxxxx`) id exclusive to the exit window. Playback entry must keep the look
  * applied, so it disarms without a stock restore; the return re-applies the look. The Mode Dial
  * has no emulator input surface (E9276), so no id exists for it. */
-#define KEY_PLAYBACK        0x150100E2u
-#define KEY_PLAYBACK_REL    0x150100E1u
+#define KEY_PLAYBACK        0x150100D2u
+#define KEY_PLAYBACK_REL    0x150100D1u
 #define KEY_PLAYBACK_RETURN 0x150702A2u
 #define KEY_S1_PRESS        0x15010022u
 #define KEY_S2_PRESS        0x15010032u
@@ -3851,7 +3851,7 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
             return (px >= 64 && px <= 572 && py >= 184 && py <= 290) ? 1u : 0u;
         }
         if (s->remote_ctrl != 0u || TEST_ACTIVE(ext) != 0u) return 0u;
-        if (py >= 420 && py <= 479) return 1u;
+        if (px >= 0 && px <= badge_hit_x && py >= 426 && py <= 479) return 1u;
         return 0u;
     }
 
@@ -3874,7 +3874,7 @@ uint32_t live_touch_dispatch(uint32_t kind, int32_t px, int32_t py, int32_t rx, 
     int32_t dy = ry - py;
     if (s->armed == 0u) {
         if ((px >= 0 && px <= badge_hit_x && py >= 426 && py <= 479) ||
-            (py >= 420 && dy <= -32)) {
+            (py >= 426 && dy <= -32)) {
             s->armed = LIVE_ARMED;
             s->menu_hidden = 0u;
             s->skip_first_menu = 0u;

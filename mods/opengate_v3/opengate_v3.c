@@ -190,8 +190,16 @@ static void log_line(lbuf_t *l) {
     long fd = sc3(5 /* open */, (long)"/tmp_bt/mods/opengate_v3.log",
                   01 | 0100 | 02000 /* O_WRONLY|O_CREAT|O_APPEND */, 0644);
     if (fd >= 0) {
-        sc3(4 /* write */, fd, (long)l->b, (long)l->n);
-        sc3(6 /* close */, fd, 0, 0);
+        long sz = sc3(19 /* lseek */, fd, 0, 2 /* SEEK_END */);
+        if (sz >= 8192) {
+            sc3(6 /* close */, fd, 0, 0);
+            fd = sc3(5 /* open */, (long)"/tmp_bt/mods/opengate_v3.log",
+                     01 | 0100 | 01000 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+        }
+        if (fd >= 0) {
+            sc3(4 /* write */, fd, (long)l->b, (long)l->n);
+            sc3(6 /* close */, fd, 0, 0);
+        }
     }
 }
 

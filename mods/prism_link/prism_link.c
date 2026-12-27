@@ -1294,7 +1294,8 @@ static int pl_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, voi
     if (event_id == PL_KEY_POWER_OFF) {
         __atomic_store_n(&st->suspending, 1u, __ATOMIC_RELEASE);
         flight_push(st, PL_FLT_POWER_OFF, event_id, notify);
-    } else if (__atomic_load_n(&st->suspending, __ATOMIC_RELAXED) &&
+    } else if (event_id != MLV2_UI_DRAIN_EVENT &&
+               __atomic_load_n(&st->suspending, __ATOMIC_RELAXED) &&
                __atomic_exchange_n(&st->suspending, 0u, __ATOMIC_ACQ_REL) != 0u) {
         flight_push(st, PL_FLT_WAKE, event_id, 0u);
     }
@@ -2007,6 +2008,7 @@ static void cmd_shot(PrismLinkState *st, uint32_t mode) {
         if (!st->shot_buf_va) { pl_res(st, PL_RC_ERR_IO, "shot_mmap"); return; }
         st->shot_buf_cap = need_cap;
     }
+    st->shot_buf_last_ms = read_uptime_ms();
     st->shot_ram = mode;
     st->shot_w = st->osd_va ? st->osd_w : 0u;
     st->shot_h = st->osd_va ? st->osd_h : 0u;
@@ -2221,6 +2223,7 @@ uint32_t pl_ptp_get_desc_c(uint8_t **out_ptr, uint32_t max_buf_len) {
     st->ptp_io_hits++;
     if (chan == PL_CH_SHOT_BUF) {
         __atomic_fetch_add(&st->ptp_shot_readers, 1u, __ATOMIC_ACQ_REL);
+        st->shot_buf_last_ms = read_uptime_ms();
         uint32_t va = st->shot_buf_va;
         uint32_t sb = st->shot_bytes;
         if (__atomic_load_n(&st->shot_ready, __ATOMIC_ACQUIRE) && va && sb) {
@@ -2967,6 +2970,15 @@ static void pl_helper_tick(PrismLinkState *st) {
     }
     if (!st->boot_guard_done) {
         pl_boot_guard_step(st);
+    }
+    if (st->shot_buf_va && __atomic_load_n(&st->shot_state, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&st->ptp_shot_readers, __ATOMIC_ACQUIRE) == 0u &&
+        st->shot_buf_last_ms && now_tick && (now_tick - st->shot_buf_last_ms >= 10000u)) {
+        __atomic_store_n(&st->shot_ready, 0u, __ATOMIC_RELEASE);
+        ml_munmap(st->shot_buf_va, st->shot_buf_cap);
+        st->shot_buf_va = 0u;
+        st->shot_buf_cap = 0u;
+        st->shot_buf_last_ms = 0u;
     }
     if (__atomic_load_n(&st->shot_state, __ATOMIC_ACQUIRE) == 2u) {
         flush_shot(st);
