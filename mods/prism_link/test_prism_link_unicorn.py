@@ -454,9 +454,13 @@ class PrismLinkUnicorn:
                     del d[k]
             return 1
 
-        # MlBusApi (v1 = 22 words, v2 = 24 words)
+        # MlBusApi (v1 = 22 words, v2 = 24 words); BUS1 is append-only, so v3 keeps the same
+        # v2 field offsets and adds v3 function pointers/caps after them.
+        caps = 0x3F
+        if self.bus_ver >= 3:
+            caps |= (1 << 6) | (1 << 7)  # v2 UI_DISPATCH + v3 RAW_INPUT, matches core 0xFF
         words = [
-            0x31535542, self.bus_ver, 0x3F, 0,
+            0x31535542, self.bus_ver, caps, 0,
             self._alloc_stub(ev_sub),
             self._alloc_stub(ev_unsub),
             self._alloc_stub(push_ev),
@@ -1982,6 +1986,70 @@ class TestPrismLinkUnicorn(unittest.TestCase):
         h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
         h.call(h.sym("pl_off"), 0)
         self.assertNotIn("/tmp_bt/prism/crash.txt", h.files)
+
+    def test_bus1_v3_forward_compat_ui_drain_status_and_commands(self) -> None:
+        """BUS1 v3 (CTX_VERSION 8, append-only over v2): PrismLink built against the v2
+        layout still discovers ui_drain at its v2 offset, runs UI commands through it,
+        and reports status/command table unchanged."""
+        expected_cmds = [
+            "status", "selftest", "maps", "peek", "phys-peek", "read", "truncate", "dump",
+            "shot", "breadcrumbs", "hud", "events", "keypad", "debugger", "usb",
+            "mods", "mod-on", "mod-off", "mod-set", "reload", "unload-all", "prepare-off",
+            "emit", "tap", "widget", "ui-ping", "flight", "crash-guard",
+        ]
+        h = PrismLinkUnicorn(0x40000000, tgt_idx=0, bus_ver=3, ev_tid=157)
+        hdr = struct.unpack("<4I", h.uc.mem_read(h.bus_va, 16))
+        self.assertEqual(hdr[0], 0x31535542)  # "BUS1"
+        self.assertEqual(hdr[1], 3)
+        self.assertEqual(hdr[2], 0xFF)  # v2 UI_DISPATCH + v3 RAW_INPUT capabilities
+
+        h.call(h.sym("pl_on"), 1)
+        st = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st["body"], "ilce_7c_203")
+        self.assertEqual(st["ver"], 2)
+        self.assertTrue(st["ml_ctrl_en"])
+        self.assertEqual(len(h.ui_drains), 1)  # registered from the unchanged v2 slot
+        self.assertEqual(st["cmds"], expected_cmds)
+        self.assertIn("SUMMARY 6/6", h.files["/tmp_bt/prism/selftest.txt"].decode())
+
+        _owner, drain_cb, drain_user = next(iter(h.ui_drains.values()))
+
+        # Directly enqueue PL_UI_PING and drain through the callback registered from the
+        # unchanged v2 MlBusApi slot (v3 appends after it).
+        q_idx = h.read_u32(h.bss + 80) & 7
+        q_off = h.bss + 88 + q_idx * 64
+        h.uc.mem_write(q_off, struct.pack("<IIIII", 15, 0, 0, 0, 7))  # PL_UI_PING, seq=7
+        h.uc.mem_write(h.bss + 80, struct.pack("<I", h.read_u32(h.bss + 80) + 1))
+        h.call(drain_cb, drain_user)
+        self.assertIn("7 OK ui_pong", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertEqual(h.read_u32(h.bss + 84), h.read_u32(h.bss + 80))
+
+        # Commands via the @end cmd file queue, signal the v3 drain sentinel via push_event,
+        # and run on ui-drain with results/status intact.
+        h.files["/tmp_bt/prism/cmd"] = b"@1 ui-ping\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("1 OK ui_pong", h.files["/tmp_bt/prism/results.txt"].decode())
+        self.assertIn((0x150FFF01, 4, 3), h.pushed_events)
+
+        h.files["/tmp_bt/prism/cmd"] = b"@2 mods\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("2 OK mods", h.files["/tmp_bt/prism/results.txt"].decode())
+        mods = json.loads(h.files["/tmp_bt/prism/mods.json"].decode())["mods"]
+        self.assertEqual([m["name"] for m in mods],
+                         ["Prism Link (Dev)", "FilmSims.mod", "Touch.mod"])
+
+        # Status and command table survive v3 ui_drain activity unchanged.
+        h.files["/tmp_bt/prism/cmd"] = b"@3 status\n@end\n"
+        h.call(h.sym("pl_test_tick"))
+        self.assertIn("3 OK status", h.files["/tmp_bt/prism/results.txt"].decode())
+        st2 = json.loads(h.files["/tmp_bt/prism/status.json"].decode())
+        self.assertEqual(st2["cmds"], expected_cmds)
+        self.assertEqual(st2["body"], "ilce_7c_203")
+        self.assertTrue(st2["ml_ctrl_en"])
+
+        h.uc.mem_write(h.bss + PL_OFF_THREAD_ALIVE, struct.pack("<I", 0))
+        h.call(h.sym("pl_off"), 0)
+        self.assertEqual(h.ui_drains, {})
 
 
 if __name__ == "__main__":

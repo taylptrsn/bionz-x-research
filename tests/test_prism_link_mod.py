@@ -137,6 +137,41 @@ class TestPrismLinkModPackaging(unittest.TestCase):
                     self.assertEqual(lib, "libInfraRemote.so")
                     self.assertEqual(orig, blob[loff : loff + psz], f"tgt={idx} off={loff:#x}")
 
+    def test_bus1_core_gate_accepts_cinehud_and_prismlink(self) -> None:
+        from tools.research.camlink.gates import check_core_gate, core_capability, prepare_mod_bytes
+
+        # Hermetic BUS1 core payload: satisfies TGT1, aux, EXC1, and BUS1 v2 markers.
+        core_bytes = b"oril_id\x00tgt_aux_nomatch\x00EXC1\x00BUS1\x00bus_upgrade\x00"
+        caps = core_capability(core_bytes)
+        self.assertTrue(caps["present"])
+        self.assertTrue(caps["tgt1"])
+        self.assertTrue(caps["aux"])
+        self.assertTrue(caps["bus"])
+        self.assertTrue(caps["bus_v2"])
+
+        # CineHUD.mod: no trailer requirements, no AUTO_ON flag; strict ALIGN(8) passes.
+        cinehud = PROJECT_ROOT / "mods" / "ilce_7c_203" / "CineHUD.mod"
+        ch_bytes, ch_info = prepare_mod_bytes(cinehud, auto_on=False, strict_align8=True)
+        self.assertEqual(ch_bytes, cinehud.read_bytes())
+        self.assertTrue(ch_info.code_aligned_8)
+        self.assertFalse(ch_info.auto_on)
+        self.assertEqual(
+            check_core_gate(cinehud, core_bytes, target="a7c_203", strict_align8=True),
+            caps,
+        )
+
+        # PrismLink.mod: TGT1 + aux + BUS1 trailer requirements, AUTO_ON added at stage time.
+        prismlink = PROJECT_ROOT / "mods" / "ilce_7c_203" / "PrismLink.mod"
+        pl_bytes, pl_info = prepare_mod_bytes(prismlink, auto_on=True, strict_align8=True)
+        self.assertGreater(len(pl_bytes), 68)
+        self.assertTrue(pl_info.code_aligned_8)
+        self.assertTrue(pl_info.auto_on)
+        self.assertEqual(struct.unpack_from("<I", pl_bytes, 8)[0] & 8, 8)
+        self.assertEqual(
+            check_core_gate(prismlink, core_bytes, target="a7c_203", strict_align8=True),
+            caps,
+        )
+
 
 class TestPrismLinkHostCliHelpers(unittest.TestCase):
     def setUp(self) -> None:
