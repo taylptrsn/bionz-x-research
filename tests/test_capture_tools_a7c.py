@@ -100,6 +100,7 @@ class TestCaptureToolsA7CFormat(unittest.TestCase):
         mod, _, on_off, off_off, smnu = _parse_header(raw)
         self.assertEqual(mod.version, 2)
         self.assertEqual(mod.name, "Capture Tools")
+        self.assertEqual(mod.flags & 4, 0, "CaptureTools.mod must not emit empty RLC1 trailer")
         self.assertEqual(mod.bss_size, 84)
         self.assertEqual(len(mod.hooks), 0)
         self.assertTrue(on_off & 1)

@@ -2,10 +2,10 @@
 
 Author / contributor: `taylptrsn`
 
-> **Verification status:** **`ILCE-7C` FW 2.03 offline / Unicorn-verified only.**
-> Not run on a camera. `ILCE-7C` FW 2.03 only (untested on other bodies).
+> **Verification status:** **`ILCE-7C` FW 2.03 physically verified (load, `OFF -> ON -> OFF`, and `FocusBracket` coexistence on volatile `BUS1 v3`, `E2600024`).**
+> Bulb Timer / Intervalometer S2 shutter sequences remain offline / Unicorn-verified only. `ILCE-7C` FW 2.03 only (untested on `ILCE-6400` / other bodies).
 
-SHA-256: `5f8fc7f948e5605303d7a620353bcf9b0e17ad7f6c91633e2f2c88aaaa5022b8`
+SHA-256: `6925e0f7e1440ca20d5cd5f8bcd0d667a5dca301de6ae66f71e9b632218aa93c`
 
 Phase 1 of the unified capture-automation mod (spec PR 3.2): **Bulb Timer**
 and **Intervalometer** in one `.mod` slot, sharing the BUS1 `capture_owner`

@@ -42,6 +42,7 @@ records = [
   "E2600021",
   "E2600022",
   "E2600023",
+  "E2600024",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1101,3 +1102,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile /tmp_bt only): (1) PerfFix.mod (1,128 B, idx=9, mod_fnv 68987eea) passed live ON -> +1.0 s -> OFF on BUS1 v2 (pid=162, monotonic uptime_ms 716690->719530, threads 197->199, zero crashes). (2) Fixed the BUS1 v3 ui_dispatch_orig_tramp+12 SIGILL bug (E2600022, MLV2_FLUSH_CPU_MASK=0x3u leaving cpu:2 stale on freshly mmap'd v3 page) by adding tramp_va to BusHookSlot in tools/native_camera/mlv2/core.c so migrated BUS1 v2 hooks execute their already-flushed old_v2->*_orig_tramp address (test_mlv2_a7c203_unicorn.py RESULT PASS 0). Rebuilt core.bin.busv3 (42,684 B, fnv1a_32=0x174c1b81, sha256 0aaddaca...) upgraded live (2CTX v=8 mc=15, BUS1 v=3 caps=0x1ff), and CineHUD.mod (idx=2, mod_fnv 0869976a) passed all 3 live shot --buf captures (614,416 B PLSH each, OFF_BEFORE -> ON 16:9+White 2px changed_px=8,771 bbox=[0,6,639,442] -> OFF_AFTER, cine_hud.log ch_on 0000000a/ch_off 00000027/ch_on 0000000a/ch_off 00000005, zero crashes). (3) FocusBracket.mod (idx=6, mod_fnv c5e41f29) passed live OFF -> ON -> OFF on BUS1 v3 (mod_count=17, confirming MAX_MODS=32 live, pid=162, uptime_ms=905490, threads=198). (4) CaptureTools.mod (3,880 B, flags=0x24 SMNU|RLC1) was safely rejected by core.c parse_mod() with scan_bad 444f4d53 (zero crash)."
 evidence = ["E2600023"]
+
+[[claim]]
+id = "C2600024"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Fixed CaptureTools.mod scan_bad 444f4d53 rejection (E2600023) on ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3): removed unused --reloc-layout from mods/capture_tools/build_v2_macos.sh so pack_mod_v2 no longer emits an empty RLC1 trailer (nlib=0, nrel=0, rejected by core.c reloc_apply() !nlib). Rebuilt CaptureTools.mod (3,868 B, flags=0x20, sha256 6925e0f7e1440ca20d5cd5f8bcd0d667a5dca301de6ae66f71e9b632218aa93c; test_capture_tools_a7c + test_mod_integrity_ci 16/16 PASS), hot-pushed over PLU0 (984953483 OK reload_queued, idx=1, mod_count=18, inv=False, stale=False), and live-verified OFF -> ON -> +1.0 s -> OFF plus simultaneous Capture Tools (idx=1) + Focus Bracket (idx=7) coexistence on volatile BUS1 v3 (pid=162, monotonic uptime_ms 1430750->1436250, threads 197->199, plu0_errs=0, cmd_drops=0, zero crashes). Live S2 Bulb/Intervalometer shutter sequences remain Unicorn-only."
+evidence = ["E2600024"]

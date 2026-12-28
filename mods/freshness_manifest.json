@@ -257,10 +257,10 @@
     },
     {
       "mod_path": "mods/capture_tools/CaptureTools.mod",
-      "mod_sha256": "5f8fc7f948e5605303d7a620353bcf9b0e17ad7f6c91633e2f2c88aaaa5022b8",
+      "mod_sha256": "6925e0f7e1440ca20d5cd5f8bcd0d667a5dca301de6ae66f71e9b632218aa93c",
       "sources": {
         "mods/capture_tools/capture_tools.c": "c51c9dcb7f8e78032152bd05942e91c5487f78f06f24d62a2075164b5a0e1937",
-        "mods/capture_tools/build_v2_macos.sh": "7412d42a18d130837b6c8b905e170ea7bccb793a02929977b487437b47426d1e",
+        "mods/capture_tools/build_v2_macos.sh": "6da3dede242e927a9ce180167ea9e6550c76f4bb86c64bbfb15711d3813a619c",
         "mods/capture_tools/targets.json": "c873098048b65f8fc7a8a0c85860dbdae5aed615952fafb2265ccb5603ec53b3"
       },
       "rebuild_cmd": "bash mods/capture_tools/build_v2_macos.sh /tmp/capturetools-build"

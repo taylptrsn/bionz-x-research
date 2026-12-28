@@ -49,7 +49,6 @@ fi
   --bss 84 \
   --submenu-bss-off 0 \
   --submenu-cfg ct_cfg_changed \
-  --reloc-layout "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt" \
   --submenu-item 'Mode:0:Off|Bulb Timer|Interval' \
   --submenu-item 'Bulb Time:1:10 s|30 s|1 min|2 min|5 min|10 min' \
   --submenu-item 'Interval:2:1 s|2 s|5 s|10 s|30 s|60 s' \
