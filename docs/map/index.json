@@ -5961,7 +5961,8 @@
         "C2600039",
         "C2600040",
         "C2600041",
-        "C2600042"
+        "C2600042",
+        "C2600043"
       ],
       "inactive_claims": [
         "C18",
@@ -38182,6 +38183,15 @@
         "kind": "claim",
         "id": "C2600042",
         "file": "2600042-a7c-audit-fixes-and-still-dcv-header-proof.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600043": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600043",
+        "file": "2600043-a7c-stills-iq-unified-mod.md",
         "status": "verified-physical"
       }
     ],
@@ -70800,6 +70810,9 @@
       "mods"
     ],
     "2600042-a7c-audit-fixes-and-still-dcv-header-proof.md": [
+      "mods"
+    ],
+    "2600043-a7c-stills-iq-unified-mod.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

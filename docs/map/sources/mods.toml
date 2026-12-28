@@ -61,6 +61,7 @@ records = [
   "E2600040",
   "E2600041",
   "E2600042",
+  "E2600043",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1253,3 +1254,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Follow-up verification audit fixes on ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) Fixed Look Lab detect_defect_pixels_from_dark() quantized MAD==0 false-positive bug by adding a 3-ADU floor (3.0/15871.0) in both apps/isp-studio/crates/bionz-core/src/fusion.rs (9/9 PASS) and tools/research/raw_burst_fusion.py (13/13 PASS). (2) Live-verified physical ILCE-7C FW 2.03 /usr/sabin/dcv_psf_table_still.bin header matches E0679 exactly via StillDetail.mod (2,900 B, sha256 4c2af5b5...): id=IMX157, zone grid (5,4), kernel (11,7), stride 0x640 (1,600), c38=+2644, l37=-668. (3) Fixed AutoIQ.mod sqrt(2) approximation (1.4140625x), added -0.5 EV negative rounding, and added VD-atomic OPD slot double-read (1,796 B, sha256 3b055045...; Unicorn 9/9 PASS across all 3 mods). Open physical pixel proofs: AutoIQ clipped-ARW2 w2 calibration (65535 uncalibrated), Readout14b Silent ARW2 LSB/shadow A/B, and StillDetail SOOC JPEG A/B (0xFFFFC001 returned 0x2009 while 0xD2C1/0xD2C2 stayed 2 in PC Remote)."
 evidence = ["E2600042"]
+
+[[claim]]
+id = "C2600043"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Consolidated the 4 camera-side Tier 1/2 stills IQ controls into mods/stills_iq/StillsIQ.mod / STILLSIQ.MOD (taylptrsn; ILCE-7C FW 2.03 only, 3,396 B, code_bytes=2,768, bss=40, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, zero embedded table, sha256 25e52799..., Unicorn 3/3 PASS) using a single 4 KiB /dev/mem mmap of PA 0x037b1000, single dsb sy, and one clean OFF restore. Live PLU0 (idx=25, pid=162, plu0_errs=0, cmd_drops=0) verified byte-exact phys-peek transitions across all 4 IMX410 sites (0x037b12b6, 0x037b1d60, 0x037b1e46, 0x037b1e4e) and MS_BIND/MNT_DETACH on /usr/sabin/dcv_psf_table_still.bin (sd=00000000 err=00000000 across all 10 stills_iq.log entries). Open after camera power-cycle (0xD2C1/0xD2C2 stayed 2): clipped-ARW2 w2 calibration (65535), Silent ARW2 Readout A/B, and StillDetail SOOC JPEG A/B."
+evidence = ["E2600043"]
