@@ -1,28 +1,26 @@
-# `PerfFix.mod` (UI Responsiveness & 60 fps WidgetSystem)
+# `PerfFix.mod` (v2) — UI Pacing & `SMNU` Presets
 
 Author / contributor: `taylptrsn`
 
-SMOD v2 RAM-only mod (`7/8` `libObj.so` hooks + `WidgetSystem::sys_getInstance`, `RLC1`, `ALIGN(8)`, zero `/dev/mem`).
+> **Target status:** **`ILCE-7C` FW 2.03 only** (physically verified, `E2600029`; untested on `ILCE-6400` / other bodies for v2).
 
-> **Verification status:** `ILCE-6400` FW 2.00 reference layout preserved; **`ILCE-7C` FW 2.03 is offline / Unicorn-verified only** (physical camera test pending).
+RAM-only `SMOD v2` (`RLC1 | SMNU`, `flags=0x24`, `ALIGN(8)`, `AUTO_ON=0`, zero `/dev/mem`) mod that tunes `libObj.so` UI pacing, switches `WidgetSystem` `[ws + 0x480]` to 60 fps frame step (`1 -> 0`, restored verbatim on `OFF`), and logs per-hook counters to `/tmp_bt/mods/perf_fix.log` on `ON`, `CFG`, and `OFF` only (zero hot-path file I/O).
 
-## Targets
+## Submenu (`SMNU`, live-reconfigurable via `pf_cfg_changed`)
 
-| Hook / Symbol | `ILCE-6400` 2.00 (`libObj.so`) | `ILCE-7C` 2.03 (`libObj.so`) |
-| :--- | :--- | :--- |
-| `InputService::SetKeyRepeat` | `+0x003d01d4` | `+0x0011cfd8` (`0x05e34fd8`) |
-| `WidgetCmnAnimate::startAnimate` | `+0x003e7b10` | `+0x00134dc4` (`0x05e4cdc4`) |
-| `WidgetCmnAnimate::initAnimate` | `+0x003e7e42` | `+0x001350f6` (`0x05e4d0f6`) |
-| `GEN_FlexItemMove::requestAnimation` | `+0x0041a5c8` | `+0x0016b628` (`0x05e83628`) |
-| `GEN_GridList::reqScrollTo` (dir) | `+0x003e8576` | `+0x0013582a` (`0x05e4d82a`) |
-| `GEN_GridList::setScrollAreaPos` | `+0x003e8ffc` | `+0x001362b0` (`0x05e4e2b0`) |
-| `GEN_GridList::reqScrollTo` (iib) | `+0x003ea85a` | `+0x00137b0e` (`0x05e4fb0e`) |
-| `WidgetSystem::sys_getInstance` | `+0x005f0d30` | `+0x00617024` (`0x0632f024`) |
-
-All 7 12-byte hook prologues on `ILCE-7C` FW 2.03 match `ILCE-6400` byte-for-byte.
+| Index | Label | Options (default first) | Behavior |
+| :---: | :--- | :--- | :--- |
+| `0` | `Profile` | `Crisp (Default)` \| `Snappy` \| `Aggressive` \| `Custom` | Applies unified preset unless `Custom` is selected |
+| `1` | `Key Repeat` | `Fast (60/25)` \| `Faster (45/18)` \| `Stock` | Clamps `(repeat0, repeat)` in `InputService::SetKeyRepeat` (`stop == 0`) |
+| `2` | `Anim Speed` | `3x (2-4f)` \| `5x (1-2f)` \| `Stock` | Division-free scaling (`cur/3` clamp `[2, 4]`, `cur/5` clamp `[1, 2]`, hard `>= 1`-frame floor) |
+| `3` | `Scroll & Step` | `60fps + 0.65` \| `60fps + 0.85` \| `60fps + 1.0` \| `Stock` | `[ws + 0x480] = 0` and `[grid + 0x364]` float rate (`0x3f266666` / `0x3f59999a` / `0x3f800000`) |
 
 ## Build & Verify
+
 ```bash
-bash mods/perf_fix/build_v2_macos.sh /tmp/perffix-a7c --target ilce_7c_203
-python mods/perf_fix/test_mod_v2_unicorn.py /tmp/perffix-a7c
+bash mods/perf_fix/build_v2_macos.sh /tmp/perffix-build --target ilce_7c_203
+./venv/bin/python mods/perf_fix/test_mod_v2_unicorn.py /tmp/perffix-build --target ilce_7c_203
+./venv/bin/python -m unittest tests.test_mod_integrity_ci -v
 ```
+
+`ILCE-7C` FW 2.03 artifact: `mods/ilce_7c_203/PerfFix.mod` (`2,872 B`, `code_sz=1,888`, `bss=44`, `flags=0x24`, SHA-256 `2bfc443d336b16e1ccdba7b57eeb58ddbc31060f51cb2b1928dfec5140c1a290`).

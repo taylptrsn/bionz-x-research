@@ -46,6 +46,7 @@ records = [
   "E2600025",
   "E2600026",
   "E2600027",
+  "E2600029",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1133,3 +1134,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, MF 0x500a=1, JPEG Fine 0x5004=3, full 6000x4000 JPEGs pulled directly over Sony RAM handle 0xFFFFC001 via 0xD215 & 0x8000): (1) FilmPost.mod (3ca93351..., Manual [0,0,1,0,1], fp_jpg #0001 wh=1770x0fa0 sz=005b19f4->004bd500 nw=3 ms=00a75d) produced verified pixel-level output vs OFF control (DSC08650 vs DSC08651, byte_identical=False, dt=43.7s vs 0.95s): lap_var 49.019->71.187 (+45.2%), flat_y_std_med 1.0209->1.4021 (+37.3%), red_excess_all 32.804->33.460 (+0.6563), hi>245 0.035%->0.008%, y_mad=3.9272 (p99=14.608, max=76.5). (2) Silent Auto HDR +3 EV (0xD201=35, Silent Shooting ON PA 0x044B641C=1, SilentShutterUnlock ON inh=0x155) pulled DSC01722.JPG (3,723,082 B) with dt=3.06s vs 0.90-0.95s single-frame controls (3.3x latency, multi-frame silent HDR merge; bypass=0x1/0xe9, clean restore to DMF/RAW+JPEG/DRO Auto/OFF, uptime_ms=2745240, threads=199, zero crashes)."
 evidence = ["E2600027"]
+
+[[claim]]
+id = "C2600029"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, zero crashes): (1) Phase 0 read-only baseline decoded WidgetSystem ws=0x0008ecc8 (stock [ws+0x480]=1 30fps step, flipped 1->0->1; GestureAnalyzer [ws+0x20]=[800,300,800,800,200,32,200,2000]) and libra cache_mgr=0x00066828 (+0x4b0=8), proving all 4 large image_*.uxc atlases remain pinned in active +0x4a8 rather than the evicted 8-slot LRU +0x4a0 (Phase 3B GO with <128 KB size filter; mem_avail_kb=29.0-29.5 MB). (2) Upgraded PerfFix v2 in mods/perf_fix/perf_fix.c (4-item SMNU presets + /tmp_bt/mods/perf_fix.log + division-free >=1-frame floor), rebuilt mods/ilce_7c_203/PerfFix.mod (2,872 B, code_sz=1,888, bss=44, flags=0x24, sha256 2bfc443d..., Unicorn + test_mod_integrity_ci 8/8 PASS), hot-pushed over PLU0 (idx=13, 987453909 OK reload_queued), and verified live [ws+0x480] transitions (Crisp 0000->0, Snappy 1000->0, Custom Stock 3223->1, OFF->1) with exact perf_fix.log receipt (kr_call=0 anim=0 grid=0 under virtual keys; uptime_ms 3913090->3926760, plu0_errs=0, cmd_drops=0)."
+evidence = ["E2600029"]
