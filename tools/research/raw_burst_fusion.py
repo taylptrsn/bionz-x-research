@@ -1,0 +1,400 @@
+"""Host-side linear-Bayer Multi-Frame RAW Burst & Exposure-Bracket Fusion prototype.
+
+Author / contributor: taylptrsn
+
+Reuses ``tools.research.arw_linearity_check`` (zero ``rawpy``/``scipy`` dependency;
+requires only stdlib + NumPy + Pillow for optional sRGB previews). Operates on
+linearized Bayer CFA planes BEFORE demosaicing while strictly preserving RGGB phase.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+
+from tools.research.arw_linearity_check import load_raw_bayer, parse_arw_metadata
+
+
+@dataclass(frozen=True)
+class LinearCfaFrame:
+    """Normalized float32 linear Bayer CFA plane in ``[0, 1]`` (unclipped for headroom)."""
+
+    cfa: np.ndarray
+    black_level: float
+    white_level: float
+    width: int
+    height: int
+    iso: int | None = None
+    exposure_sec: float | None = None
+    path: Path | None = None
+
+
+def load_linear_cfa(path: Path) -> LinearCfaFrame:
+    """Load a Sony ``.ARW`` into a black-subtracted, white-normalized float32 Bayer plane."""
+    meta = parse_arw_metadata(path)
+    raw = load_raw_bayer(meta).astype(np.float32)
+    denom = max(1.0, float(meta.white_level - meta.black_level))
+    lin = (raw - float(meta.black_level)) / denom
+    # Ensure even dimensions for 2x2 RGGB Bayer planes.
+    h = lin.shape[0] & ~1
+    w = lin.shape[1] & ~1
+    return LinearCfaFrame(
+        cfa=lin[:h, :w],
+        black_level=float(meta.black_level),
+        white_level=float(meta.white_level),
+        width=w,
+        height=h,
+        iso=meta.iso,
+        exposure_sec=meta.exposure_sec,
+        path=path,
+    )
+
+
+def split_bayer_rggb(cfa: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Split an even-sized Bayer CFA plane into ``(R, G1, G2, B)`` half-resolution planes."""
+    h = cfa.shape[0] & ~1
+    w = cfa.shape[1] & ~1
+    sub = cfa[:h, :w]
+    return sub[0::2, 0::2], sub[0::2, 1::2], sub[1::2, 0::2], sub[1::2, 1::2]
+
+
+def merge_bayer_rggb(
+    r: np.ndarray, g1: np.ndarray, g2: np.ndarray, b: np.ndarray
+) -> np.ndarray:
+    """Reassemble ``(R, G1, G2, B)`` half-resolution planes into a full Bayer CFA plane."""
+    h, w = r.shape
+    out = np.empty((h * 2, w * 2), dtype=r.dtype)
+    out[0::2, 0::2] = r
+    out[0::2, 1::2] = g1
+    out[1::2, 0::2] = g2
+    out[1::2, 1::2] = b
+    return out
+
+
+def _half_res_luma(cfa: np.ndarray) -> np.ndarray:
+    _, g1, g2, _ = split_bayer_rggb(cfa)
+    return (0.5 * (g1 + g2)).astype(np.float32)
+
+
+def estimate_shift_fft(
+    ref_luma: np.ndarray, mov_luma: np.ndarray, *, max_shift: int = 32
+) -> tuple[int, int]:
+    """Estimate integer Bayer-cell shift ``(dy, dx)`` aligning ``mov_luma`` onto ``ref_luma``.
+
+    Uses FFT phase correlation on a mean-centered Hanning-windowed crop. Shifting the
+    full Bayer plane by ``(2 * dy, 2 * dx)`` preserves exact RGGB Bayer phase.
+    """
+    h, w = ref_luma.shape
+    # Use a central crop capped at 512x512 for speed and border safety.
+    ch = min(h, 512)
+    cw = min(w, 512)
+    y0 = (h - ch) // 2
+    x0 = (w - cw) // 2
+    a = ref_luma[y0 : y0 + ch, x0 : x0 + cw].astype(np.float32)
+    b = mov_luma[y0 : y0 + ch, x0 : x0 + cw].astype(np.float32)
+    win = np.outer(np.hanning(ch), np.hanning(cw)).astype(np.float32)
+    a = (a - float(np.mean(a))) * win
+    b = (b - float(np.mean(b))) * win
+
+    fa = np.fft.rfft2(a)
+    fb = np.fft.rfft2(b)
+    cross = fa * np.conj(fb)
+    mag = np.abs(cross)
+    # Regularized phase correlation suppresses high-frequency shot-noise spikes.
+    denom = mag + 0.05 * float(np.max(mag)) + 1e-8
+    corr = np.fft.irfft2(cross / denom, s=(ch, cw))
+
+    # Restrict peak search to [-max_shift, max_shift] along each axis.
+    ms_y = min(max_shift, ch // 2 - 1)
+    ms_x = min(max_shift, cw // 2 - 1)
+    ys = np.concatenate([np.arange(0, ms_y + 1), np.arange(ch - ms_y, ch)])
+    xs = np.concatenate([np.arange(0, ms_x + 1), np.arange(cw - ms_x, cw)])
+    sub = corr[np.ix_(ys, xs)]
+    iy, ix = np.unravel_index(int(np.argmax(sub)), sub.shape)
+    dy = int(ys[iy])
+    dx = int(xs[ix])
+    if dy > ch // 2:
+        dy -= ch
+    if dx > cw // 2:
+        dx -= cw
+    return dy, dx
+
+
+def _shift_cfa_phase_safe(cfa: np.ndarray, dy_cell: int, dx_cell: int) -> np.ndarray:
+    """Shift a Bayer CFA plane by ``(2*dy_cell, 2*dx_cell)`` with edge-replicate padding."""
+    if dy_cell == 0 and dx_cell == 0:
+        return cfa
+    sy = dy_cell * 2
+    sx = dx_cell * 2
+    h, w = cfa.shape
+    out = np.empty_like(cfa)
+    src_y = np.clip(np.arange(h) - sy, 0, h - 1)
+    src_x = np.clip(np.arange(w) - sx, 0, w - 1)
+    out[:] = cfa[src_y[:, None], src_x[None, :]]
+    return out
+
+
+def _estimate_noise_sigma(diff_cfa: np.ndarray, tile_size: int) -> float:
+    """Estimate robust per-frame difference noise sigma from median tile MAD."""
+    h = (diff_cfa.shape[0] // tile_size) * tile_size
+    w = (diff_cfa.shape[1] // tile_size) * tile_size
+    if h == 0 or w == 0:
+        return float(np.median(np.abs(diff_cfa)) * 1.4826) + 1e-6
+    tiles = (
+        diff_cfa[:h, :w]
+        .reshape(h // tile_size, tile_size, w // tile_size, tile_size)
+        .transpose(0, 2, 1, 3)
+    )
+    tile_mad = np.median(np.abs(tiles), axis=(2, 3)) * 1.4826
+    # Use lower quartile so localized moving objects do not inflate the noise estimate.
+    return float(np.percentile(tile_mad, 25)) + 1e-6
+
+
+def fuse_burst_cfa(
+    frames: Sequence[np.ndarray],
+    *,
+    tile_size: int = 32,
+    motion_sigma: float = 3.5,
+    max_shift: int = 32,
+    dark_frame: np.ndarray | None = None,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Align and robustly merge same-exposure linear Bayer CFA frames.
+
+    Motion/outlier regions whose tile RMS difference exceeds ``motion_sigma * sigma``
+    smoothly fall back to the reference frame (frame 0) to prevent ghosting.
+    """
+    if not frames:
+        raise ValueError("frames must be non-empty")
+    ts = max(4, tile_size & ~1)
+    ref = np.asarray(frames[0], dtype=np.float32)
+    if dark_frame is not None:
+        dk = np.asarray(dark_frame, dtype=np.float32)[: ref.shape[0], : ref.shape[1]]
+        ref = ref - dk
+
+    h, w = ref.shape
+    ref_luma = _half_res_luma(ref)
+    accum = ref.copy()
+    wsum = np.ones((h, w), dtype=np.float32)
+
+    shifts: list[list[int]] = [[0, 0]]
+    rejected_fracs: list[float] = [0.0]
+    noise_sigmas: list[float] = [0.0]
+
+    th = h // ts
+    tw = w // ts
+    hh = th * ts
+    ww = tw * ts
+
+    for i in range(1, len(frames)):
+        mov = np.asarray(frames[i], dtype=np.float32)
+        if dark_frame is not None:
+            mov = mov - dk
+        mov_luma = _half_res_luma(mov)
+        dy, dx = estimate_shift_fft(ref_luma, mov_luma, max_shift=max_shift)
+        aligned = _shift_cfa_phase_safe(mov, dy, dx)
+        diff = aligned - ref
+        sigma = _estimate_noise_sigma(diff, ts)
+        thr = float(motion_sigma) * sigma
+
+        # Compute smooth tile weights in [0, 1] (0 = reject / keep reference).
+        wt = np.ones((h, w), dtype=np.float32)
+        if th > 0 and tw > 0:
+            tdiff = (
+                diff[:hh, :ww]
+                .reshape(th, ts, tw, ts)
+                .transpose(0, 2, 1, 3)
+            )
+            trms = np.sqrt(np.mean(tdiff * tdiff, axis=(2, 3)))
+            # Hard reject strong motion tiles; smooth roll-off above 0.7 * thr.
+            lo = 0.7 * thr
+            tw_tile = np.clip((thr - trms) / max(thr - lo, 1e-6), 0.0, 1.0)
+            # Zero-out tiles where mean shift alone exceeds threshold.
+            tw_tile = np.where(trms > thr, 0.0, tw_tile).astype(np.float32)
+            wt[:hh, :ww] = np.repeat(np.repeat(tw_tile, ts, axis=0), ts, axis=1)
+            rej = float(np.mean(tw_tile < 0.5))
+        else:
+            rej = 0.0
+
+        accum += aligned * wt
+        wsum += wt
+        shifts.append([dy, dx])
+        rejected_fracs.append(round(rej, 5))
+        noise_sigmas.append(round(sigma, 6))
+
+    merged = (accum / np.maximum(wsum, 1e-6)).astype(np.float32)
+    stats = {
+        "n_frames": len(frames),
+        "tile_size": ts,
+        "motion_sigma": float(motion_sigma),
+        "shifts_bayer_cells": shifts,
+        "rejected_tile_fracs": rejected_fracs,
+        "mean_rejected_frac": round(float(np.mean(rejected_fracs[1:])) if len(frames) > 1 else 0.0, 5),
+        "pair_noise_sigmas": noise_sigmas,
+        "dark_subtracted": dark_frame is not None,
+    }
+    return merged, stats
+
+
+def fuse_bracket_cfa(
+    frames: Sequence[np.ndarray],
+    ev_offsets: Sequence[float],
+    *,
+    sat_threshold: float = 0.96,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Linear-light exposure-bracket fusion normalized to 0 EV.
+
+    Each frame ``i`` was captured at ``ev_offsets[i]`` EV relative to the base
+    exposure (e.g. ``[-2.0, 0.0, +2.0]``). Pixels above ``sat_threshold`` are
+    excluded so shorter exposures cleanly recover clipped highlights, while
+    unclipped longer exposures dominate shadows with higher SNR weight (``gain^2``).
+    """
+    if len(frames) != len(ev_offsets) or not frames:
+        raise ValueError("frames and ev_offsets must be non-empty and same length")
+
+    ref_shape = frames[0].shape
+    accum = np.zeros(ref_shape, dtype=np.float32)
+    wsum = np.zeros(ref_shape, dtype=np.float32)
+
+    for fr, ev in zip(frames, ev_offsets):
+        arr = np.asarray(fr, dtype=np.float32)
+        gain = float(2.0 ** ev)
+        # Scale into 0 EV linear light.
+        lin = arr / gain
+        valid = (arr < sat_threshold).astype(np.float32)
+        # Variance of normalized frame scales as 1 / gain^2 -> inverse-variance weight = gain^2.
+        w = valid * (gain * gain)
+        accum += lin * w
+        wsum += w
+
+    # Where every frame clipped, fall back to the shortest exposure frame.
+    shortest_idx = int(np.argmin(ev_offsets))
+    shortest = np.asarray(frames[shortest_idx], dtype=np.float32) / float(2.0 ** ev_offsets[shortest_idx])
+    merged = np.where(wsum > 0.0, accum / np.maximum(wsum, 1e-8), shortest).astype(np.float32)
+    return merged, {
+        "n_frames": len(frames),
+        "ev_offsets": [float(e) for e in ev_offsets],
+        "sat_threshold": float(sat_threshold),
+        "all_clipped_frac": round(float(np.mean(wsum == 0.0)), 6),
+    }
+
+
+def evaluate_cfa_metrics(
+    cfa: np.ndarray, ref_cfa: np.ndarray | None = None, *, block: int = 16
+) -> dict[str, Any]:
+    """Compute linear-light CFA quality metrics on the green-average half-res plane."""
+    y = _half_res_luma(cfa)
+    h = (y.shape[0] // block) * block
+    w = (y.shape[1] // block) * block
+    yb = y[:h, :w].reshape(h // block, block, w // block, block).transpose(0, 2, 1, 3)
+    bmean = np.mean(yb, axis=(2, 3))
+    bstd = np.std(yb, axis=(2, 3))
+
+    # Flat patches = lowest 10% std blocks (or all blocks on a uniform synthetic frame).
+    thr = float(np.percentile(bstd, 10))
+    fmask = bstd <= thr
+    flat_std = float(np.median(bstd[fmask]))
+    flat_mean = float(np.median(bmean[fmask]))
+    snr_db = float(20.0 * math.log10(max(flat_mean, 1e-7) / max(flat_std, 1e-7))) if flat_mean > 0 else 0.0
+
+    # Shadow noise (blocks with mean in (0, 0.05]).
+    smask = (bmean > 0.0) & (bmean <= 0.05)
+    shadow_std = float(np.median(bstd[smask])) if np.any(smask) else flat_std
+
+    lap = -4.0 * y[1:-1, 1:-1] + y[:-2, 1:-1] + y[2:, 1:-1] + y[1:-1, :-2] + y[1:-1, 2:]
+    out: dict[str, Any] = {
+        "mean": round(float(np.mean(y)), 6),
+        "std": round(float(np.std(y)), 6),
+        "flat_std_med": round(flat_std, 7),
+        "flat_mean_med": round(flat_mean, 6),
+        "flat_snr_db": round(snr_db, 3),
+        "shadow_std_med": round(shadow_std, 7),
+        "clip_hi_pct": round(float(np.mean(cfa >= 0.99) * 100.0), 4),
+        "lap_var": round(float(np.var(lap)), 8),
+    }
+    if ref_cfa is not None:
+        ref_y = _half_res_luma(ref_cfa)
+        out["mad_vs_ref"] = round(float(np.mean(np.abs(y - ref_y))), 6)
+    return out
+
+
+def demosaic_preview_srgb(
+    cfa: np.ndarray, *, wb: tuple[float, float, float] = (2.0, 1.0, 1.5), gain: float | None = None
+) -> np.ndarray:
+    """Fast half-resolution RGGB -> sRGB ``uint8`` preview (bilinear-free, phase-exact)."""
+    r, g1, g2, b = split_bayer_rggb(cfa)
+    g = 0.5 * (g1 + g2)
+    rgb = np.stack([r * wb[0], g * wb[1], b * wb[2]], axis=-1)
+    rgb = np.maximum(rgb, 0.0)
+    if gain is None:
+        p99 = float(np.percentile(rgb, 99.5))
+        gain = (0.85 / p99) if p99 > 1e-4 else 1.0
+    lin = np.clip(rgb * gain, 0.0, 1.0)
+    srgb = np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * np.power(lin, 1.0 / 2.4) - 0.055)
+    return np.clip(srgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Multi-frame linear Bayer RAW burst fusion evaluator")
+    ap.add_argument("--inputs", nargs="+", type=Path, required=True, help="Input .ARW files (frame 0 = reference)")
+    ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for JSON report and previews")
+    ap.add_argument("--dark", type=Path, default=None, help="Optional dark frame .ARW")
+    ap.add_argument("--tile-size", type=int, default=32)
+    ap.add_argument("--motion-sigma", type=float, default=3.5)
+    ap.add_argument("--subsets", nargs="*", type=int, default=[1, 4, 8], help="Frame counts to evaluate")
+    ap.add_argument("--preview", action="store_true", help="Write half-res sRGB PNG previews")
+    args = ap.parse_args(argv)
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    loaded = [load_linear_cfa(p) for p in args.inputs]
+    dark = load_linear_cfa(args.dark).cfa if args.dark else None
+    cfas = [f.cfa for f in loaded]
+
+    report: dict[str, Any] = {
+        "inputs": [str(p) for p in args.inputs],
+        "shape": [loaded[0].height, loaded[0].width],
+        "iso": loaded[0].iso,
+        "exposure_sec": loaded[0].exposure_sec,
+        "black_level": loaded[0].black_level,
+        "white_level": loaded[0].white_level,
+        "runs": {},
+    }
+
+    ref_gain: float | None = None
+    for n in args.subsets:
+        if n < 1 or n > len(cfas):
+            continue
+        if n == 1:
+            merged = cfas[0] - dark if dark is not None else cfas[0]
+            stats: dict[str, Any] = {"n_frames": 1}
+        else:
+            merged, stats = fuse_burst_cfa(
+                cfas[:n],
+                tile_size=args.tile_size,
+                motion_sigma=args.motion_sigma,
+                dark_frame=dark,
+            )
+        metrics = evaluate_cfa_metrics(merged, ref_cfa=cfas[0] if n > 1 else None)
+        report["runs"][f"n{n}"] = {"stats": stats, "metrics": metrics}
+        if args.preview:
+            from PIL import Image
+
+            if ref_gain is None:
+                _, g1, g2, _ = split_bayer_rggb(merged)
+                p99 = float(np.percentile(np.maximum(0.5 * (g1 + g2), 0.0), 99.5))
+                ref_gain = (0.75 / p99) if p99 > 1e-4 else 1.0
+            rgb = demosaic_preview_srgb(merged, gain=ref_gain)
+            Image.fromarray(rgb).save(args.out_dir / f"preview_n{n}.png")
+
+    out_json = args.out_dir / "fusion_report.json"
+    out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
