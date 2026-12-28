@@ -244,6 +244,16 @@
         "mods/perf_fix/build_v2_macos.sh": "822cb700c250c5731401c7e7f1d767e7c32ffd5ac3f5221ac29d939d5121d349"
       },
       "rebuild_cmd": "bash mods/perf_fix/build_v2_macos.sh /tmp/perffix-a7c --target ilce_7c_203"
+    },
+    {
+      "mod_path": "mods/focus_bracket_a7c/FocusBracket.mod",
+      "mod_sha256": "a58877f1ed9800eacf90b4a25c455ba390a62dc6ecad76199b676c7062f9aa79",
+      "sources": {
+        "mods/focus_bracket_a7c/focus_bracket.c": "2623490014b12250ee58c8e4d787637df5259f63cd0770ef8dd0a90437953f81",
+        "mods/focus_bracket_a7c/build_v2_macos.sh": "d06bf48943a8f3d8b5899b0cf29fee8d67b36fdef3215b5f8e3cd263feac73d5",
+        "mods/focus_bracket_a7c/targets.json": "013945e8b38537e978115619bc74f226f03d8d32f840f16d56c77ebbaae2ef96"
+      },
+      "rebuild_cmd": "bash mods/focus_bracket_a7c/build_v2_macos.sh /tmp/focusbracket-build"
     }
   ]
 }

@@ -4,19 +4,25 @@
   "on": "fb_on",
   "off": "fb_off",
   "sources": [
-    "mods/focus_bracket_a7c/focus_bracket.c"
+    "mods/focus_bracket_a7c/focus_bracket.c",
+    "mods/focus_bracket_a7c/build_v2_macos.sh"
   ],
+  "contributor": "taylptrsn",
   "cflags": [
+    "--target=thumbv7-linux-gnueabi",
     "-mthumb",
     "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
     "-mfloat-abi=softfp",
+    "-mno-movt",
     "-Os",
     "-ffreestanding",
     "-fno-builtin",
     "-nostdlib",
-    "-nostartfiles",
     "-fno-stack-protector",
     "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
     "-Wall",
     "-Wextra",
     "-Werror",
@@ -41,13 +47,13 @@
     "tests.test_focus_bracket_a7c"
   ],
   "targets": {
-    "ilce_7c": {
+    "ilce_7c_203": {
       "defines": [],
-      "bss": 16,
+      "bss": 96,
       "hooks": [
-        "0x20902548:2de9f04f0d46f5498fb00446:fb_write_still_hook"
+        "0x06623e24:2de9f04f0d46f5498fb00446:fb_write_still_hook"
       ],
-      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c.txt"
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
     }
   }
 }
