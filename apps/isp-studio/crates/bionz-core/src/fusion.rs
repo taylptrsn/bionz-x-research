@@ -135,11 +135,25 @@ pub fn apply_flat_field_cfa(cfa: &[f32], flat_gain: &[f32]) -> Result<Vec<f32>, 
 }
 
 /// Detect hot/stuck outlier pixel indices from a linear dark frame per Bayer phase.
+///
+/// Uses a physical 14-bit ADU floor (`min_abs_dev = 3.0 / 15871.0` ≈ 3 ADU) so
+/// quantized dark frames where `MAD == 0` never falsely flag 1-2 ADU read noise.
 pub fn detect_defect_pixels_from_dark(
     dark_cfa: &[f32],
     width: usize,
     height: usize,
     sigma_thresh: f32,
+) -> Result<Vec<usize>, FusionError> {
+    detect_defect_pixels_from_dark_with_floor(dark_cfa, width, height, sigma_thresh, 3.0 / 15871.0)
+}
+
+/// Detect hot/stuck outlier pixel indices with an explicit minimum absolute deviation floor.
+pub fn detect_defect_pixels_from_dark_with_floor(
+    dark_cfa: &[f32],
+    width: usize,
+    height: usize,
+    sigma_thresh: f32,
+    min_abs_dev: f32,
 ) -> Result<Vec<usize>, FusionError> {
     if dark_cfa.len() != width * height || width < 4 || height < 4 {
         return Err(FusionError::ShapeMismatch);
@@ -171,8 +185,9 @@ pub fn detect_defect_pixels_from_dark(
             }
             devs.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let mad = (devs[mid] * 1.4826).max(1e-6);
-            let hi = med + sigma_thresh * mad;
-            let lo = med - sigma_thresh * mad;
+            let thresh = (sigma_thresh * mad).max(min_abs_dev);
+            let hi = med + thresh;
+            let lo = med - thresh;
             let mut y = py;
             while y < height {
                 let mut x = px;
@@ -1074,5 +1089,20 @@ mod tests {
         for &idx in &hot {
             assert!((sig[idx] - 0.10).abs() < 1e-4, "sig[{idx}]={}", sig[idx]);
         }
+    }
+
+    #[test]
+    fn defect_detection_ignores_quantized_one_adu_noise_when_mad_zero() {
+        let (w, h) = (32usize, 32usize);
+        let one_adu = 1.0f32 / 15871.0;
+        let mut dark = vec![0.0f32; w * h];
+        // Sprinkle 1-ADU quantized noise on <25% of pixels so MAD == 0.
+        for i in (0..(w * h)).step_by(17) {
+            dark[i] = one_adu;
+        }
+        let hot = 10 * w + 12;
+        dark[hot] = 20.0 * one_adu;
+        let defects = detect_defect_pixels_from_dark(&dark, w, h, 8.0).unwrap();
+        assert_eq!(defects, vec![hot]);
     }
 }

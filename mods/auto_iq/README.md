@@ -24,8 +24,8 @@ Diagnostics log (written on `ON`, config change, and `OFF` only): `/tmp_bt/mods/
 
 ## Artifact
 
-- File: `mods/auto_iq/AutoIQ.mod` (`1,740 B`, `code_bytes=1,384`, `bss=32`, `flags=0x20`)
-- SHA-256: `225701fb13ae2f4bf33f349546d096338ada33e6dcedc670f832a00e4ba42587`
+- File: `mods/auto_iq/AutoIQ.mod` (`1,796 B`, `code_bytes=1,440`, `bss=32`, `flags=0x20`)
+- SHA-256: `3b055045f063045a3d9821f85bddbbfaa3a1b249d016b054effb09ab24f55c1c`
 
 ## Build & Offline Verification
 

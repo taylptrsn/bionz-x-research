@@ -60,6 +60,7 @@ records = [
   "E2600039",
   "E2600040",
   "E2600041",
+  "E2600042",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1245,3 +1246,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Completed the remaining 3 Tier 1 & 2 stills IQ items on ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) mods/still_detail/StillDetail.mod (2,340 B, code_bytes=2,120, bss=32, flags=0x20 SMNU, zero embedded table, sha256 5bbe0455..., Unicorn 3/3 PASS) live-verified over PLU0 (idx=24, rc=00000000 across all 5 transitions), confirming physical /usr/sabin/dcv_psf_table_still.bin is 57,848 B (stock FNV-1a 0x550a9864; scaled 75%=0xd7175f64, 50%=0xfd661434, 87.5%=0x0c717664) with clean MNT_DETACH restore. (2) Look Lab master flat-field normalization and dark-frame defect/hot-pixel repair added to apps/isp-studio (bionz-core fusion::tests 8/8 PASS, cargo check bionz-cli OK) and tools/research/raw_burst_fusion.py (tests/test_raw_burst_fusion.py 12/12 PASS). (3) mods/readout_14b/Readout14b.mod (1,076 B, code_bytes=856, bss=16, flags=0x20 SMNU, sha256 66fddf3a..., Unicorn 3/3 PASS) mapped IMX410 SetRead ADnum at PA 0x037b1e4e and live-verified byte-exact phys-peek transitions (Force 1H2H 0222 -> Force 1H1H 0122 -> Stock b27a -> OFF restore b27a, err=00000000, pid=162, plu0_errs=0)."
 evidence = ["E2600041"]
+
+[[claim]]
+id = "C2600042"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Follow-up verification audit fixes on ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) Fixed Look Lab detect_defect_pixels_from_dark() quantized MAD==0 false-positive bug by adding a 3-ADU floor (3.0/15871.0) in both apps/isp-studio/crates/bionz-core/src/fusion.rs (9/9 PASS) and tools/research/raw_burst_fusion.py (13/13 PASS). (2) Live-verified physical ILCE-7C FW 2.03 /usr/sabin/dcv_psf_table_still.bin header matches E0679 exactly via StillDetail.mod (2,900 B, sha256 4c2af5b5...): id=IMX157, zone grid (5,4), kernel (11,7), stride 0x640 (1,600), c38=+2644, l37=-668. (3) Fixed AutoIQ.mod sqrt(2) approximation (1.4140625x), added -0.5 EV negative rounding, and added VD-atomic OPD slot double-read (1,796 B, sha256 3b055045...; Unicorn 9/9 PASS across all 3 mods). Open physical pixel proofs: AutoIQ clipped-ARW2 w2 calibration (65535 uncalibrated), Readout14b Silent ARW2 LSB/shadow A/B, and StillDetail SOOC JPEG A/B (0xFFFFC001 returned 0x2009 while 0xD2C1/0xD2C2 stayed 2 in PC Remote)."
+evidence = ["E2600042"]

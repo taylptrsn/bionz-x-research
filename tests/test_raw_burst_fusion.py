@@ -218,6 +218,15 @@ class TestRawBurstFusion(unittest.TestCase):
         for y, x in hot:
             self.assertAlmostEqual(float(repaired[y, x]), 0.10, places=4)
 
+    def test_defect_detection_ignores_quantized_one_adu_noise(self):
+        one_adu = np.float32(1.0 / 15871.0)
+        dark = np.zeros((32, 32), dtype=np.float32)
+        dark.flat[::17] = one_adu  # <25% nonzero -> MAD == 0
+        dark[10, 12] = np.float32(20.0 * one_adu)
+        mask = detect_defect_pixels_from_dark(dark, sigma_thresh=8.0)
+        self.assertEqual(int(np.count_nonzero(mask)), 1)
+        self.assertTrue(bool(mask[10, 12]))
+
 
 if __name__ == "__main__":
     unittest.main()

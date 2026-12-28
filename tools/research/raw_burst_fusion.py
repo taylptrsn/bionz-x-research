@@ -397,8 +397,13 @@ def detect_defect_pixels_from_dark(
     dark_cfa: np.ndarray,
     *,
     sigma_thresh: float = 8.0,
+    min_abs_dev: float = 3.0 / 15871.0,
 ) -> np.ndarray:
-    """Return a boolean mask of hot/stuck outlier pixels detected per Bayer phase."""
+    """Return a boolean mask of hot/stuck outlier pixels detected per Bayer phase.
+
+    Enforces a physical 14-bit ADU floor (default ~3 ADU) so quantized dark frames
+    where ``MAD == 0`` never falsely flag 1-2 ADU read noise as defects.
+    """
     dk = np.asarray(dark_cfa, dtype=np.float32)
     mask = np.zeros(dk.shape, dtype=bool)
     for py in (0, 1):
@@ -406,7 +411,8 @@ def detect_defect_pixels_from_dark(
             ch = dk[py::2, px::2]
             med = float(np.median(ch))
             mad = max(float(np.median(np.abs(ch - med))) * 1.4826, 1e-6)
-            mask[py::2, px::2] = np.abs(ch - med) > float(sigma_thresh) * mad
+            thr = max(float(sigma_thresh) * mad, float(min_abs_dev))
+            mask[py::2, px::2] = np.abs(ch - med) > thr
     return mask
 
 

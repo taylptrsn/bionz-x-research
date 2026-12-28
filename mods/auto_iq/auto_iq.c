@@ -161,25 +161,30 @@ static void aiq_log(const char *tag, uint32_t max_w2, uint32_t ev10, uint32_t dg
     }
 }
 
-/* Division-free integer log2(ceil / val) in tenths of an EV (clamped to [-50, +50]). */
+/* Division-free integer log2(ceil / val) in tenths of an EV (clamped to [-50, +50]).
+ * Uses v + ((v * 424) >> 10) = 1.4140625 * v (~sqrt(2), error < 0.0002 EV). */
 static int32_t aiq_headroom_ev10(uint32_t ceil_w2, uint32_t val_w2) {
     if (val_w2 == 0u) return 50;
     int32_t ev10 = 0;
-    uint32_t v = val_w2;
-    if (v <= ceil_w2) {
+    if (val_w2 <= ceil_w2) {
+        uint32_t v = val_w2;
         while ((v << 1) <= ceil_w2 && ev10 < 50) {
             v <<= 1;
             ev10 += 10;
         }
-        /* +0.5 EV check: v * sqrt(2) ~= v + v/2 - v/12 (approx 1.416) */
         if (ev10 < 50) {
-            uint32_t half_step = v + (v >> 1) - (v >> 4);
+            uint32_t half_step = v + (((v >> 2) * 424u) >> 8);
             if (half_step <= ceil_w2) ev10 += 5;
         }
     } else {
-        while (v > ceil_w2 && ev10 > -50) {
-            ceil_w2 <<= 1;
+        uint32_t c = ceil_w2;
+        while ((c << 1) < val_w2 && ev10 > -50) {
+            c <<= 1;
             ev10 -= 10;
+        }
+        if (ev10 > -50) {
+            uint32_t half_step = c + (((c >> 2) * 424u) >> 8);
+            ev10 -= (val_w2 > half_step) ? 10 : 5;
         }
     }
     return ev10;
@@ -194,28 +199,34 @@ static uint32_t aiq_margin_ceil(uint8_t cfg_margin) {
 static int aiq_read_opd(long fd, uint32_t *out_idx, uint32_t *out_max, uint32_t *out_sec) {
     long m_idx = aiq_sc6(AIQ_SYS_MMAP2, 0, 4096, AIQ_PROT_R, AIQ_MAP_SHARED, fd, (long)(AIQ_IDX_PAGE_PA >> 12));
     if (m_idx < 0 && m_idx >= -4095) return 1;
-    uint32_t idx = *(volatile uint32_t *)((volatile uint8_t *)(uintptr_t)m_idx + AIQ_IDX_OFF) & 1u;
-    (void)aiq_sc3(AIQ_SYS_MUNMAP, m_idx, 4096, 0);
-
     long m_buf = aiq_sc6(AIQ_SYS_MMAP2, 0, AIQ_BUF_MAP_LEN, AIQ_PROT_R, AIQ_MAP_SHARED, fd, (long)(AIQ_BUF_PAGE_PA >> 12));
-    if (m_buf < 0 && m_buf >= -4095) return 2;
-    volatile uint8_t *base = (volatile uint8_t *)(uintptr_t)m_buf + (idx ? AIQ_BUF1_OFF : AIQ_BUF0_OFF);
-
-    uint32_t max_w2 = 0u;
-    uint32_t sec_w2 = 0u;
-    for (uint32_t r = 0u; r < AIQ_OPD_ROWS; r++) {
-        volatile uint8_t *row = base + r * AIQ_ROW_STRIDE;
-        for (uint32_t c = 0u; c < AIQ_OPD_COLS; c++) {
-            uint32_t w2 = *(volatile uint32_t *)(row + c * AIQ_CELL_STRIDE + AIQ_CELL_W2_OFF);
-            if (w2 > max_w2) {
-                sec_w2 = max_w2;
-                max_w2 = w2;
-            } else if (w2 > sec_w2) {
-                sec_w2 = w2;
+    if (m_buf < 0 && m_buf >= -4095) {
+        (void)aiq_sc3(AIQ_SYS_MUNMAP, m_idx, 4096, 0);
+        return 2;
+    }
+    volatile uint32_t *idx_p = (volatile uint32_t *)((volatile uint8_t *)(uintptr_t)m_idx + AIQ_IDX_OFF);
+    uint32_t idx = 0u, max_w2 = 0u, sec_w2 = 0u;
+    for (uint32_t attempt = 0u; attempt < 3u; attempt++) {
+        idx = *idx_p & 1u;
+        volatile uint8_t *base = (volatile uint8_t *)(uintptr_t)m_buf + (idx ? AIQ_BUF1_OFF : AIQ_BUF0_OFF);
+        max_w2 = 0u;
+        sec_w2 = 0u;
+        for (uint32_t r = 0u; r < AIQ_OPD_ROWS; r++) {
+            volatile uint8_t *row = base + r * AIQ_ROW_STRIDE;
+            for (uint32_t c = 0u; c < AIQ_OPD_COLS; c++) {
+                uint32_t w2 = *(volatile uint32_t *)(row + c * AIQ_CELL_STRIDE + AIQ_CELL_W2_OFF);
+                if (w2 > max_w2) {
+                    sec_w2 = max_w2;
+                    max_w2 = w2;
+                } else if (w2 > sec_w2) {
+                    sec_w2 = w2;
+                }
             }
         }
+        if ((*idx_p & 1u) == idx) break;
     }
     (void)aiq_sc3(AIQ_SYS_MUNMAP, m_buf, AIQ_BUF_MAP_LEN, 0);
+    (void)aiq_sc3(AIQ_SYS_MUNMAP, m_idx, 4096, 0);
     *out_idx = idx;
     *out_max = max_w2;
     *out_sec = sec_w2;

@@ -14,8 +14,8 @@ Logs exact stock size, stock FNV-1a 32, output FNV-1a 32, and mount/umount rc to
 
 ## Artifact
 
-- File: `mods/still_detail/StillDetail.mod` (`2,340 B`, `code_bytes=2,120`, `bss=32`, `flags=0x20`)
-- SHA-256: `5bbe045580c205ed88886fcbdf2a5bfcecf96c33258fed5722f5e51c83e4990b`
+- File: `mods/still_detail/StillDetail.mod` (`2,900 B`, `code_bytes=2,680`, `bss=32`, `flags=0x20`)
+- SHA-256: `4c2af5b585eac9f530af1eb44c76b680f6c64054a465435bdd84afffc80a9c1e`
 
 ## Build & Offline Verification
 

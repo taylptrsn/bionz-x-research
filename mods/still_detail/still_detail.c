@@ -135,6 +135,37 @@ static int16_t scale_tap(int32_t v, uint32_t num, uint32_t shift) {
     return (int16_t)r;
 }
 
+static void sd_log_hdr(const uint8_t *hdr, const int16_t *z0) {
+    uint16_t zx = (uint16_t)(hdr[0x40] | (hdr[0x41] << 8));
+    uint16_t zy = (uint16_t)(hdr[0x42] | (hdr[0x43] << 8));
+    uint16_t kw = (uint16_t)(hdr[0x4c] | (hdr[0x4d] << 8));
+    uint16_t kh = (uint16_t)(hdr[0x4e] | (hdr[0x4f] << 8));
+    uint16_t st = (uint16_t)(hdr[0x54] | (hdr[0x55] << 8));
+    char buf[128];
+    char *p = buf;
+    p = put_str(p, "sd_hdr id=");
+    for (int i = 0; i < 6; i++) {
+        uint8_t ch = hdr[i];
+        *p++ = (ch >= 32 && ch < 127) ? (char)ch : '.';
+    }
+    p = put_str(p, " z=");
+    p = put_hex8(p, ((uint32_t)zx << 16) | zy);
+    p = put_str(p, " k=");
+    p = put_hex8(p, ((uint32_t)kw << 16) | kh);
+    p = put_str(p, " st=");
+    p = put_hex8(p, st);
+    p = put_str(p, " c38=");
+    p = put_hex8(p, (uint32_t)(int32_t)z0[38]);
+    p = put_str(p, " l37=");
+    p = put_hex8(p, (uint32_t)(int32_t)z0[37]);
+    *p++ = '\n';
+    long fd = sd_sc3(SD_SYS_OPEN, (long)SD_LOG_PATH, SD_O_LOG, 0644);
+    if (fd >= 0) {
+        (void)sd_sc3(SD_SYS_WRITE, fd, (long)buf, (long)(p - buf));
+        (void)sd_sc3(SD_SYS_CLOSE, fd, 0, 0);
+    }
+}
+
 static int write_all(long fd, const uint8_t *buf, uint32_t n) {
     uint32_t off = 0;
     while (off < n) {
@@ -245,6 +276,9 @@ static int sd_apply(const char *tag) {
             SD_ST->last_rc = -5;
             sd_log(tag, total, sfnv, ofnv, cfg, -5);
             return -5;
+        }
+        if (g == 0u) {
+            sd_log_hdr(chunk, zone);
         }
         int32_t orig_sum = 0;
         int32_t new_sum = 0;
