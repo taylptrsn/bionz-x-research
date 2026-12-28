@@ -5954,7 +5954,8 @@
         "C2600032",
         "C2600033",
         "C2600034",
-        "C2600035"
+        "C2600035",
+        "C2600036"
       ],
       "inactive_claims": [
         "C18",
@@ -38112,6 +38113,15 @@
         "kind": "claim",
         "id": "C2600035",
         "file": "2600035-a7c-sd-mod-staging-and-manual-iso-raw-bracket.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600036": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600036",
+        "file": "2600036-a7c-proofs-bracket-imx410-hcg-fullrange-ppdetail.md",
         "status": "verified-physical"
       }
     ],
@@ -70709,6 +70719,9 @@
       "mods"
     ],
     "2600035-a7c-sd-mod-staging-and-manual-iso-raw-bracket.md": [
+      "mods"
+    ],
+    "2600036-a7c-proofs-bracket-imx410-hcg-fullrange-ppdetail.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [
