@@ -57,6 +57,7 @@ records = [
   "E2600036",
   "E2600037",
   "E2600038",
+  "E2600039",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1221,3 +1222,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Ported multi-frame linear-Bayer RAW burst and +/-EV bracket fusion into Look Lab Rust workspace (taylptrsn; apps/isp-studio/, zero new Cargo deps): crates/bionz-core/src/fusion.rs (6/6 tests PASS in 0.10 s, radix-2 2D FFT + PSR gate + tile MAD ghost rejection + inverse-variance bracket merge), crates/bionz-raw/src/lib.rs (decode_raw_cfa_linear + EXIF exposure_sec/iso + write_linear_rgb16_tiff), and crates/bionz-cli/src/main.rs (bionz-cli fuse). Real ILCE-7C FW 2.03 hardware regression matched Python E2600033/E2600036: 8-frame burst +8.27 dB flat SNR (5.980->14.249 dB, 2.59x flat_std, 2.52x shadow_std, all shifts=[0,0], mean_rej=1.26%); +/-2 EV bracket 19.395 dB vs Python 19.390 dB (0.005 dB parity, 0.0% clipped highlights, 16-bit linear TIFF exported)."
 evidence = ["E2600038"]
+
+[[claim]]
+id = "C2600039"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "ILCE-7C FW 2.03 Plan 3 (taylptrsn; ILCE-6400/other bodies untested): (1) Located LiroSeq static PP state getter 0x63c3563c returning VA 0x644b6150 (PA 0x044b6150), and live read-only phys-peek 0x044b6310 confirmed all 7 PP_Detail* fields at PA 0x044b6316..0x044b631c (Mode=0, Level=0, VHBalance=0, BWBalance=2, Limit=7, Crispening=0, HighlightDetailSet=0). (2) Extended tools/research/mp4_verify.py with --check-vui SPS VUI parsing and added stdlib-only non-re-encoding tools/research/mp4_vui_patch.py (tests/test_mp4_vui_patch.py 2/2 PASS in 0.051 s, verified copy patch 0->1 on real C0029.MP4 keeping exact size and leaving original untouched; C0029/C0010 full_range=0 p/t/m=1/11/1, C0035 PP8 full_range=1 p/t/m=2/2/2)."
+evidence = ["E2600039"]

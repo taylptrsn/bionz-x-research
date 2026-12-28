@@ -5957,7 +5957,8 @@
         "C2600035",
         "C2600036",
         "C2600037",
-        "C2600038"
+        "C2600038",
+        "C2600039"
       ],
       "inactive_claims": [
         "C18",
@@ -38142,6 +38143,15 @@
         "kind": "claim",
         "id": "C2600038",
         "file": "2600038-look-lab-rust-raw-burst-bracket-fusion.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600039": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600039",
+        "file": "2600039-a7c-pp-detail-map-and-mp4-vui-fullrange.md",
         "status": "verified-physical"
       }
     ],
@@ -70748,6 +70758,9 @@
       "mods"
     ],
     "2600038-look-lab-rust-raw-burst-bracket-fusion.md": [
+      "mods"
+    ],
+    "2600039-a7c-pp-detail-map-and-mp4-vui-fullrange.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

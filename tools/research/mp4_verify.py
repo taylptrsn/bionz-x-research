@@ -54,6 +54,10 @@ class _BitReader:
             zeros += 1
         return (1 << zeros) - 1 + (self.u(zeros) if zeros else 0)
 
+    def se(self) -> int:
+        val = self.ue()
+        return (val + 1) // 2 if (val & 1) else -(val // 2)
+
 
 def _strip_epb(nal: bytes) -> bytes:
     out = bytearray()
@@ -85,7 +89,7 @@ def parse_h264_sps(sps: bytes) -> dict[str, Any]:
         bit_chroma = br.ue() + 8
     cmap = {0: "4:0:0", 1: "4:2:0", 2: "4:2:2", 3: "4:4:4"}
     pname = {100: "High", 110: "High 10", 122: "High 4:2:2"}.get(profile, f"Profile {profile}")
-    return {
+    info: dict[str, Any] = {
         "profile_idc": profile,
         "profile_name": pname,
         "level": round(level / 10.0, 1),
@@ -93,6 +97,54 @@ def parse_h264_sps(sps: bytes) -> dict[str, Any]:
         "bit_depth_chroma": bit_chroma,
         "chroma": cmap.get(chroma_idc, str(chroma_idc)),
     }
+    try:
+        # Advance past qpprime_y_zero_transform_bypass_flag, scaling matrices, POC, ref frames, dimensions, crop to reach VUI.
+        if profile in (100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135):
+            br.u(1)  # qpprime_y_zero_transform_bypass_flag
+            if br.u(1):  # seq_scaling_matrix_present_flag
+                for k in range(8 if chroma_idc != 3 else 12):
+                    if br.u(1):
+                        sz = 16 if k < 6 else 64
+                        last, nxt = 8, 8
+                        for _ in range(sz):
+                            if nxt != 0:
+                                nxt = (last + br.se() + 256) % 256
+                            last = last if nxt == 0 else nxt
+        br.ue()  # log2_max_frame_num_minus4
+        poc_type = br.ue()
+        if poc_type == 0:
+            br.ue()
+        elif poc_type == 1:
+            br.u(1)
+            br.se()
+            br.se()
+            for _ in range(br.ue()):
+                br.se()
+        br.ue()  # max_num_ref_frames
+        br.u(1)  # gaps_in_frame_num_value_allowed_flag
+        br.ue()  # pic_width_in_mbs_minus1
+        br.ue()  # pic_height_in_map_units_minus1
+        if not br.u(1):  # frame_mbs_only_flag
+            br.u(1)
+        br.u(1)  # direct_8x8_inference_flag
+        if br.u(1):  # frame_cropping_flag
+            br.ue(); br.ue(); br.ue(); br.ue()
+        if br.u(1):  # vui_parameters_present_flag
+            if br.u(1):  # aspect_ratio_info_present_flag
+                if br.u(8) == 255:
+                    br.u(16); br.u(16)
+            if br.u(1):  # overscan_info_present_flag
+                br.u(1)
+            if br.u(1):  # video_signal_type_present_flag
+                info["video_format"] = br.u(3)
+                info["video_full_range_flag"] = br.u(1)
+                if br.u(1):  # colour_description_present_flag
+                    info["colour_primaries"] = br.u(8)
+                    info["transfer_characteristics"] = br.u(8)
+                    info["matrix_coefficients"] = br.u(8)
+    except IndexError:
+        pass
+    return info
 
 
 def _read_moov(path: Path) -> tuple[bytes | None, int]:
@@ -236,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify MP4/H.264 metadata without ffmpeg.")
     parser.add_argument("paths", nargs="+", type=Path, help="MP4 clip path(s).")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    parser.add_argument("--check-vui", action="store_true", help="Include SPS VUI full-range/color metadata.")
     args = parser.parse_args(argv)
 
     results = [verify_mp4(p) for p in args.paths]
@@ -250,10 +303,16 @@ def main(argv: list[str] | None = None) -> int:
             prof = f"{h.get('profile_name')} L{h.get('level')} {h.get('bit_depth_luma')}-bit {h.get('chroma')}" if h else "unknown"
             tkhd = f"{int(r['tkhd_w'])}x{int(r['tkhd_h'])}" if "tkhd_w" in r else "?"
             gop = "All-Intra" if r.get("all_intra") else f"gop={r.get('gop')}"
+            vui_str = ""
+            if args.check_vui and "video_full_range_flag" in h:
+                vui_str = (
+                    f" | vui full_range={h['video_full_range_flag']} "
+                    f"p/t/m={h.get('colour_primaries')}/{h.get('transfer_characteristics')}/{h.get('matrix_coefficients')}"
+                )
             print(
                 f"{r['file']}: {r.get('res')} (tkhd {tkhd}) | {prof} | {gop} | "
                 f"{r.get('dur_s')}s {r.get('frames')}f ({r.get('fps')} fps, const={r.get('stts_constant_cadence')}) | "
-                f"{r.get('mbps')} Mbps ({r.get('mb')} MB)"
+                f"{r.get('mbps')} Mbps ({r.get('mb')} MB){vui_str}"
             )
     return 0 if all(r.get("ok") for r in results) else 1
 
