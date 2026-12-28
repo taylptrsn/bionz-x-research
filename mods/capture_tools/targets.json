@@ -1,0 +1,55 @@
+{
+  "mod_file": "CaptureTools.mod",
+  "pack_name": "Capture Tools",
+  "on": "ct_on",
+  "off": "ct_off",
+  "sources": [
+    "mods/capture_tools/capture_tools.c",
+    "mods/capture_tools/build_v2_macos.sh"
+  ],
+  "contributor": "taylptrsn",
+  "cflags": [
+    "--target=thumbv7-linux-gnueabi",
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-mno-movt",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-parameter",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "submenu_bss_off": 0,
+    "submenu_cfg": "ct_cfg_changed",
+    "submenu_items": [
+      "Mode:0:Off|Bulb Timer|Interval",
+      "Bulb Time:1:10 s|30 s|1 min|2 min|5 min|10 min",
+      "Interval:2:1 s|2 s|5 s|10 s|30 s|60 s",
+      "Shots:0:5|10|25|50|100|Cont"
+    ]
+  },
+  "install_path": "mods/capture_tools/CaptureTools.mod",
+  "test_modules": [
+    "tests.test_capture_tools_a7c"
+  ],
+  "targets": {
+    "ilce_7c_203": {
+      "defines": [],
+      "bss": 84,
+      "hooks": [],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+    }
+  }
+}

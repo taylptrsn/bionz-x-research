@@ -254,6 +254,16 @@
         "mods/focus_bracket_a7c/targets.json": "013945e8b38537e978115619bc74f226f03d8d32f840f16d56c77ebbaae2ef96"
       },
       "rebuild_cmd": "bash mods/focus_bracket_a7c/build_v2_macos.sh /tmp/focusbracket-build"
+    },
+    {
+      "mod_path": "mods/capture_tools/CaptureTools.mod",
+      "mod_sha256": "2388c719382cb0d26e24e1abf62eb1d6faec5106e4563b4ded5e6fc7950fa786",
+      "sources": {
+        "mods/capture_tools/capture_tools.c": "35753b8794561ec4b0f966a809cdb9814010d11f5ffb7cc62fe56ce86a2059c8",
+        "mods/capture_tools/build_v2_macos.sh": "7412d42a18d130837b6c8b905e170ea7bccb793a02929977b487437b47426d1e",
+        "mods/capture_tools/targets.json": "c873098048b65f8fc7a8a0c85860dbdae5aed615952fafb2265ccb5603ec53b3"
+      },
+      "rebuild_cmd": "bash mods/capture_tools/build_v2_macos.sh /tmp/capturetools-build"
     }
   ]
 }
