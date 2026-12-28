@@ -5947,7 +5947,8 @@
         "C2600025",
         "C2600026",
         "C2600027",
-        "C2600029"
+        "C2600029",
+        "C2600030"
       ],
       "inactive_claims": [
         "C18",
@@ -38042,6 +38043,15 @@
         "kind": "claim",
         "id": "C2600029",
         "file": "2600029-a7c-perffix-p0-and-v2.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600030": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600030",
+        "file": "2600030-a7c-lrubump-live-verify.md",
         "status": "verified-physical"
       }
     ],
@@ -70618,6 +70628,9 @@
       "mods"
     ],
     "2600029-a7c-perffix-p0-and-v2.md": [
+      "mods"
+    ],
+    "2600030-a7c-lrubump-live-verify.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

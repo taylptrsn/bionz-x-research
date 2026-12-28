@@ -47,6 +47,7 @@ records = [
   "E2600026",
   "E2600027",
   "E2600029",
+  "E2600030",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1141,3 +1142,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, zero crashes): (1) Phase 0 read-only baseline decoded WidgetSystem ws=0x0008ecc8 (stock [ws+0x480]=1 30fps step, flipped 1->0->1; GestureAnalyzer [ws+0x20]=[800,300,800,800,200,32,200,2000]) and libra cache_mgr=0x00066828 (+0x4b0=8), proving all 4 large image_*.uxc atlases remain pinned in active +0x4a8 rather than the evicted 8-slot LRU +0x4a0 (Phase 3B GO with <128 KB size filter; mem_avail_kb=29.0-29.5 MB). (2) Upgraded PerfFix v2 in mods/perf_fix/perf_fix.c (4-item SMNU presets + /tmp_bt/mods/perf_fix.log + division-free >=1-frame floor), rebuilt mods/ilce_7c_203/PerfFix.mod (2,872 B, code_sz=1,888, bss=44, flags=0x24, sha256 2bfc443d..., Unicorn + test_mod_integrity_ci 8/8 PASS), hot-pushed over PLU0 (idx=13, 987453909 OK reload_queued), and verified live [ws+0x480] transitions (Crisp 0000->0, Snappy 1000->0, Custom Stock 3223->1, OFF->1) with exact perf_fix.log receipt (kr_call=0 anim=0 grid=0 under virtual keys; uptime_ms 3913090->3926760, plu0_errs=0, cmd_drops=0)."
 evidence = ["E2600029"]
+
+[[claim]]
+id = "C2600030"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, zero crashes): added standalone companion mod mods/lru_bump/LruBump.mod (1,236 B, code_bytes=1,016, bss=32, flags=0x20 SMNU, sha256 e38f45ed..., Unicorn + test_mod_integrity_ci 11/11 PASS) that bumps libra::lru_cmp7 (libObj.so + 0x0085ed00, 0x2b07 0xd90b) from 8 to 16 (0x2b0f) or 24 (0x2b17) slots via mprotect + __ARM_NR_cacheflush with fail-closed signature check and exact 0x2b07 restore on OFF. Hot-pushed over PLU0 (idx=9, mod_count=20, 987757503 OK reload_queued) and verified live peek at 0x06c1bd00: 0xd90b2b07 -> 0xd90b2b0f (16) -> 0xd90b2b17 (24) -> 0xd90b2b07 (Stock) -> 0xd90b2b07 (OFF); /tmp_bt/mods/lru_bump.log recorded err=00000000 on every transition (uptime_ms 4216610->4224560, mem_avail_kb 28860->28760, plu0_errs=0, cmd_drops=0)."
+evidence = ["E2600030"]
