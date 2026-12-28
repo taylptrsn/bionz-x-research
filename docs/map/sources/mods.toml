@@ -43,6 +43,7 @@ records = [
   "E2600022",
   "E2600023",
   "E2600024",
+  "E2600025",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1109,3 +1110,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Fixed CaptureTools.mod scan_bad 444f4d53 rejection (E2600023) on ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3): removed unused --reloc-layout from mods/capture_tools/build_v2_macos.sh so pack_mod_v2 no longer emits an empty RLC1 trailer (nlib=0, nrel=0, rejected by core.c reloc_apply() !nlib). Rebuilt CaptureTools.mod (3,868 B, flags=0x20, sha256 6925e0f7e1440ca20d5cd5f8bcd0d667a5dca301de6ae66f71e9b632218aa93c; test_capture_tools_a7c + test_mod_integrity_ci 16/16 PASS), hot-pushed over PLU0 (984953483 OK reload_queued, idx=1, mod_count=18, inv=False, stale=False), and live-verified OFF -> ON -> +1.0 s -> OFF plus simultaneous Capture Tools (idx=1) + Focus Bracket (idx=7) coexistence on volatile BUS1 v3 (pid=162, monotonic uptime_ms 1430750->1436250, threads 197->199, plu0_errs=0, cmd_drops=0, zero crashes). Live S2 Bulb/Intervalometer shutter sequences remain Unicorn-only."
 evidence = ["E2600024"]
+
+[[claim]]
+id = "C2600025"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, M mode, Silent Shooting ON PA 0x044B641C=1, settled JPEG Fine 0x5004=3): SilentShutterUnlock (idx=17) unlocks Auto HDR and DRO writes under Silent Shooting. With SilentShutterUnlock OFF, writing 0xD201=32 (Auto HDR Auto) returned 0x2001 but stayed at 31 (DRO Auto). With SilentShutterUnlock ON (inh=0x155, gate=w), 0xD201=32 committed (readback=32) and 0xD201=21 (DRO Lv5) committed (readback=21); silent_shutter_unlock.log recorded 7 live ExcMgr bypasses out of 298 checks (bypass=0x7, total=0x12a) and clean restore to inh=0x0. Restored 0xD201=31, 0x5004=19, mod-off (uptime_ms=1793450, threads=199, zero crashes). Physical Auto HDR silent capture and Multi-Frame NR (not exposed as a standalone PTP prop) remain untested."
+evidence = ["E2600025"]
