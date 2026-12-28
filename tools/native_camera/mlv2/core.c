@@ -2715,6 +2715,7 @@ __attribute__((section(".rodata"), used)) static const char bus_cap_marker[4] = 
 typedef struct {
     uint32_t target;
     uint32_t refcount;
+    uint32_t tramp_va;
     uint8_t  installed;
     uint8_t  patch_size;   /* 12 or 14/16 bytes (e.g. libbackup.so Backup_read = 14 B) */
     uint8_t  pad[2];
@@ -2821,6 +2822,7 @@ _Static_assert(sizeof(((MlBusStateV2 *)0)->pub_v2) == __builtin_offsetof(MlBusAp
 static void bus_copy_v2_hook(BusHookSlot *dst, const BusV2HookSlot *src, uint8_t *tramp_dst, const uint8_t *tramp_src) {
     dst->target = src->target;
     dst->refcount = src->refcount;
+    dst->tramp_va = src->installed ? (uint32_t)tramp_src : (uint32_t)tramp_dst;
     dst->installed = src->installed;
     dst->patch_size = 12u;
     ml_memcpy(dst->orig, src->orig, 12u);
@@ -2947,6 +2949,7 @@ static int bus_hook_acquire(BusHookSlot *slot, uint8_t orig_tramp[24], const uin
     ml_memcpy(orig_tramp + off, &ldr_pc, 4u);
     ml_memcpy(orig_tramp + off + 4u, &resume, 4u);
     ml_flush_all((uint32_t)orig_tramp, (uint32_t)orig_tramp + off + 8u);
+    slot->tramp_va = (uint32_t)orig_tramp;
 
     uint32_t stub_va = (uint32_t)entry_stub | 1u;
     if ((slot->target & 3u) == 0u) {
@@ -3057,7 +3060,7 @@ static uint32_t bus_ev_handler(void *mgr, void *ev, uint32_t notify) {
         }
         return 0u;
     }
-    return ((uint32_t (*)(void *, void *, uint32_t))((uint32_t)b->ev_orig_tramp | 1u))(mgr, ev, notify);
+    return ((uint32_t (*)(void *, void *, uint32_t))((b->ev_hook.tramp_va ? b->ev_hook.tramp_va : (uint32_t)b->ev_orig_tramp) | 1u))(mgr, ev, notify);
 }
 
 static int bus_raw_input_handler(void *mgr, void *ev, uint32_t a2) {
@@ -3071,13 +3074,13 @@ static int bus_raw_input_handler(void *mgr, void *ev, uint32_t a2) {
         int rc = ((MlBusRawInputCb)snap[i].cb)(mgr, ev, a2, snap[i].user);
         if (rc == MLV2_EVT_SWALLOW) return 0;
     }
-    return ((int (*)(void *, void *, uint32_t))((uint32_t)b->raw_input_orig_tramp | 1u))(mgr, ev, a2);
+    return ((int (*)(void *, void *, uint32_t))((b->raw_input_hook.tramp_va ? b->raw_input_hook.tramp_va : (uint32_t)b->raw_input_orig_tramp) | 1u))(mgr, ev, a2);
 }
 
 static int bus_bkup_read_handler(uint32_t bk4_id, uint8_t *buf) {
     MlBusState *b = bus_state_get();
     if (!b) return -1;
-    int rc = ((int (*)(uint32_t, uint8_t *))((uint32_t)b->bkup_read_orig_tramp | 1u))(bk4_id, buf);
+    int rc = ((int (*)(uint32_t, uint8_t *))((b->bkup_read_hook.tramp_va ? b->bkup_read_hook.tramp_va : (uint32_t)b->bkup_read_orig_tramp) | 1u))(bk4_id, buf);
     /* Preserve positive byte-count ABI (rc >= 0) and apply lock-free fast-path skip when idle. */
     if (rc >= 0 && buf && __atomic_load_n(&b->bkup_active_count, __ATOMIC_ACQUIRE) > 0u) {
         bus_lock(b);
@@ -3105,7 +3108,7 @@ static void bus_render_handler(void *cmd, const void *records, int count) {
         if (snap[i].phase == MLV2_RENDER_BEFORE)
             ((MlBusRenderCb)snap[i].cb)(cmd, records, count, MLV2_RENDER_BEFORE, snap[i].user);
 
-    ((void (*)(void *, const void *, int))((uint32_t)b->render_orig_tramp | 1u))(cmd, records, count);
+    ((void (*)(void *, const void *, int))((b->render_hook.tramp_va ? b->render_hook.tramp_va : (uint32_t)b->render_orig_tramp) | 1u))(cmd, records, count);
 
     for (uint32_t i = 0; i < n; i++)
         if (snap[i].phase == MLV2_RENDER_AFTER)
@@ -3123,7 +3126,7 @@ static uint32_t bus_ppf_handler(void *job) {
     for (uint32_t i = 0; i < n; i++)
         ((MlBusPpfCb)snap[i].cb)(job, snap[i].user);
 
-    return ((uint32_t (*)(void *))((uint32_t)b->ppf_orig_tramp | 1u))(job);
+    return ((uint32_t (*)(void *))((b->ppf_hook.tramp_va ? b->ppf_hook.tramp_va : (uint32_t)b->ppf_orig_tramp) | 1u))(job);
 }
 
 /* libra::getArchive(db_obj, name_obj, grp, arch, out_handle) detour:
@@ -3135,7 +3138,7 @@ static void *bus_uxc_handler(void *db_obj, const uint8_t *name_obj, uint32_t grp
     if (name_obj && (uint32_t)name_obj >= 0x00100000u && (name_obj[0] & 0x80u)) {
         uxc_name = (const char *)(name_obj + 1);
     }
-    void *ret = ((void *(*)(void *, const uint8_t *, uint32_t, uint32_t, void **))((uint32_t)b->uxc_orig_tramp | 1u))(
+    void *ret = ((void *(*)(void *, const uint8_t *, uint32_t, uint32_t, void **))((b->uxc_hook.tramp_va ? b->uxc_hook.tramp_va : (uint32_t)b->uxc_orig_tramp) | 1u))(
         db_obj, name_obj, grp, arch, out_handle);
     BusUxcSnap snap[MLV2_BUS_MAX_SUBS];
     uint32_t n = 0u;
@@ -3204,7 +3207,7 @@ static void bus_ui_dispatch_handler(void *vm, void *ev) {
             }
         }
     }
-    ((void (*)(void *, void *))((uint32_t)b->ui_dispatch_orig_tramp | 1u))(vm, ev);
+    ((void (*)(void *, void *))((b->ui_dispatch_hook.tramp_va ? b->ui_dispatch_hook.tramp_va : (uint32_t)b->ui_dispatch_orig_tramp) | 1u))(vm, ev);
 }
 
 /* ---- MlBusApi exported methods ---- */
