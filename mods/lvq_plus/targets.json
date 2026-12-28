@@ -1,0 +1,48 @@
+{
+  "mod_file": "LVQPlus.mod",
+  "pack_name": "LVQ+",
+  "on": "lvq_on",
+  "off": "lvq_off",
+  "sources": [
+    "mods/lvq_plus/lvq_plus.c",
+    "mods/lvq_plus/build_v2_macos.sh"
+  ],
+  "contributor": "taylptrsn",
+  "cflags": [
+    "--target=thumbv7-linux-gnueabi",
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-mno-movt",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-parameter",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "submenu_items": []
+  },
+  "install_path": "mods/lvq_plus/LVQPlus.mod",
+  "test_modules": [
+    "tests.test_lvq_plus_a7c"
+  ],
+  "targets": {
+    "ilce_7c_203": {
+      "defines": [],
+      "bss": 32,
+      "hooks": [],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+    }
+  }
+}

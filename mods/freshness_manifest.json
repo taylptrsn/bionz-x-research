@@ -356,6 +356,16 @@
         "mods/button_shift/build_macos.sh": "4ce66ec78c368e248801670e31e352b6cb6158416a5cea4912f6112d8e810ff7"
       },
       "rebuild_cmd": "bash mods/button_shift/build_macos.sh /tmp/bs-build"
+    },
+    {
+      "mod_path": "mods/lvq_plus/LVQPlus.mod",
+      "mod_sha256": "19720feaf4d711e4519f149f2dd1419f5b445640e81e93c1e0885c3f505926f3",
+      "sources": {
+        "mods/lvq_plus/lvq_plus.c": "d7b31e9c46d1e09c571b073c0bb5f63688b52d7528fa281ca2453e8f0e4e543b",
+        "mods/lvq_plus/build_v2_macos.sh": "7b3653114c9ac10c408ae0ca00bb58a4a11f70a7cf22df45cab74cfbd701c4c1",
+        "mods/lvq_plus/targets.json": "8353f8caad56ddb4bcf3d23a95b32fd683b88d7a3c5156b382070e73fb0153a0"
+      },
+      "rebuild_cmd": "bash mods/lvq_plus/build_v2_macos.sh /tmp/lvqplus-build"
     }
   ]
 }
