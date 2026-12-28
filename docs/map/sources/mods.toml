@@ -45,6 +45,7 @@ records = [
   "E2600024",
   "E2600025",
   "E2600026",
+  "E2600027",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1125,3 +1126,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, zero crashes): (1) Recorded 4 paired 4K 25p 8-bit 4:2:0 clips (C0051..C0054.MP4, 97.88-104.87 Mbps, gop=24, mp4_verify + AVFoundation t=1.48s): Stock (lap_var=24.559, overshoot_p95=0.5718, flat_y=0.7443, flat_cb=0.1076, flat_cr=0.1076); DcvSoft ON (3/3 bind-mounts, lap_var=24.048 -2.1%, overshoot_p95=0.5701, flat_y=0.7322 -1.6%, cb/cr=0.1076, mad=1.7194); MovieNR ON [0,1] (both blocks OFF, lap_var=24.872 +1.3%, overshoot_p95=0.5647, flat_y=0.7949 +6.8%, flat_cb=0.4762 4.43x, flat_cr=0.5788 5.38x, mad=1.8818); DcvSoft+MovieNR ON (lap_var=24.791 +0.9%, overshoot_p95=0.5644 lowest, flat_y=0.7810 +4.9%, flat_cb=0.4681 4.35x, flat_cr=0.5750 5.34x, mad=2.2993). All 4 clips stopped on attempt 1 and were cleaned from SD. (2) Silent Auto HDR shutter fire (0xD201=35 +3 EV, JPEG Fine 0x5004=3, Silent Shooting ON PA 0x044B641C=1, SilentShutterUnlock ON) fired cleanly (rcs=0x2001x4, bypass=0x6/0x1ae, clean restore to inh=0x0); saved-JPEG pixel DR delta remains open because SaveMedia was PC Only (0xD222=1)."
 evidence = ["E2600026"]
+
+[[claim]]
+id = "C2600027"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile BUS1 v3, pid=162, MF 0x500a=1, JPEG Fine 0x5004=3, full 6000x4000 JPEGs pulled directly over Sony RAM handle 0xFFFFC001 via 0xD215 & 0x8000): (1) FilmPost.mod (3ca93351..., Manual [0,0,1,0,1], fp_jpg #0001 wh=1770x0fa0 sz=005b19f4->004bd500 nw=3 ms=00a75d) produced verified pixel-level output vs OFF control (DSC08650 vs DSC08651, byte_identical=False, dt=43.7s vs 0.95s): lap_var 49.019->71.187 (+45.2%), flat_y_std_med 1.0209->1.4021 (+37.3%), red_excess_all 32.804->33.460 (+0.6563), hi>245 0.035%->0.008%, y_mad=3.9272 (p99=14.608, max=76.5). (2) Silent Auto HDR +3 EV (0xD201=35, Silent Shooting ON PA 0x044B641C=1, SilentShutterUnlock ON inh=0x155) pulled DSC01722.JPG (3,723,082 B) with dt=3.06s vs 0.90-0.95s single-frame controls (3.3x latency, multi-frame silent HDR merge; bypass=0x1/0xe9, clean restore to DMF/RAW+JPEG/DRO Auto/OFF, uptime_ms=2745240, threads=199, zero crashes)."
+evidence = ["E2600027"]
