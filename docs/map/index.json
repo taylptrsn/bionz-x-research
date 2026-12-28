@@ -5958,7 +5958,8 @@
         "C2600036",
         "C2600037",
         "C2600038",
-        "C2600039"
+        "C2600039",
+        "C2600040"
       ],
       "inactive_claims": [
         "C18",
@@ -38152,6 +38153,15 @@
         "kind": "claim",
         "id": "C2600039",
         "file": "2600039-a7c-pp-detail-map-and-mp4-vui-fullrange.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600040": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600040",
+        "file": "2600040-a7c-auto-iq-opd-ettr-and-smart-dual-gain.md",
         "status": "verified-physical"
       }
     ],
@@ -70761,6 +70771,9 @@
       "mods"
     ],
     "2600039-a7c-pp-detail-map-and-mp4-vui-fullrange.md": [
+      "mods"
+    ],
+    "2600040-a7c-auto-iq-opd-ettr-and-smart-dual-gain.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

@@ -58,6 +58,7 @@ records = [
   "E2600037",
   "E2600038",
   "E2600039",
+  "E2600040",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1229,3 +1230,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "ILCE-7C FW 2.03 Plan 3 (taylptrsn; ILCE-6400/other bodies untested): (1) Located LiroSeq static PP state getter 0x63c3563c returning VA 0x644b6150 (PA 0x044b6150), and live read-only phys-peek 0x044b6310 confirmed all 7 PP_Detail* fields at PA 0x044b6316..0x044b631c (Mode=0, Level=0, VHBalance=0, BWBalance=2, Limit=7, Crispening=0, HighlightDetailSet=0). (2) Extended tools/research/mp4_verify.py with --check-vui SPS VUI parsing and added stdlib-only non-re-encoding tools/research/mp4_vui_patch.py (tests/test_mp4_vui_patch.py 2/2 PASS in 0.051 s, verified copy patch 0->1 on real C0029.MP4 keeping exact size and leaving original untouched; C0029/C0010 full_range=0 p/t/m=1/11/1, C0035 PP8 full_range=1 p/t/m=2/2/2)."
 evidence = ["E2600039"]
+
+[[claim]]
+id = "C2600040"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Implemented and physically verified mods/auto_iq/AutoIQ.mod (taylptrsn; ILCE-7C FW 2.03 only, 1,740 B, code_bytes=1,384, bss=32, flags=0x20 SMNU, sha256 225701fb..., Unicorn 3/3 PASS) combining linear 9x11 AE OPD ETTR headroom metering (PA 0x0447cb38 + 0x04494e04/0x04495668) with smart OPD-gated IMX410 Mconv DualGain switching (PA 0x037b12b6/0x037b1d60/0x037b1e46, hysteresis 16384/32768). Live PLU0 (idx=1, inv=false, stale=false, pid=162, plu0_errs=0) verified byte-exact phys-peek transitions (stock -> Force HCG -> Force LCG -> stock restore, err=00000000 across all 13 log entries), exact ETTR margin stepping (+5 / 0 / +10 ev10 at max_w2 ~27.5-29.2k), hysteresis hold at ~29k, and a reproducible Force LCG OPD spike (~154-158k, ev10=-20)."
+evidence = ["E2600040"]
