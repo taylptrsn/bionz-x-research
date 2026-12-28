@@ -87,13 +87,14 @@ for h in "${HOOKS[@]}"; do HOOK_ARGS+=(--hook "$h"); done
   --name "PerfFix" \
   --on perf_on \
   --off perf_off \
-  --bss 44 \
+  --bss 84 \
   --submenu-bss-off 0 \
   --submenu-cfg pf_cfg_changed \
   --submenu-item 'Profile:0:Crisp (Default)|Snappy|Aggressive|Custom' \
   --submenu-item 'Key Repeat:0:Fast (60/25)|Faster (45/18)|Stock' \
   --submenu-item 'Anim Speed:0:3x (2-4f)|5x (1-2f)|Stock' \
   --submenu-item 'Scroll & Step:0:60fps + 0.65|60fps + 0.85|60fps + 1.0|Stock' \
+  --submenu-item 'UXC Anims:0:On (Default)|Off' \
   "${HOOK_ARGS[@]}" \
   --reloc-layout "$LAYOUT" \
   --out "$OUT/PerfFix.mod"

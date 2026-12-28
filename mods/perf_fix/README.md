@@ -1,10 +1,10 @@
-# `PerfFix.mod` (v2) — UI Pacing & `SMNU` Presets
+# `PerfFix.mod` (v2.1) — UI Pacing, `SMNU` Presets & `.uxc` GOT Redirect
 
 Author / contributor: `taylptrsn`
 
-> **Target status:** **`ILCE-7C` FW 2.03 only** (physically verified, `E2600029`; untested on `ILCE-6400` / other bodies for v2).
+> **Target status:** **`ILCE-7C` FW 2.03 only** (physically verified, `E2600029`, `E2600031`; untested on `ILCE-6400` / other bodies for v2/v2.1).
 
-RAM-only `SMOD v2` (`RLC1 | SMNU`, `flags=0x24`, `ALIGN(8)`, `AUTO_ON=0`, zero `/dev/mem`) mod that tunes `libObj.so` UI pacing, switches `WidgetSystem` `[ws + 0x480]` to 60 fps frame step (`1 -> 0`, restored verbatim on `OFF`), and logs per-hook counters to `/tmp_bt/mods/perf_fix.log` on `ON`, `CFG`, and `OFF` only (zero hot-path file I/O).
+RAM-only `SMOD v2` (`RLC1 | SMNU`, `flags=0x24`, `ALIGN(8)`, `AUTO_ON=0`, zero `/dev/mem`) mod that tunes `libObj.so` UI pacing, switches `WidgetSystem` `[ws + 0x480]` to 60 fps frame step (`1 -> 0`, restored verbatim on `OFF`), redirects both `R_ARM_JUMP_SLOT` `.got.plt` entries for `AnimationParts::setDurationTime` (`libObj.so + 0x013d4014`, `viewUnified2.so + 0x00b854a4`, lazy-PLT-aware with `>= 16 ms` floor and byte-exact restore on `OFF`), and logs per-hook counters to `/tmp_bt/mods/perf_fix.log` on `ON`, `CFG`, and `OFF` only (zero hot-path I/O).
 
 ## Submenu (`SMNU`, live-reconfigurable via `pf_cfg_changed`)
 
@@ -14,6 +14,7 @@ RAM-only `SMOD v2` (`RLC1 | SMNU`, `flags=0x24`, `ALIGN(8)`, `AUTO_ON=0`, zero `
 | `1` | `Key Repeat` | `Fast (60/25)` \| `Faster (45/18)` \| `Stock` | Clamps `(repeat0, repeat)` in `InputService::SetKeyRepeat` (`stop == 0`) |
 | `2` | `Anim Speed` | `3x (2-4f)` \| `5x (1-2f)` \| `Stock` | Division-free scaling (`cur/3` clamp `[2, 4]`, `cur/5` clamp `[1, 2]`, hard `>= 1`-frame floor) |
 | `3` | `Scroll & Step` | `60fps + 0.65` \| `60fps + 0.85` \| `60fps + 1.0` \| `Stock` | `[ws + 0x480] = 0` and `[grid + 0x364]` float rate (`0x3f266666` / `0x3f59999a` / `0x3f800000`) |
+| `4` | `UXC Anims` | `On (Default)` \| `Off` | Scales declarative `.uxc` `setDurationTime(ms)` by `/3` or `/5` (`>= 16 ms` floor) |
 
 ## Build & Verify
 
@@ -23,4 +24,4 @@ bash mods/perf_fix/build_v2_macos.sh /tmp/perffix-build --target ilce_7c_203
 ./venv/bin/python -m unittest tests.test_mod_integrity_ci -v
 ```
 
-`ILCE-7C` FW 2.03 artifact: `mods/ilce_7c_203/PerfFix.mod` (`2,872 B`, `code_sz=1,888`, `bss=44`, `flags=0x24`, SHA-256 `2bfc443d336b16e1ccdba7b57eeb58ddbc31060f51cb2b1928dfec5140c1a290`).
+`ILCE-7C` FW 2.03 artifact: `mods/ilce_7c_203/PerfFix.mod` (`4,080 B`, `code_sz=2,960`, `bss=84`, `flags=0x24`, SHA-256 `9536c0421707e1d44b456d2fe5a81a2f47cb80a36f80dfd726eceee89daddced`).

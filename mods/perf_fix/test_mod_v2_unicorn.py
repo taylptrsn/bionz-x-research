@@ -31,7 +31,7 @@ magic, ver, flags, name, code_size, fnv, bss, on_off, off_off, hooks = struct.un
 assert magic == 0x444F4D53, f"bad magic {magic:#x}"
 assert ver == 2, f"bad ver {ver}"
 assert name.rstrip(b"\0") == b"PerfFix", name
-assert bss == 44, f"unexpected bss {bss}"
+assert bss == 84, f"unexpected bss {bss}"
 assert hooks == 7, f"expected 7 hooks, got {hooks}"
 assert (flags & 4) != 0, "expected FLAG_RELOC (4)"
 assert (flags & SMOD_V2_FLAG_SUBMENU) != 0, "expected FLAG_SUBMENU (32)"
@@ -101,7 +101,7 @@ assert rlc_libs == 1 and rlc_count == 8, f"expected 1 lib / 8 words, got {rlc_li
 smnu_off = rlc_off + 8 + 32 * rlc_libs + 4 * rlc_count + 4
 smnu_magic, smnu_items, smnu_bss_off, _, cfg_off = struct.unpack_from("<IBBHI", mod, smnu_off)
 assert smnu_magic == 0x554E4D53, f"expected SMNU trailer, got {smnu_magic:#x}"
-assert smnu_items == 4 and smnu_bss_off == 0 and (cfg_off & 1) == 1
+assert smnu_items == 5 and smnu_bss_off == 0 and (cfg_off & 1) == 1
 
 BASE = 0x40AB3000
 STACK = 0x40FE0000
@@ -165,8 +165,8 @@ def call(addr: int, r0=0, r1=0, r2=0, r3=0, stack_args=()):
     return mu.reg_read(A.UC_ARM_REG_R0)
 
 
-def set_cfg(prof: int, kr: int = 0, anim: int = 0, scr: int = 0):
-    mu.mem_write(BASE + code_size, bytes([prof, kr, anim, scr]))
+def set_cfg(prof: int, kr: int = 0, anim: int = 0, scr: int = 0, uxc: int = 0):
+    mu.mem_write(BASE + code_size, bytes([prof, kr, anim, scr, uxc]))
     assert call(BASE + cfg_off) == 0
 
 
@@ -224,8 +224,9 @@ assert struct.unpack("<I", mu.mem_read(OBJ_BUF + 0x364, 4))[0] == 0x3E4CCCCD
 assert call(BASE + off_off) == 0
 assert struct.unpack("<I", mu.mem_read(WS_BUF + 0x480, 4))[0] == 1
 joined = "".join(logs)
-assert "pf_on  cfg=0000 ws_orig=00000001 ws_new=00000000" in joined, joined
-assert "pf_cfg cfg=1000 ws_step=00000000" in joined, joined
-assert "pf_off kr_call=00000003 kr_clmp=00000002 anim=00000004 grid=00000003 ws_rst=00000001" in joined, joined
+assert "pf_on  cfg=00000 ws_orig=00000001 ws_new=00000000" in joined, joined
+assert "pf_cfg cfg=10000 ws_step=00000000" in joined, joined
+assert "pf_off kr_call=00000003 kr_clmp=00000002 anim=00000004 grid=00000003" in joined, joined
+assert "ws_rst=00000001" in joined, joined
 print("PerfFix v2 Unicorn test PASS")
 print(joined.strip())

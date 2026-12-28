@@ -237,11 +237,11 @@
     },
     {
       "mod_path": "mods/ilce_7c_203/PerfFix.mod",
-      "mod_sha256": "2bfc443d336b16e1ccdba7b57eeb58ddbc31060f51cb2b1928dfec5140c1a290",
+      "mod_sha256": "9536c0421707e1d44b456d2fe5a81a2f47cb80a36f80dfd726eceee89daddced",
       "sources": {
-        "mods/perf_fix/perf_fix.c": "c10884fd894b9fff3db8333728745ea02db2bbf0f733ceded2f6db4a6daf1f3a",
+        "mods/perf_fix/perf_fix.c": "925d17d3f32e3c9541ecff6eff0b5fdd186b9e9bbf1d545c3495abf1da892654",
         "mods/perf_fix/perf_fix_trampoline.S": "e35b6508fdc0fe2e90b13474ff6c5a24d7f421caa9da16602468d7f7c4af80f9",
-        "mods/perf_fix/build_v2_macos.sh": "2da46576c4a137437b57c50f9c91f29871edd47792b3aed099589718eea62265"
+        "mods/perf_fix/build_v2_macos.sh": "80c9f150015c991a656f5560744fc87f874d6e8110ce0a3be677b8713c0718fd"
       },
       "rebuild_cmd": "bash mods/perf_fix/build_v2_macos.sh /tmp/perffix-a7c --target ilce_7c_203"
     },
