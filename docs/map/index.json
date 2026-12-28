@@ -5953,7 +5953,8 @@
         "C2600031",
         "C2600032",
         "C2600033",
-        "C2600034"
+        "C2600034",
+        "C2600035"
       ],
       "inactive_claims": [
         "C18",
@@ -38102,6 +38103,15 @@
         "kind": "claim",
         "id": "C2600034",
         "file": "2600034-a7c-arrivederci-live-imx410-hcg-and-raw-tiff.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600035": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600035",
+        "file": "2600035-a7c-sd-mod-staging-and-manual-iso-raw-bracket.md",
         "status": "verified-physical"
       }
     ],
@@ -70696,6 +70706,9 @@
       "mods"
     ],
     "2600034-a7c-arrivederci-live-imx410-hcg-and-raw-tiff.md": [
+      "mods"
+    ],
+    "2600035-a7c-sd-mod-staging-and-manual-iso-raw-bracket.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

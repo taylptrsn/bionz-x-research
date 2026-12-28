@@ -53,6 +53,7 @@ records = [
   "E2600032",
   "E2600033",
   "E2600034",
+  "E2600035",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1189,3 +1190,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) Live-verified ArrivederciLive.mod (28,844 B, flags=0x110, sha256 840cf04c...) over PLU0 (1049699903 OK reload_queued, idx=0, inv=false, stale=false, OFF -> ON -> 1.0 s -> OFF, pid=162, monotonic uptime_ms 10465580->10469020, plu0_errs=0, cmd_drops=0, zero crashes), promoting E2600028. (2) Added validate_dark_frame() (--force-dark override) and stdlib/NumPy write_linear_rgb16_tiff() (--export-tiff) to tools/research/raw_burst_fusion.py (tests.test_raw_burst_fusion 10/10 PASS). (3) Mapped C_ImagerCtrl_IMX410 (av-cam.bin base 0x635c6000, vtable file 0xfeac08) Mconv Dual Conversion Gain contract offline with exact VAs/PAs/Thumb-2 bytes for SetReadZ (0x637b12b6, 0x637b12e4, 0x637b1306) and SetRead (0x637b1d60, 0x637b1de6, 0x637b1e08, 0x637b1e46). Open: manual-ISO +/-2 EV live capture (0xD215 stayed 0x0), SD /MODS/ staging (untouched; MSC->PC Remote needs macOS sudo), and upstream ECDrvParam Mconv producer."
 evidence = ["E2600034"]
+
+[[claim]]
+id = "C2600035"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) Touchless MSC round-trip staged 4 verified ALIGN(8) AUTO_ON=0 mods to /Volumes/Untitled/MODS/ with bit-exact SHA-256 readback and zero ._* files (PERFFIX.MOD 4,080 B 9536c042..., LRUBUMP.MOD 1,236 B e38f45ed..., CAPTOOLS.MOD 3,868 B 6925e0f7..., ARRILIVE.MOD 28,844 B 840cf04c...), leaving PRISMLNK.MOD/FILMSIMS.MOD/card.tar//setting untouched; returned touchlessly to PC Remote (054C:0D2B, doctor ok=true, pid=162, uptime_ms=11884630). (2) Polling 0x500A==1 settled unlocked deterministic 0xD215/0xFFFFC001 ARW capture (3 EXIF-verified manual ISO 3200 frames: DSC01416 1/640 s, DSC01417 1/160 s, DSC01418 1/40 s, ev_offsets=[-2.0, 0.0, 2.0], pid=162, uptime_ms=12143330, zero crashes); raw_burst_fusion.py --bracket --preview --export-tiff produced 35 MiB merged_bracket_lin16.tiff (flat_snr_db 11.389->13.464 dB). Honest caveat: raw means stayed 0.0307-0.0320 across 4x nominal EXIF shutter steps while E-Shutter Speed was ON, so follow-up bracket with E-Shutter Speed OFF is needed for true physical 4x DR scaling."
+evidence = ["E2600035"]
