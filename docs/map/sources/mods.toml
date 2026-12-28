@@ -56,6 +56,7 @@ records = [
   "E2600035",
   "E2600036",
   "E2600037",
+  "E2600038",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1213,3 +1214,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Implemented and physically verified mods/dual_gain/DualGain.mod (taylptrsn; ILCE-7C FW 2.03 only, 1,132 B, code_bytes=912, bss=32, flags=0x20 SMNU, sha256 0c866e85..., Unicorn 3/3 + test_mod_integrity_ci 9/9 PASS). Fail-closed single-page /dev/mem patch on 0x037b1000 overrides the 3 IMX410 Mconv Thumb-2 sites (0x037b12b6, 0x037b1d60, 0x037b1e46) driving 0x05E1/0x05A6/0x05F7/0x041F/0x05E2. Live PLU0 (idx=6, inv=false, stale=false, pid=162, plu0_errs=0) verified byte-exact phys-peek transitions (Auto -> Force HCG -> Force LCG -> OFF stock restore, err=00000000). Real 24 MP ARW2 captures at 0.008 s (E-Shutter Speed OFF): Force HCG at ISO 64 (DSC06537) beat Stock at ISO 500 (DSC06536) in both linear mean (0.009180 vs 0.007650, 1.20x) and flat SNR (13.59 vs 10.72 dB, +2.87 dB, flat_std 0.0002487 vs 0.0003073); Force LCG at ISO 1250 (DSC06539) dropped to 0.498x linear mean vs Stock at ISO 500 (DSC06538), proving true pre-ADC analog conversion-gain control on physical IMX410 silicon."
 evidence = ["E2600037"]
+
+[[claim]]
+id = "C2600038"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Ported multi-frame linear-Bayer RAW burst and +/-EV bracket fusion into Look Lab Rust workspace (taylptrsn; apps/isp-studio/, zero new Cargo deps): crates/bionz-core/src/fusion.rs (6/6 tests PASS in 0.10 s, radix-2 2D FFT + PSR gate + tile MAD ghost rejection + inverse-variance bracket merge), crates/bionz-raw/src/lib.rs (decode_raw_cfa_linear + EXIF exposure_sec/iso + write_linear_rgb16_tiff), and crates/bionz-cli/src/main.rs (bionz-cli fuse). Real ILCE-7C FW 2.03 hardware regression matched Python E2600033/E2600036: 8-frame burst +8.27 dB flat SNR (5.980->14.249 dB, 2.59x flat_std, 2.52x shadow_std, all shifts=[0,0], mean_rej=1.26%); +/-2 EV bracket 19.395 dB vs Python 19.390 dB (0.005 dB parity, 0.0% clipped highlights, 16-bit linear TIFF exported)."
+evidence = ["E2600038"]

@@ -76,7 +76,7 @@
         "mods/film_sims/live_picker/film_sim_live_trampoline.S": "f8412a8b6db014b5784a04c57af3ad412fa2c79c134cfed63fb6338538b6d789",
         "apps/isp-studio/crates/bionz-preset/src/lib.rs": "ec4987ede1d1c78c2cbf76a7819398432d77206d9270c14a906ed2465daa1923",
         "apps/isp-studio/crates/bionz-preset/src/smod_v2.rs": "42de2846927c62463f269d940bee97e68255264793f2c4d42244c358eaf90717",
-        "apps/isp-studio/crates/bionz-cli/src/main.rs": "474557e76d7d486993f87e206a5da037751593c69c1c57646968fa5a921478cb"
+        "apps/isp-studio/crates/bionz-cli/src/main.rs": "23240b425b1efb8b29d72364441c1b2f50e5950813cdbde82be926def324321e"
       },
       "rebuild_cmd": "cargo run --release --manifest-path apps/isp-studio/Cargo.toml -p bionz-cli -- live-mod mods/film_sims/presets --target a6400 --targets a6400,a6400_8257,a7c_203,a7m3_404,a7rm4a_113,a6100 -o mods/film_sims/FilmSimulations.mod"
     },

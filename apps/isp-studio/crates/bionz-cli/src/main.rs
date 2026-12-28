@@ -78,6 +78,30 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Multi-frame linear-Bayer RAW burst or ±EV exposure-bracket fusion.
+    Fuse {
+        /// Mode: burst, static, or bracket.
+        #[arg(long, default_value = "burst")]
+        mode: String,
+        /// Optional optical dark frame .ARW.
+        #[arg(long)]
+        dark: Option<PathBuf>,
+        /// Bypass the uncapped-dark sanity guard.
+        #[arg(long)]
+        force_dark: bool,
+        /// Minimum PSR peak-to-sidelobe ratio to accept a non-zero FFT shift.
+        #[arg(long, default_value_t = 6.0)]
+        min_shift_conf: f32,
+        /// Optional output path for uncompressed 16-bit linear RGB TIFF.
+        #[arg(long)]
+        export_tiff: Option<PathBuf>,
+        /// Optional JSON report output path.
+        #[arg(long)]
+        report_json: Option<PathBuf>,
+        /// Input .ARW files (frame 0 = reference).
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+    },
     /// Run the CPU and GPU integer chains and print the mismatch count.
     Parity,
     /// Print a dcv_psf table's layout and health, and optionally write a copy rescaled by --gain at
@@ -725,6 +749,88 @@ fn main() -> anyhow::Result<()> {
                     times.develop_ms, times.finish_ms, width, height, taps.len()
                 );
             }
+        }
+        Command::Fuse { mode, dark, force_dark, min_shift_conf, export_tiff, report_json, inputs } => {
+            use bionz_core::fusion::{evaluate_cfa_metrics, fuse_bracket_cfa, fuse_burst_cfa, BurstConfig};
+            let frames = inputs
+                .iter()
+                .map(|p| bionz_raw::decode_raw_cfa_linear(p))
+                .collect::<Result<Vec<_>, _>>()?;
+            let w = frames[0].width;
+            let h = frames[0].height;
+            let wb = frames[0].wb;
+            let dark_frame = match &dark {
+                Some(p) => Some(bionz_raw::decode_raw_cfa_linear(p)?),
+                None => None,
+            };
+            let dark_slice = dark_frame.as_ref().map(|d| d.cfa.as_slice());
+            let (merged, report) = match mode.as_str() {
+                "bracket" => {
+                    let mut exps = Vec::with_capacity(frames.len());
+                    for f in &frames {
+                        let e = f.exposure_sec.ok_or_else(|| anyhow::anyhow!("bracket requires EXIF exposure_sec on all inputs"))?;
+                        if e <= 0.0 {
+                            anyhow::bail!("non-positive exposure_sec: {e}");
+                        }
+                        exps.push(e);
+                    }
+                    let mut sorted = exps.clone();
+                    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let base = sorted[sorted.len() / 2];
+                    let evs: Vec<f32> = exps.iter().map(|&e| (e / base).log2() as f32).collect();
+                    let subbed: Vec<Vec<f32>> = frames
+                        .iter()
+                        .map(|f| match dark_slice {
+                            Some(d) => f.cfa.iter().zip(d.iter()).map(|(&a, &b)| a - b).collect(),
+                            None => f.cfa.clone(),
+                        })
+                        .collect();
+                    let refs: Vec<&[f32]> = subbed.iter().map(|v| v.as_slice()).collect();
+                    let (m, stats) = fuse_bracket_cfa(&refs, &evs, 0.96)?;
+                    let metrics = evaluate_cfa_metrics(&m, w, h, None);
+                    let rep = serde_json::json!({
+                        "mode": "bracket",
+                        "shape": [h, w],
+                        "iso": frames[0].iso,
+                        "base_exposure_sec": base,
+                        "stats": stats,
+                        "metrics": metrics,
+                    });
+                    (m, rep)
+                }
+                "burst" | "static" => {
+                    let refs: Vec<&[f32]> = frames.iter().map(|f| f.cfa.as_slice()).collect();
+                    let cfg = BurstConfig {
+                        align: mode != "static",
+                        min_shift_conf,
+                        force_dark,
+                        ..Default::default()
+                    };
+                    let (m, stats) = fuse_burst_cfa(&refs, w, h, dark_slice, &cfg)?;
+                    let metrics = evaluate_cfa_metrics(&m, w, h, Some(&frames[0].cfa));
+                    let m1 = evaluate_cfa_metrics(&frames[0].cfa, w, h, None);
+                    let rep = serde_json::json!({
+                        "mode": mode,
+                        "shape": [h, w],
+                        "iso": frames[0].iso,
+                        "exposure_sec": frames[0].exposure_sec,
+                        "n1_metrics": m1,
+                        "stats": stats,
+                        "metrics": metrics,
+                    });
+                    (m, rep)
+                }
+                other => anyhow::bail!("unknown --mode {other} (expected burst, static, or bracket)"),
+            };
+            if let Some(out_tiff) = &export_tiff {
+                bionz_raw::write_linear_rgb16_tiff(out_tiff, &merged, w, h, wb)?;
+            }
+            let text = serde_json::to_string_pretty(&report)?;
+            if let Some(out_json) = &report_json {
+                ensure_parent_dir(out_json)?;
+                std::fs::write(out_json, format!("{text}\n"))?;
+            }
+            println!("{text}");
         }
         Command::Compare { reference, emulated, output } => {
             let (w0, h0, a) = bionz_raw::load_display(&reference)?;

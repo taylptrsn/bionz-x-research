@@ -4,6 +4,7 @@
 //! `integer` is the bit-exact stage chain shared with the WGSL kernels.
 //! Floats are not used in `integer`. Assumption-labelled stages stay switchable.
 
+pub mod fusion;
 mod integer;
 mod oracle;
 mod profile;

@@ -5956,7 +5956,8 @@
         "C2600034",
         "C2600035",
         "C2600036",
-        "C2600037"
+        "C2600037",
+        "C2600038"
       ],
       "inactive_claims": [
         "C18",
@@ -38132,6 +38133,15 @@
         "kind": "claim",
         "id": "C2600037",
         "file": "2600037-a7c-imx410-dual-gain-mod-verified-physical.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600038": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600038",
+        "file": "2600038-look-lab-rust-raw-burst-bracket-fusion.md",
         "status": "verified-physical"
       }
     ],
@@ -70735,6 +70745,9 @@
       "mods"
     ],
     "2600037-a7c-imx410-dual-gain-mod-verified-physical.md": [
+      "mods"
+    ],
+    "2600038-look-lab-rust-raw-burst-bracket-fusion.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

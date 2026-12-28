@@ -227,6 +227,141 @@ pub fn decode_raw_frame(path: &Path) -> Result<RawFrame, RawError> {
     Ok(RawFrame { width: cw, height: ch, cfa: out, pattern, orientation: image.orientation, cam_to_srgb, iso, note })
 }
 
+/// Un-demosaiced, un-WB-scaled linear Bayer CFA plane normalized to `[0, 1]` (unclipped headroom).
+#[derive(Clone, Debug)]
+pub struct LinearCfaFrame {
+    pub width: usize,
+    pub height: usize,
+    pub cfa: Vec<f32>,
+    pub black_level: f32,
+    pub white_level: f32,
+    pub wb: [f32; 3],
+    pub iso: Option<u32>,
+    pub exposure_sec: Option<f64>,
+}
+
+/// Decode a camera `.ARW`/RAW into a black-subtracted, white-normalized linear Bayer CFA
+/// suitable for multi-frame burst and ±EV bracket fusion (`bionz_core::fusion`).
+pub fn decode_raw_cfa_linear(path: &Path) -> Result<LinearCfaFrame, RawError> {
+    use rawler::decoders::RawDecodeParams;
+    let source = rawler::rawsource::RawSource::new(path)
+        .map_err(|e| RawError::Message(format!("{}: {e}", path.display())))?;
+    let decoder = rawler::get_decoder(&source)
+        .map_err(|e| RawError::Message(format!("{}: {e}", path.display())))?;
+    let meta = decoder.raw_metadata(&source, &RawDecodeParams::default()).ok();
+    let iso = meta.as_ref().and_then(|m| exif_iso(&m.exif));
+    let exposure_sec = meta
+        .as_ref()
+        .and_then(|m| m.exif.exposure_time)
+        .and_then(|r| if r.d > 0 { Some(r.n as f64 / r.d as f64) } else { None });
+    let image = decoder
+        .raw_image(&source, &RawDecodeParams::default(), false)
+        .map_err(|e| RawError::Message(format!("{}: {e}", path.display())))?;
+    let samples = match &image.data {
+        rawler::RawImageData::Integer(values) => values,
+        rawler::RawImageData::Float(_) => return Err(RawError::Message("float RAW data is not a CFA".into())),
+    };
+    if image.cpp != 1 {
+        return Err(RawError::Message(format!("expected single-channel CFA, found {} channels", image.cpp)));
+    }
+    let full_w = image.width;
+    let (cx, cy, cw, ch) = match image.crop_area {
+        Some(rect) => (rect.p.x, rect.p.y, rect.d.w, rect.d.h),
+        None => (0, 0, full_w, image.height),
+    };
+    let (cw, ch) = (cw & !1, ch & !1);
+    let white = image.whitelevel.0.first().copied().unwrap_or(65535) as f32;
+    let black = image.blacklevel.levels.first().map(|l| l.as_f32()).unwrap_or(0.0);
+    let denom = (white - black).max(1.0);
+    let mut wb = image.wb_coeffs;
+    if !wb.iter().take(3).all(|v| v.is_finite() && *v > 0.0) {
+        wb = [2.0, 1.0, 1.5, 1.0];
+    }
+    let g = wb[1].max(1e-6);
+    let wb3 = [wb[0] / g, 1.0, wb[2] / g];
+    let mut cfa = Vec::with_capacity(cw * ch);
+    for y in 0..ch {
+        let row = (cy + y) * full_w + cx;
+        for x in 0..cw {
+            cfa.push((samples[row + x] as f32 - black) / denom);
+        }
+    }
+    Ok(LinearCfaFrame {
+        width: cw,
+        height: ch,
+        cfa,
+        black_level: black,
+        white_level: white,
+        wb: wb3,
+        iso,
+        exposure_sec,
+    })
+}
+
+/// Write an uncompressed 16-bit little-endian linear RGB baseline TIFF on the phase-exact
+/// half-resolution RGGB plane (`split_bayer_rggb`).
+pub fn write_linear_rgb16_tiff(
+    path: &Path,
+    cfa: &[f32],
+    width: usize,
+    height: usize,
+    wb: [f32; 3],
+) -> Result<(), RawError> {
+    let hw = width / 2;
+    let hh = height / 2;
+    let mut payload = Vec::with_capacity(hw * hh * 6);
+    for y in 0..hh {
+        let r0 = (2 * y) * width;
+        let r1 = r0 + width;
+        for x in 0..hw {
+            let x2 = 2 * x;
+            let r = (cfa[r0 + x2] * wb[0]).clamp(0.0, 1.0);
+            let g = (0.5 * (cfa[r0 + x2 + 1] + cfa[r1 + x2]) * wb[1]).clamp(0.0, 1.0);
+            let b = (cfa[r1 + x2 + 1] * wb[2]).clamp(0.0, 1.0);
+            payload.extend_from_slice(&((r * 65535.0 + 0.5) as u16).to_le_bytes());
+            payload.extend_from_slice(&((g * 65535.0 + 0.5) as u16).to_le_bytes());
+            payload.extend_from_slice(&((b * 65535.0 + 0.5) as u16).to_le_bytes());
+        }
+    }
+    let num_entries: u16 = 10;
+    let ifd_offset: u32 = 8;
+    let bps_offset: u32 = ifd_offset + 2 + (num_entries as u32) * 12 + 4;
+    let pixel_offset: u32 = bps_offset + 6;
+    let mut out = Vec::with_capacity(pixel_offset as usize + payload.len());
+    out.extend_from_slice(b"II");
+    out.extend_from_slice(&42u16.to_le_bytes());
+    out.extend_from_slice(&ifd_offset.to_le_bytes());
+    out.extend_from_slice(&num_entries.to_le_bytes());
+    for (tag, typ, cnt, val) in [
+        (256u16, 4u16, 1u32, hw as u32),
+        (257, 4, 1, hh as u32),
+        (258, 3, 3, bps_offset),
+        (259, 3, 1, 1),
+        (262, 3, 1, 2),
+        (273, 4, 1, pixel_offset),
+        (277, 3, 1, 3),
+        (278, 4, 1, hh as u32),
+        (279, 4, 1, payload.len() as u32),
+        (284, 3, 1, 1),
+    ] {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&typ.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&val.to_le_bytes());
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for _ in 0..3 {
+        out.extend_from_slice(&16u16.to_le_bytes());
+    }
+    out.extend_from_slice(&payload);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| RawError::Message(e.to_string()))?;
+        }
+    }
+    std::fs::write(path, out).map_err(|e| RawError::Message(e.to_string()))
+}
+
 /// Spatial tables for `develop_frame`: Bayer DCV coefficients, a 9x9 DCV with the frame width it
 /// runs at (the image is area-resized to that width first, as a model of the 6K to 4K path), or a
 /// still 11x7 DCV applied at full resolution.
