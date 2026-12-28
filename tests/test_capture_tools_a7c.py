@@ -258,7 +258,7 @@ class TestCaptureToolsA7CUnicorn(unittest.TestCase):
                 u.reg_write(A.UC_ARM_REG_R0, 13)
             elif name == "bus_capture_acquire":
                 rec["capture_acq"].append(r0)
-                u.reg_write(A.UC_ARM_REG_R0, 1 if capture_busy else 0)
+                u.reg_write(A.UC_ARM_REG_R0, 0 if capture_busy else 1)
             elif name == "bus_capture_release":
                 rec["capture_rel"].append(r0)
                 u.reg_write(A.UC_ARM_REG_R0, 0)
@@ -323,7 +323,7 @@ class TestCaptureToolsA7CUnicorn(unittest.TestCase):
         self.assertEqual(len(rec["capture_acq"]), 1)
         self.assertEqual(rec["events"], [0x15010032, 0x15010031])
         self.assertEqual(self._state_u32(emu, rec["bss_base"], ST_SHOTS_DONE), 1)
-        # ct_off after completion: join + capture release + cleanup
+        # ct_off after completion: join + cleanup; capture released once (worker exit)
         self.assertEqual(rec["joined"], [rec["created"][0][0]])
         self.assertEqual(len(rec["capture_rel"]), 1)
         self.assertEqual(len(rec["cleanup"]), 1)

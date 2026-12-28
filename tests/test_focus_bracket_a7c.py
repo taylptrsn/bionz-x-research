@@ -406,7 +406,7 @@ class TestFocusBracketA7CUnicorn(unittest.TestCase):
                 u.reg_write(A.UC_ARM_REG_R0, 12)
             elif name == "bus_capture_acquire":
                 rec["capture_acq"].append(r0)
-                u.reg_write(A.UC_ARM_REG_R0, 1 if capture_busy else 0)
+                u.reg_write(A.UC_ARM_REG_R0, 0 if capture_busy else 1)
             elif name == "bus_capture_release":
                 rec["capture_rel"].append(r0)
                 u.reg_write(A.UC_ARM_REG_R0, 0)
@@ -498,6 +498,8 @@ class TestFocusBracketA7CUnicorn(unittest.TestCase):
         self.assertEqual(rec["ael"], [])
         self.assertEqual(self._state_u32(emu, rec["bss_base"], ST_SHOTS_DONE), 5)
         self.assertEqual(self._state_u32(emu, rec["bss_base"], ST_WORKER_ACTIVE), 0)
+        # capture_owner released at worker exit (not held past the sequence)
+        self.assertEqual(len(rec["capture_rel"]), 1)
 
     def test_custom_alternating_exp_smooth_ael(self):
         emu, rec = self._run_scenario(bytes([2, 0, 0, 1, 1, 0, 0, 0]), exp_smooth_drain=True)
@@ -532,6 +534,8 @@ class TestFocusBracketA7CUnicorn(unittest.TestCase):
         emu, rec = self._run_scenario(bytes([0] * 8), race_toggle=True)
         self.assertEqual(len(rec["created"]), 1)
         self.assertEqual(rec["detached"], [rec["created"][0][0]])
+        # exactly one capture release despite fb_off + worker-exit racing
+        self.assertEqual(len(rec["capture_rel"]), 1)
 
 
 if __name__ == "__main__":

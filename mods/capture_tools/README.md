@@ -5,7 +5,7 @@ Author / contributor: `taylptrsn`
 > **Verification status:** **`ILCE-7C` FW 2.03 offline / Unicorn-verified only.**
 > Not run on a camera. `ILCE-7C` FW 2.03 only (untested on other bodies).
 
-SHA-256: `2388c719382cb0d26e24e1abf62eb1d6faec5106e4563b4ded5e6fc7950fa786`
+SHA-256: `5f8fc7f948e5605303d7a620353bcf9b0e17ad7f6c91633e2f2c88aaaa5022b8`
 
 Phase 1 of the unified capture-automation mod (spec PR 3.2): **Bulb Timer**
 and **Intervalometer** in one `.mod` slot, sharing the BUS1 `capture_owner`

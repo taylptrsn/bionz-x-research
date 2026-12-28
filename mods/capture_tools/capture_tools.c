@@ -347,6 +347,19 @@ static int ct_seq_alive(volatile struct ct_state *st, uint32_t gen0) {
     return st->running && st->gen == gen0;
 }
 
+/* BUS1 capture_owner helpers. Core semantics (core.c bus_capture_try_acquire):
+ * returns 1 when acquired (or already owner), 0 when held by another owner. */
+static void ct_capture_release(volatile struct ct_state *st) {
+    uint32_t was = __atomic_exchange_n((uint32_t *)(void *)&st->capture_held, 0u, __ATOMIC_ACQ_REL);
+    if (!was) return;
+    if (st->bus_api_va && ct_valid_va(st->bus_api_va)) {
+        ct_bus_api_t *bus = (ct_bus_api_t *)(uintptr_t)st->bus_api_va;
+        if (bus->magic == CT_BUS_API_MAGIC && bus->version >= 3u && bus->capture_release) {
+            (void)bus->capture_release(CT_BUS_OWNER);
+        }
+    }
+}
+
 /* sleep_ms in 100 ms abort-checked chunks; returns 0 if aborted. */
 static int ct_sleep_ms(volatile struct ct_state *st, uint32_t gen0, uint32_t ms) {
     uint32_t chunks = ms / 100u;
@@ -397,6 +410,7 @@ static void *ct_worker(void *arg) {
         }
     }
 
+    ct_capture_release(st);
     __atomic_store_n(&st->running, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&st->worker_active, 0u, __ATOMIC_RELEASE);
     return (void *)0;
@@ -414,7 +428,7 @@ static int ct_start_worker(volatile struct ct_state *st) {
     ct_bus_api_t *bus = ct_bus();
     if (!bus || bus->version < 3u || !bus->capture_try_acquire) { st->last_err = CT_ERR_NO_BUS; return -1; }
     if (!st->capture_held) {
-        if (bus->capture_try_acquire(CT_BUS_OWNER) != 0) { st->last_err = CT_ERR_CAPTURE_BUSY; return -1; }
+        if (bus->capture_try_acquire(CT_BUS_OWNER) != 1) { st->last_err = CT_ERR_CAPTURE_BUSY; return -1; }
         st->capture_held = 1u;
     }
     st->shots_done = 0u;
@@ -428,10 +442,7 @@ static int ct_start_worker(volatile struct ct_state *st) {
         __atomic_store_n(&st->running, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&st->worker_active, 0u, __ATOMIC_RELEASE);
         st->last_err = CT_ERR_THREAD;
-        if (st->capture_held && bus->capture_release) {
-            (void)bus->capture_release(CT_BUS_OWNER);
-            st->capture_held = 0u;
-        }
+        ct_capture_release(st);
         return -1;
     }
     st->worker_tid = tid;
@@ -655,14 +666,9 @@ int ct_off(int on) {
         st->worker_tid = 0u;
     }
     ct_worker_exited_release(st);
+    ct_capture_release(st);
     ct_bus_api_t *bus = ct_bus();
-    if (bus) {
-        if (st->capture_held && bus->capture_release) {
-            (void)bus->capture_release(CT_BUS_OWNER);
-            st->capture_held = 0u;
-        }
-        if (bus->cleanup_owner) (void)bus->cleanup_owner(CT_BUS_OWNER);
-    }
+    if (bus && bus->cleanup_owner) (void)bus->cleanup_owner(CT_BUS_OWNER);
     st->ev_h = 0;
     st->render_h = 0;
     if (st->osd_a) ct_hud_draw_to((volatile uint16_t *)(uintptr_t)st->osd_a, st, 0);

@@ -6,7 +6,7 @@ Author / contributor: `taylptrsn`
 > Not run on a camera or in QEMU (no still capture / lens model yet).
 > `ILCE-7C` FW 2.03 only (untested on ILCE-6400 / other bodies).
 
-SHA-256: `a58877f1ed9800eacf90b4a25c455ba390a62dc6ecad76199b676c7062f9aa79`
+SHA-256: `a1ff10fc2c5dd9b63f534aafeebbbc732a8263db4e28ef4879a3b7ef0136be03`
 
 The mod adds focus bracketing to the **Mods** tab of Mod Loader v2. Stock
 ILCE-7C `viewUnified2.so` has no `BracketFocus` node (Sony reserved the
