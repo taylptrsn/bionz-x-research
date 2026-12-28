@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import math
+import struct
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -14,6 +17,8 @@ from tools.research.raw_burst_fusion import (
     fuse_burst_cfa,
     merge_bayer_rggb,
     split_bayer_rggb,
+    validate_dark_frame,
+    write_linear_rgb16_tiff,
 )
 
 
@@ -140,6 +145,45 @@ class TestRawBurstFusion(unittest.TestCase):
         rgb = demosaic_preview_srgb(cfa)
         self.assertEqual(rgb.shape, (32, 48, 3))
         self.assertEqual(rgb.dtype, np.uint8)
+
+    def test_uncapped_dark_frame_raises_value_error(self):
+        signal = np.full((64, 64), 0.30, dtype=np.float32)
+        uncapped = np.full((64, 64), 0.28, dtype=np.float32)
+        good_dark = np.full((64, 64), 0.001, dtype=np.float32)
+        validate_dark_frame(good_dark, signal)
+        with self.assertRaises(ValueError):
+            validate_dark_frame(uncapped, signal)
+
+    def test_export_linear_rgb16_tiff_roundtrip(self):
+        r = np.full((8, 12), 0.25, dtype=np.float32)
+        g1 = np.full((8, 12), 0.50, dtype=np.float32)
+        g2 = np.full((8, 12), 0.50, dtype=np.float32)
+        b = np.full((8, 12), 0.10, dtype=np.float32)
+        cfa = merge_bayer_rggb(r, g1, g2, b)
+        with tempfile.TemporaryDirectory() as td:
+            out_path = Path(td) / "out.tiff"
+            write_linear_rgb16_tiff(out_path, cfa, wb=(2.0, 1.0, 1.5))
+            blob = out_path.read_bytes()
+            magic, ver, ifd_off = struct.unpack_from("<2sHI", blob, 0)
+            self.assertEqual(magic, b"II")
+            self.assertEqual(ver, 42)
+            self.assertEqual(ifd_off, 8)
+            n_entries = struct.unpack_from("<H", blob, ifd_off)[0]
+            self.assertEqual(n_entries, 10)
+            tags = {}
+            for i in range(n_entries):
+                tag, typ, cnt, val = struct.unpack_from("<HHII", blob, ifd_off + 2 + i * 12)
+                tags[tag] = (typ, cnt, val)
+            self.assertEqual(tags[256][2], 12)
+            self.assertEqual(tags[257][2], 8)
+            bps = struct.unpack_from("<HHH", blob, tags[258][2])
+            self.assertEqual(bps, (16, 16, 16))
+            pixel_off, pixel_bytes = tags[273][2], tags[279][2]
+            self.assertEqual(pixel_bytes, 12 * 8 * 6)
+            arr = np.frombuffer(blob[pixel_off:pixel_off + pixel_bytes], dtype="<u2").reshape(8, 12, 3)
+            self.assertAlmostEqual(int(arr[0, 0, 0]), int(0.50 * 65535.0 + 0.5), delta=1)
+            self.assertAlmostEqual(int(arr[0, 0, 1]), int(0.50 * 65535.0 + 0.5), delta=1)
+            self.assertAlmostEqual(int(arr[0, 0, 2]), int(0.15 * 65535.0 + 0.5), delta=1)
 
 
 if __name__ == "__main__":

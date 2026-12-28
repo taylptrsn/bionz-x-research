@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -369,11 +370,75 @@ def demosaic_preview_srgb(
     return np.clip(srgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
 
+def validate_dark_frame(
+    dark_cfa: np.ndarray,
+    signal_cfa: np.ndarray,
+    *,
+    max_mean_ratio: float = 0.25,
+) -> None:
+    """Raise ``ValueError`` if ``dark_cfa`` appears uncapped/illuminated."""
+    dark_mean = float(np.mean(dark_cfa))
+    dark_med = float(np.median(dark_cfa))
+    sig_mean = float(np.mean(signal_cfa))
+    if sig_mean > 1e-4 and dark_mean >= max_mean_ratio * sig_mean:
+        raise ValueError(
+            f"Dark frame looks uncapped/illuminated: dark_mean={dark_mean:.6f} "
+            f"(median={dark_med:.6f}) vs signal_mean={sig_mean:.6f} "
+            f"(ratio={dark_mean / sig_mean:.3f} >= {max_mean_ratio:.2f}). "
+            f"Use a capped optical dark frame or pass --force-dark."
+        )
+
+
+def write_linear_rgb16_tiff(
+    path: Path,
+    cfa: np.ndarray,
+    *,
+    wb: tuple[float, float, float] = (2.0, 1.0, 1.5),
+) -> None:
+    """Write an uncompressed 16-bit little-endian linear RGB baseline TIFF.
+
+    Operates on the phase-exact half-resolution RGGB plane from ``split_bayer_rggb``.
+    Values are multiplied by ``wb``, clamped to ``[0.0, 1.0]``, and scaled to ``uint16``.
+    """
+    r, g1, g2, b = split_bayer_rggb(cfa)
+    g = 0.5 * (g1 + g2)
+    rgb = np.stack([r * wb[0], g * wb[1], b * wb[2]], axis=-1)
+    rgb16 = np.clip(rgb * 65535.0 + 0.5, 0.0, 65535.0).astype("<u2")
+    h, w, _ = rgb16.shape
+    payload = rgb16.tobytes()
+
+    num_entries = 10
+    ifd_offset = 8
+    bps_offset = ifd_offset + 2 + num_entries * 12 + 4
+    pixel_offset = bps_offset + 6
+
+    def _entry(tag: int, typ: int, count: int, val: int) -> bytes:
+        return struct.pack("<HHII", tag, typ, count, val)
+
+    entries = [
+        _entry(256, 4, 1, w),             # ImageWidth (LONG)
+        _entry(257, 4, 1, h),             # ImageLength (LONG)
+        _entry(258, 3, 3, bps_offset),    # BitsPerSample (SHORT x3)
+        _entry(259, 3, 1, 1),             # Compression (uncompressed)
+        _entry(262, 3, 1, 2),             # PhotometricInterpretation (RGB)
+        _entry(273, 4, 1, pixel_offset),  # StripOffsets (LONG)
+        _entry(277, 3, 1, 3),             # SamplesPerPixel (SHORT)
+        _entry(278, 4, 1, h),             # RowsPerStrip (LONG)
+        _entry(279, 4, 1, len(payload)),  # StripByteCounts (LONG)
+        _entry(284, 3, 1, 1),             # PlanarConfiguration (chunky)
+    ]
+    header = struct.pack("<2sHI", b"II", 42, ifd_offset)
+    ifd = struct.pack("<H", num_entries) + b"".join(entries) + struct.pack("<I", 0)
+    bps = struct.pack("<HHH", 16, 16, 16)
+    path.write_bytes(header + ifd + bps + payload)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Multi-frame linear Bayer RAW burst fusion evaluator")
     ap.add_argument("--inputs", nargs="+", type=Path, required=True, help="Input .ARW files (frame 0 = reference)")
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for JSON report and previews")
     ap.add_argument("--dark", type=Path, default=None, help="Optional dark frame .ARW")
+    ap.add_argument("--force-dark", action="store_true", help="Bypass uncapped-dark sanity check")
     ap.add_argument("--tile-size", type=int, default=32)
     ap.add_argument("--motion-sigma", type=float, default=3.5)
     ap.add_argument("--static", action="store_true", help="Disable FFT alignment (tripod mode)")
@@ -381,12 +446,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--bracket", action="store_true", help="Run linear-light exposure-bracket fusion using EXIF exposure_sec")
     ap.add_argument("--subsets", nargs="*", type=int, default=[1, 4, 8], help="Frame counts to evaluate")
     ap.add_argument("--preview", action="store_true", help="Write half-res sRGB PNG previews")
+    ap.add_argument("--export-tiff", action="store_true", help="Write half-res 16-bit linear RGB TIFF")
     args = ap.parse_args(argv)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     loaded = [load_linear_cfa(p) for p in args.inputs]
     dark = load_linear_cfa(args.dark).cfa if args.dark else None
     cfas = [f.cfa for f in loaded]
+    if dark is not None and not args.force_dark:
+        validate_dark_frame(dark, cfas[0])
 
     report: dict[str, Any] = {
         "inputs": [str(p) for p in args.inputs],
@@ -425,6 +493,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             rgb = demosaic_preview_srgb(merged)
             Image.fromarray(rgb).save(args.out_dir / "preview_bracket.png")
+        if args.export_tiff:
+            write_linear_rgb16_tiff(args.out_dir / "merged_bracket_lin16.tiff", merged)
     else:
         ref_gain: float | None = None
         for n in args.subsets:
@@ -453,6 +523,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ref_gain = (0.75 / p99) if p99 > 1e-4 else 1.0
                 rgb = demosaic_preview_srgb(merged, gain=ref_gain)
                 Image.fromarray(rgb).save(args.out_dir / f"preview_n{n}.png")
+            if args.export_tiff:
+                write_linear_rgb16_tiff(args.out_dir / f"merged_n{n}_lin16.tiff", merged)
 
     out_json = args.out_dir / "fusion_report.json"
     out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

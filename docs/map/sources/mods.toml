@@ -52,6 +52,7 @@ records = [
   "E2600031",
   "E2600032",
   "E2600033",
+  "E2600034",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1181,3 +1182,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Upgraded tools/research/raw_burst_fusion.py (taylptrsn; ILCE-7C FW 2.03) with PSR shift-confidence gating (min_shift_conf=6.0), --static tripod mode, and --bracket EXIF EV CLI mode (tests.test_raw_burst_fusion 8/8 PASS). On the real E2600032 8-frame low-key ISO 800 burst, all 7 non-reference frames scored PSR 1.201-1.466 (<<6.0) and fell back cleanly to [0,0], eliminating all spurious FFT shifts while preserving 1.91x (N=4, +5.61 dB) and 2.59x (N=8, +8.27 dB) flat-patch noise reduction (shadow std 2.50x at N=8). Captured real +/-2 EV bracket (1/640, 1/160, 1/40 s) + uncapped 1/8000 s bias ref (DSC05032..DSC05035.ARW, 24.7 MB each, pid=162); --bracket executed end-to-end with exact EXIF EV offsets [-2.0, 0.0, +2.0] (caveat: camera at ISO 8000 with uncapped bias frame; manual-ISO high-contrast DR run remains open)."
 evidence = ["E2600033"]
+
+[[claim]]
+id = "C2600034"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) Live-verified ArrivederciLive.mod (28,844 B, flags=0x110, sha256 840cf04c...) over PLU0 (1049699903 OK reload_queued, idx=0, inv=false, stale=false, OFF -> ON -> 1.0 s -> OFF, pid=162, monotonic uptime_ms 10465580->10469020, plu0_errs=0, cmd_drops=0, zero crashes), promoting E2600028. (2) Added validate_dark_frame() (--force-dark override) and stdlib/NumPy write_linear_rgb16_tiff() (--export-tiff) to tools/research/raw_burst_fusion.py (tests.test_raw_burst_fusion 10/10 PASS). (3) Mapped C_ImagerCtrl_IMX410 (av-cam.bin base 0x635c6000, vtable file 0xfeac08) Mconv Dual Conversion Gain contract offline with exact VAs/PAs/Thumb-2 bytes for SetReadZ (0x637b12b6, 0x637b12e4, 0x637b1306) and SetRead (0x637b1d60, 0x637b1de6, 0x637b1e08, 0x637b1e46). Open: manual-ISO +/-2 EV live capture (0xD215 stayed 0x0), SD /MODS/ staging (untouched; MSC->PC Remote needs macOS sudo), and upstream ECDrvParam Mconv producer."
+evidence = ["E2600034"]
