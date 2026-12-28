@@ -5944,7 +5944,8 @@
         "C2600022",
         "C2600023",
         "C2600024",
-        "C2600025"
+        "C2600025",
+        "C2600026"
       ],
       "inactive_claims": [
         "C18",
@@ -38012,6 +38013,15 @@
         "kind": "claim",
         "id": "C2600025",
         "file": "2600025-a7c-silent-shutter-dro-hdr-mfnr.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600026": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600026",
+        "file": "2600026-a7c-silent-autohdr-and-dcvsoft-movienr-clips.md",
         "status": "verified-physical"
       }
     ],
@@ -70579,6 +70589,9 @@
       "mods"
     ],
     "2600025-a7c-silent-shutter-dro-hdr-mfnr.md": [
+      "mods"
+    ],
+    "2600026-a7c-silent-autohdr-and-dcvsoft-movienr-clips.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [
