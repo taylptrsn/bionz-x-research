@@ -39,6 +39,7 @@ records = [
   "E2600004",
   "E2600005",
   "E2600020",
+  "E2600021",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1077,3 +1078,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; pid=162, boot_id=9cb9045e-4148-4d77-ac88-6e251f566778, monotonic uptime_ms, zero crashes) verification batch: (1) IsoMinSS.mod (1,564 B) passed live writes to AE (0x044B393C) and LiroSeq (0x044B6450) across 1/250 s (0xfa), 1/8000 s (0x1f40), and 1/25600 s (0x6400) with exact OFF restore to mode=1, denom=60. (2) DcvSoft.mod initially failed closed (mov=x 4k=x bay=x) because dcv_soft.c only checked APS-C (ILCE-6400) FNV-1a hashes; added the verified Full-Frame (ILCE-7C FW 2.03 / ILCE-7M3 4.04) FNV-1a pair from cine422.c (0x05db01e5/0x60f4c3ea/0x4c57e1cf -> 0x156f910c/0x5d72d40e/0x37046986), rebuilt universal DcvSoft.mod (2,560 B, code_sz=2,400, ALIGN(8), sha256 162b60de..., 2/2 Unicorn PASS), hot-pushed over PLU0, and verified DCV_ON g=1/2 mov=m 4k=m bay=m with 3 /usr/sabin/dcv_psf_table_movie*.bin tmpfs bind-mounts followed by DCV_OFF g=1/2 mov=u 4k=u bay=u with 0 mounts. (3) SilentShutterUnlock (idx=14) toggled cleanly (inh=0x155 -> 0x0, gate=w, prop_diffs={}). (4) FilmPost Follow FilmSim saw default no-op /tmp_bt/mods/film_recipe.state (92 B, hal=4, grain=4), and PC Remote 0x5004 rejected 0x9207 with rc=0x2019 (remained 19 RAW+JPEG). (5) CineHUD.mod (4,716 B) passed offline Unicorn 5/5; physical live test deferred pending BUS1 v3 (CTX_VERSION 8) SD core.bin upgrade."
 evidence = ["E2600020"]
+
+[[claim]]
+id = "C2600021"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile /tmp_bt only, zero NAND/SD writes) live upgrade from CTX_VERSION 7 / BUS1 v2 (caps=0x7f) to CTX_VERSION 8 / BUS1 v3 (caps=0x1ff) and CineHUD.mod verification: fixed two live-upgrade defects in tools/native_camera/mlv2/core.c: (1) missing braces on the #else branch at core.c:4165 caused c = 0 after ctx_v7_migrated (added V7Ctx -> Ctx v8 regression test in test_mlv2_a7c203_unicorn.py, RESULT PASS 0), and (2) BUS1 v2 -> v3 left old_v2->*_entry_stub[1] pointing at old v2 handlers reading shifted v3 MlBusState offsets (klog fault lr=0x0e167545, pc=0x00000000); added frozen BusV2HookSlot/MlBusStateV2 migration (_Static_assert pub_v2 == 96 B), I-cache flush, memory barriers, and entry_stub redirection. Rebuilt core.bin.busv3 (42,672 B, fnv1a_32=0xdbebb16f, sha256 db2f24b0...) staged volately and upgraded cleanly via single virtual MENU pulse (ctx_v7_migrated 0000000d, core_init 00000008, bus_upgrade 00000002, bus_v2_migrated 000001ff, bus_init 000001ff, core_load dbebb16f; 2CTX version=8 mod_count=13, BUS1 version=3 caps=0x1ff). Hot-pushed CineHUD.mod over PLU0 (idx=2, mod_fnv 0869976a, cine_hud.log ch_on 0000000a), verified byte-identical ui_dispatch_orig_tramp before/+1.0s/after OFF -> ON -> OFF (pid=162, monotonic uptime_ms 394050->398220, threads 197->199, zero crashes)."
+evidence = ["E2600021"]

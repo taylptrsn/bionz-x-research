@@ -4,7 +4,7 @@ Author / contributor: `taylptrsn`
 
 Pure `BUS1` v3 (`SMOD v2`, `ALIGN(8)`, `AUTO_ON = 0`) dirty-rect Live View overlay compositor with zero firmware hooks, zero `/dev/mem` writes, and zero full-frame backbuffer.
 
-> **Verification status:** `ILCE-7C` FW 2.03 **offline / Unicorn-verified only** (physical camera test and sibling body validation pending).
+> **Verification status:** `ILCE-7C` FW 2.03 **physically verified on volatile `BUS1 v3` (`CTX_VERSION 8`)** (`E2600021`: `ch_on 0000000a`, `OFF -> ON -> OFF` clean, `pid=162`, zero crashes; `ILCE-7C` FW 2.03 only; `shot --buf` visual pixel diff and sibling body validation pending).
 
 ## Phase 1 Features
 - **`Z0` Red REC Tally:** LCD `3 px` L/R × `4 px` T/B (`PAR 9:8` balanced on `640×480`); EVF `4 px` on active `3:2` (`0, 26, 640, 428`), keeping `y = 454..479` untouched.

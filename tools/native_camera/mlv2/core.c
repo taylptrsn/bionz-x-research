@@ -2777,6 +2777,57 @@ typedef struct {
     void    *user;
 } BusUxcSnap;
 
+typedef struct {
+    uint32_t target;
+    uint32_t refcount;
+    uint8_t  installed;
+    uint8_t  pad[3];
+    uint8_t  orig[12];
+    uint8_t  patch[12];
+} BusV2HookSlot;
+
+typedef struct MlBusStateV2 {
+    uint32_t      pub_v2[24];
+    uint32_t      ev_entry_stub[2]          __attribute__((aligned(4)));
+    uint32_t      render_entry_stub[2]      __attribute__((aligned(4)));
+    uint32_t      ppf_entry_stub[2]         __attribute__((aligned(4)));
+    uint32_t      uxc_entry_stub[2]         __attribute__((aligned(4)));
+    uint32_t      ui_dispatch_entry_stub[2] __attribute__((aligned(4)));
+    uint8_t       ev_orig_tramp[20]         __attribute__((aligned(4)));
+    uint8_t       render_orig_tramp[20]     __attribute__((aligned(4)));
+    uint8_t       ppf_orig_tramp[20]        __attribute__((aligned(4)));
+    uint8_t       uxc_orig_tramp[20]        __attribute__((aligned(4)));
+    uint8_t       ui_dispatch_orig_tramp[20] __attribute__((aligned(4)));
+    BusV2HookSlot ev_hook;
+    BusV2HookSlot render_hook;
+    BusV2HookSlot ppf_hook;
+    BusV2HookSlot uxc_hook;
+    BusV2HookSlot ui_dispatch_hook;
+    BusSub        ev_subs[16];
+    BusSub        render_subs[16];
+    BusSub        ppf_subs[16];
+    BusSub        touch_subs[16];
+    BusUxcSub     uxc_subs[16];
+    BusUiDrainSub ui_drain_subs[4];
+    uint32_t      view_mgr_va;
+    uint32_t      id_gen_get_va;
+    uint32_t      wgt_lookup_va;
+    uint32_t      next_seq;
+    uint16_t      next_gen;
+} MlBusStateV2;
+_Static_assert(sizeof(((MlBusStateV2 *)0)->pub_v2) == __builtin_offsetof(MlBusApi, raw_input_subscribe),
+               "BUS1 v2 MlBusApi size");
+
+static void bus_copy_v2_hook(BusHookSlot *dst, const BusV2HookSlot *src, uint8_t *tramp_dst, const uint8_t *tramp_src) {
+    dst->target = src->target;
+    dst->refcount = src->refcount;
+    dst->installed = src->installed;
+    dst->patch_size = 12u;
+    ml_memcpy(dst->orig, src->orig, 12u);
+    ml_memcpy(dst->patch, src->patch, 12u);
+    ml_memcpy(tramp_dst, tramp_src, 20u);
+}
+
 typedef struct MlBusState {
     MlBusApi pub;                                              /* offset 0: exposed as ShimState.bus_api */
     uint32_t ev_entry_stub[2]     __attribute__((aligned(4))); /* ldr.w pc, [pc, #0]; .word handler|1 */
@@ -3870,20 +3921,41 @@ static void bus_init(ShimState *s, Ctx *c) {
                             ((uint32_t)(uint8_t)bus_cap_marker[2] << 16) |
                             ((uint32_t)(uint8_t)bus_cap_marker[3] << 24);
     MlBusState *b = (s->bus_api_magic == MLV2_BUS_API_MAGIC) ? (MlBusState *)s->bus_api : 0;
+    MlBusStateV2 *old_v2 = 0;
     int upgraded_from_v1 = 0;
-    /* MlBusApi grew (+8 B) and MlBusState added fields in BUS1 v2: never reuse a v1
-     * MlBusState in place, because shifted offsets turn old bytes into garbage pointers
-     * inside ui_drain_subs[] / uxc_hook. Keep the old page mapped and allocate a clean v2 page.
-     * Note: if any v1 hook (ev/render/ppf) was left active in .text, bus_resolve_targets()
-     * detects the non-stock bytes, clears that capability bit, and logs bus_site_busy. */
+    /* MlBusApi grew and MlBusState shifted offsets in BUS1 v2 and v3: never reuse an older
+     * MlBusState in place. Keep the old page mapped and allocate a clean v3 8 KiB block.
+     * For BUS1 v2 -> v3, migrate all 5 hook slots, trampolines, and subscriber tables into
+     * the new v3 block, then redirect old_v2->*_entry_stub[1] to the v3 handlers so live
+     * hooks installed in .text never call into an old handler reading shifted v3 offsets. */
     if (!b || b->pub.version != MLV2_BUS_API_VER) {
         if (b) {
             ml_log("bus_upgrade", b->pub.version);
-            upgraded_from_v1 = 1;
+            if (b->pub.version == 2u) {
+                old_v2 = (MlBusStateV2 *)b;
+            } else {
+                upgraded_from_v1 = 1;
+            }
         }
         b = (MlBusState *)ml_mmap_rwx(MLV2_BUS_STATE_BYTES);
         if (!b) return;
         ml_memset(b, 0, sizeof(*b));
+        if (old_v2) {
+            bus_copy_v2_hook(&b->ev_hook, &old_v2->ev_hook, b->ev_orig_tramp, old_v2->ev_orig_tramp);
+            bus_copy_v2_hook(&b->render_hook, &old_v2->render_hook, b->render_orig_tramp, old_v2->render_orig_tramp);
+            bus_copy_v2_hook(&b->ppf_hook, &old_v2->ppf_hook, b->ppf_orig_tramp, old_v2->ppf_orig_tramp);
+            bus_copy_v2_hook(&b->uxc_hook, &old_v2->uxc_hook, b->uxc_orig_tramp, old_v2->uxc_orig_tramp);
+            bus_copy_v2_hook(&b->ui_dispatch_hook, &old_v2->ui_dispatch_hook, b->ui_dispatch_orig_tramp, old_v2->ui_dispatch_orig_tramp);
+            ml_memcpy(b->ev_subs, old_v2->ev_subs, sizeof(old_v2->ev_subs));
+            ml_memcpy(b->render_subs, old_v2->render_subs, sizeof(old_v2->render_subs));
+            ml_memcpy(b->ppf_subs, old_v2->ppf_subs, sizeof(old_v2->ppf_subs));
+            ml_memcpy(b->touch_subs, old_v2->touch_subs, sizeof(old_v2->touch_subs));
+            ml_memcpy(b->uxc_subs, old_v2->uxc_subs, sizeof(old_v2->uxc_subs));
+            ml_memcpy(b->ui_drain_subs, old_v2->ui_drain_subs, sizeof(old_v2->ui_drain_subs));
+            b->next_seq = old_v2->next_seq;
+            b->next_gen = old_v2->next_gen;
+            ml_flush_all((uint32_t)b->ev_orig_tramp, (uint32_t)&b->bkup_read_orig_tramp[24]);
+        }
     }
     b->ev_entry_stub[0]          = 0xf000f8dfu;
     b->ev_entry_stub[1]          = (uint32_t)bus_ev_handler | 1u;
@@ -3938,8 +4010,19 @@ static void bus_init(ShimState *s, Ctx *c) {
     b->pub.query_fn_menu           = bus_query_fn_menu;
 
     bus_resolve_targets(c, b, upgraded_from_v1);
+    __sync_synchronize();
     s->bus_api = &b->pub;
     s->bus_api_magic = MLV2_BUS_API_MAGIC;
+    __sync_synchronize();
+    if (old_v2) {
+        old_v2->ev_entry_stub[1]          = (uint32_t)bus_ev_handler | 1u;
+        old_v2->render_entry_stub[1]      = (uint32_t)bus_render_handler | 1u;
+        old_v2->ppf_entry_stub[1]         = (uint32_t)bus_ppf_handler | 1u;
+        old_v2->uxc_entry_stub[1]         = (uint32_t)bus_uxc_handler | 1u;
+        old_v2->ui_dispatch_entry_stub[1] = (uint32_t)bus_ui_dispatch_handler | 1u;
+        ml_flush_all((uint32_t)old_v2->ev_entry_stub, (uint32_t)&old_v2->ui_dispatch_entry_stub[2]);
+        ml_log("bus_v2_migrated", b->pub.caps);
+    }
     ml_log("bus_init", b->pub.caps);
 }
 
@@ -4163,8 +4246,10 @@ int core_init(ShimState *s) {
             c = 0;
         }
 #else
-        if (c->magic == CTX_MAGIC && c->mod_count) { ml_log("core_refuse", c->version); return -1; }
-        c = 0;
+        {
+            if (c->magic == CTX_MAGIC && c->mod_count) { ml_log("core_refuse", c->version); return -1; }
+            c = 0;
+        }
 #endif
     }
     if (!c) {

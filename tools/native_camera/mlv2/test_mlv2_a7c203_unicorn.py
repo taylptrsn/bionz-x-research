@@ -637,6 +637,22 @@ sd_off.call(VB + SR_FN, MENU, sd_off.root)
 check('fsys_mlv2_off' in sd_off.log() and 'fsys_zc_scan' not in sd_off.log(),
       'B:/MLV2.OFF suppresses SD mod scanning')
 
+# --- 7. V7Ctx (version 7) -> Ctx (version 8) live migration regression (core.c dangling #else fix) ---
+v7_cam = Cam({})
+v7_cam.m.mem_map(0x3D000000, 0x1000, uc.UC_PROT_ALL)  # ShimState
+v7_cam.m.mem_map(0x3D100000, 0x20000, uc.UC_PROT_ALL)  # V7Ctx
+v7_cam.m.mem_map(0x3D200000, 0x10000, uc.UC_PROT_ALL)  # core code
+v7_cam.m.mem_write(0x3D000000, struct.pack('<6I', 0x4853324D, 0, 0, 0, 0x3D100000, 0))
+v7_cam.m.mem_write(0x3D000020, struct.pack('<3I', 0x3159414C, VB - REF_VIEW, TB - REF_TC))
+v7_cam.m.mem_write(0x3D100000, struct.pack('<4I', 0x58544332, 7, 1, 0))  # magic, ver=7, mod_count=1, page_count=0
+core_m, core_v, core_sz, core_fnv, core_init_off = struct.unpack_from('<5I', CORE, 0)
+v7_cam.m.mem_write(0x3D200000, CORE[20:20 + core_sz])
+v7_cam.call(0x3D200000 + core_init_off, 0x3D000000)
+mig_ctx = v7_cam.u32(0x3D000010)
+mig_magic, mig_ver, mig_mc = struct.unpack_from('<3I', v7_cam.m.mem_read(mig_ctx, 12))
+check('ctx_v7_migrated 00000001' in v7_cam.log() and mig_magic == 0x58544332 and mig_ver == 8 and mig_mc == 1,
+      f'V7Ctx -> Ctx v8 migration preserves mod_count (got ver={mig_ver} mc={mig_mc})')
+
 print('core log:', cam.log().replace('\n', ' | '))
 print('RESULT', 'FAIL' if fails else 'PASS', len(fails))
 sys.exit(1 if fails else 0)

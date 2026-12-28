@@ -5939,7 +5939,8 @@
         "C2600017",
         "C2600018",
         "C2600019",
-        "C2600020"
+        "C2600020",
+        "C2600021"
       ],
       "inactive_claims": [
         "C18",
@@ -37962,6 +37963,15 @@
         "kind": "claim",
         "id": "C2600020",
         "file": "2600020-ilce-7c-203-isominss-dcvsoft-silentunlock-and-cinehud.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600021": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600021",
+        "file": "2600021-ilce-7c-203-bus1-v3-core-and-cinehud-physical.md",
         "status": "verified-physical"
       }
     ],
@@ -70514,6 +70524,9 @@
       "mods"
     ],
     "2600020-ilce-7c-203-isominss-dcvsoft-silentunlock-and-cinehud.md": [
+      "mods"
+    ],
+    "2600021-ilce-7c-203-bus1-v3-core-and-cinehud-physical.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [
