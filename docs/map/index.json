@@ -5955,7 +5955,8 @@
         "C2600033",
         "C2600034",
         "C2600035",
-        "C2600036"
+        "C2600036",
+        "C2600037"
       ],
       "inactive_claims": [
         "C18",
@@ -38122,6 +38123,15 @@
         "kind": "claim",
         "id": "C2600036",
         "file": "2600036-a7c-proofs-bracket-imx410-hcg-fullrange-ppdetail.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600037": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600037",
+        "file": "2600037-a7c-imx410-dual-gain-mod-verified-physical.md",
         "status": "verified-physical"
       }
     ],
@@ -70722,6 +70732,9 @@
       "mods"
     ],
     "2600036-a7c-proofs-bracket-imx410-hcg-fullrange-ppdetail.md": [
+      "mods"
+    ],
+    "2600037-a7c-imx410-dual-gain-mod-verified-physical.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [
