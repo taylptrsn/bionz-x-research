@@ -3202,27 +3202,68 @@ static void t_sd_drive(void) {
     chk("no_table_no_card_path", sd_path("A:/DCIM/*", out, sizeof(out)) == -1 && shim_log_has("sd_drive_none"));
     shim_sd_default();
     chk("sd_drive_a_again", sd_drive() == 'A' && sd_path("A:/DCIM/*", out, sizeof(out)) == 0 && !strcmp(out, "A:/DCIM/*"));
+    /* Family B record layout (ILCE-7C FW 2.03): pointer table and letter
+     * offset as in family A, device name at +0xe1c, its length at +0xe3b.
+     * Records here use the family B stride seen in Unicorn (0x5920). */
+    {
+        static uint8_t b_gfsys[0x120u + 3u * 0x5920u + 0x100u];
+        const uint32_t b_addr = 0x04CD6998u;
+        uint32_t b_len = sizeof(b_gfsys);
+        /* flash on A (slot 0), card on B (slot 1) */
+        memset(b_gfsys, 0, sizeof(b_gfsys));
+        {
+            uint32_t off0 = 0x120u, off1 = 0x120u + 0x5920u;
+            uint32_t p0 = b_addr + off0, p1 = b_addr + off1;
+            memcpy(b_gfsys + off1 + FSYSB_REC_DEVICE, "/dev/mmca", 10);
+            b_gfsys[off1 + FSYS_REC_LETTER] = 'B';
+            b_gfsys[off1 + FSYSB_REC_DEVLEN] = 9u;
+            memcpy(b_gfsys + off0 + FSYSB_REC_DEVICE, "/dev/nflasha23", 15);
+            b_gfsys[off0 + FSYS_REC_LETTER] = 'A';
+            b_gfsys[off0 + FSYSB_REC_DEVLEN] = 14u;
+            memcpy(b_gfsys + 4u, &p1, 4);
+            memcpy(b_gfsys + 0u, &p0, 4);
+        }
+        chk("sd_drive_b_layout_finds_card_on_b",
+            sd_drive_scan_l(b_gfsys, b_addr, b_len, &why, FSYSB_REC_DEVICE, FSYSB_REC_DEVLEN) == 'B' && why == 0u);
+        chk("sd_drive_b_layout_not_seen_by_family_a_scan",
+            sd_drive_scan(b_gfsys, b_addr, b_len, &why) == 0u);
+        /* a second card in family B layout: refused */
+        {
+            uint32_t off2 = 0x120u + 2u * 0x5920u, p2 = b_addr + off2;
+            memcpy(b_gfsys + off2 + FSYSB_REC_DEVICE, "/dev/mmca", 10);
+            b_gfsys[off2 + FSYS_REC_LETTER] = 'C';
+            b_gfsys[off2 + FSYSB_REC_DEVLEN] = 9u;
+            memcpy(b_gfsys + 8u, &p2, 4);
+        }
+        chk("sd_drive_b_layout_two_cards_refused",
+            sd_drive_scan_l(b_gfsys, b_addr, b_len, &why, FSYSB_REC_DEVICE, FSYSB_REC_DEVLEN) == 0u && why == WS_SD_TWO_DRIVES);
+        chk("sd_drive_b_layout_short_table_is_no_table",
+            sd_drive_scan_l(b_gfsys, b_addr, FSYS_TABLE_BYTES, &why, FSYSB_REC_DEVICE, FSYSB_REC_DEVLEN) == 0u && why == WS_SD_NO_TABLE);
+    }
     /* Only a libInfraFsys.so whose drive table was read is looked up; every
-     * other profile (Fsys family B among them) keeps the card on A: as before. */
+     * other profile keeps the card on A: as before (and writes nothing). */
     {
         uint32_t i, ok = 1u;
         for (i = 0; i < WS_CAMERA_PROFILE_N; i++) {
             const ws_camera_profile *cp = &ws_camera_profiles[i];
+            uint32_t lb = 99u;
             uint32_t want = !strcmp(cp->id, "ilce6400-fw200-8260") || !strcmp(cp->id, "ilce6100-fwunk-8260") ||
-                            !strcmp(cp->id, "ilce6600-fw110-8260") || !strcmp(cp->id, "ilce7rm3a-fwunk-8260");
-            if (sd_table_known(&cp->fsys) != want) {
-                printf("  sd_table_known %s: %u\n", cp->id, (unsigned)!want);
+                            !strcmp(cp->id, "ilce6600-fw110-8260") || !strcmp(cp->id, "ilce7rm3a-fwunk-8260") ||
+                            !strcmp(cp->id, "ilce7c-fw203-8276");
+            uint32_t want_b = !strcmp(cp->id, "ilce7c-fw203-8276");
+            if (sd_table_known(&cp->fsys, &lb) != want || (want && lb != want_b)) {
+                printf("  sd_table_known %s: %u lb=%u\n", cp->id, (unsigned)!want, lb);
                 ok = 0;
             }
         }
-        chk("sd_table_known_only_for_the_8260_library", ok);
+        chk("sd_table_known_family_a_and_7c203_b", ok);
     }
     WS_STATE->sd.fixed_a = 1;                        /* a profile whose table was not read */
     sd_flash_takes_b();
     g_sd_writes = 0;
     chk("unread_table_keeps_the_card_on_a", sd_drive() == 'A' && sd_path("A:/DCIM/*", out, sizeof(out)) == 0 &&
-        !strcmp(out, "A:/DCIM/*") && platform_save_sta_cfg(0, sta, sizeof(sta) - 1u) == 0 &&
-        !strcmp(g_sd_seen, "A:/mods/ws_sta.cfg") && g_sd_writes == 1u);
+        !strcmp(out, "A:/DCIM/*") && platform_save_sta_cfg(0, sta, sizeof(sta) - 1u) == -1 &&
+        g_sd_writes == 0u);
     shim_sd_absent = 1;
     chk("unread_table_keeps_a_without_a_table", sd_path("A:/DCIM/*", out, sizeof(out)) == 0 && !strcmp(out, "A:/DCIM/*"));
     WS_STATE->sd.fixed_a = 0;
@@ -3230,6 +3271,28 @@ static void t_sd_drive(void) {
     WS_STATE->fsys.ready = 0;
     WS_STATE->fsys.open = 0; WS_STATE->fsys.stat = 0; WS_STATE->fsys.find_first = 0;
     WS_STATE->fsys.find_next = 0; WS_STATE->fsys.close = 0; WS_STATE->fsys.write = 0;
+}
+
+/* KEY_USB_JACK two-stage (BUS1): the ev callback swallows the jack event
+ * without blocking, the worker tears down (presuspend) and ui_drain replays.
+ * Here: swallow/pass decisions and the pending/teardown flag handoff; the
+ * teardown itself is presuspend(), exercised by the suspend-hook tests. */
+static void t_usb_jack(void) {
+    WS_STATE->ready = 1;
+    WS_STATE->session = 12345u;
+    WS_STATE->usb_pending = 0u;
+    WS_STATE->usb_replay = 0u;
+    WS_STATE->srv.suspending = 0;
+    chk("usb_jack_swallowed", ws_ev_cb(WS_KEY_USB_JACK, 0, 0, 0, 0) == 1 && WS_STATE->usb_pending == 1u);
+    chk("usb_jack_second_press_swallowed", ws_ev_cb(WS_KEY_USB_JACK, 0, 0, 0, 0) == 1 && WS_STATE->usb_pending == 1u);
+    chk("usb_other_event_passes", ws_ev_cb(0x15010030u, 0, 0, 0, 0) == 0);
+    WS_STATE->ready = 0;
+    WS_STATE->usb_pending = 0u;
+    chk("usb_jack_passes_when_not_ready", ws_ev_cb(WS_KEY_USB_JACK, 0, 0, 0, 0) == 0 && WS_STATE->usb_pending == 0u);
+    WS_STATE->usb_pending = 1u;
+    ws_usb_teardown();
+    chk("usb_teardown_no_ready_no_replay", WS_STATE->usb_pending == 0u && WS_STATE->usb_replay == 0u);
+    WS_STATE->session = 0;
 }
 
 /* A body with no camera profile, on the resolver's Fsys entries alone: no
@@ -3379,6 +3442,7 @@ int shim_run_all(void) {
     t_hardening();
     t_isp_writes();
     t_sd_drive();
+    t_usb_jack();
     t_sd_no_profile();
     printf("checks=%d failures=%d\n", g_checks, g_fail);
     return g_fail;

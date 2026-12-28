@@ -600,7 +600,13 @@ struct ws_mod_state {
         uint32_t len;               /* its size */
         uint32_t last;              /* what the log last said: 0 nothing, a letter, or 0x100 | WS_SD_* */
         uint32_t fixed_a;           /* 1: no drive table was read (profile or none), the card is A: */
+        uint32_t layout_b;          /* 1: family B record layout (device at +0xe1c), else family A */
     } sd;
+    uint32_t bus_va;                /* BUS1 MlBusApi VA (0: no bus, USB-jack two-stage off) */
+    int32_t  bus_ev_h;              /* ev subscription handle */
+    int32_t  bus_drain_h;           /* ui_drain registration handle */
+    volatile uint32_t usb_pending;  /* KEY_USB_JACK swallowed, worker teardown owed */
+    volatile uint32_t usb_replay;   /* teardown done, ui_drain owes the stock replay */
 };
 
 #define WS_STATE ((struct ws_mod_state *)__smod_bss)
@@ -965,19 +971,26 @@ static fsys_write_t resolve_fsys_write(uint32_t fsys_base) {
 /* The libInfraFsys.so files whose drive table (g_fsys, its record layout in
  * sd_drive_scan()) has been read with Sony's own code running: the 8.2.6.0
  * file of the ILCE-6400 2.00, ILCE-6100, ILCE-6600 and ILCE-7RM3A profiles
- * (an emulator run of that build). On any other file, Fsys family B (ILCE-7C,
- * ZV-E10) among them, whose records are laid out differently
- * (docs/WIFISYNC_PORTING.md), the card stays on A: as before (sd.fixed_a). */
-static const ws_lib_print ws_sd_table_libs[] = {
-    { 411504u, 0xb626u, 0xe1c5u },
+ * (an emulator run of that build, family A layout below), and the ILCE-7C
+ * FW 2.03 file (family B layout, derived empirically 2026-12-27: Fsys_Init +
+ * Fsys_Mount run in Unicorn, test_fsys_family_unicorn.py harness; pointer
+ * table at +0 and letter at record+0x0b as in family A, device string at
+ * record+0xe1c, its length byte at +0xe3b). On any other file the card
+ * stays on A: (sd.fixed_a) and Fsys_Write is disabled (see fsys_resolve). */
+static const struct { ws_lib_print f; uint32_t layout_b; } ws_sd_table_libs[] = {
+    { { 411504u, 0xb626u, 0xe1c5u }, 0u },  /* family A (8.2.6.0) */
+    { { 428492u, 0xd18au, 0x6ad1u }, 1u },  /* family B: ILCE-7C FW 2.03 (8.2.7.6) */
 };
 
-static uint32_t sd_table_known(const ws_lib_print *f) {
+/* 1 if the file's drive table layout is known; *layout_b gets its family. */
+static uint32_t sd_table_known(const ws_lib_print *f, uint32_t *layout_b) {
     uint32_t i;
     for (i = 0; i < sizeof(ws_sd_table_libs) / sizeof(ws_sd_table_libs[0]); i++)
-        if (f->len == ws_sd_table_libs[i].len && f->fnv_lo == ws_sd_table_libs[i].fnv_lo &&
-            f->fnv_hi == ws_sd_table_libs[i].fnv_hi)
+        if (f->len == ws_sd_table_libs[i].f.len && f->fnv_lo == ws_sd_table_libs[i].f.fnv_lo &&
+            f->fnv_hi == ws_sd_table_libs[i].f.fnv_hi) {
+            *layout_b = ws_sd_table_libs[i].layout_b;
             return 1u;
+        }
     return 0u;
 }
 
@@ -994,11 +1007,12 @@ static void sd_keep_a(void) {
  * record of it later cannot fault. Without it no card path works. A profile
  * whose file is not in ws_sd_table_libs keeps A: and never reads the table. */
 static void resolve_sd_table(const ws_camera_profile *p, uint32_t fsys_base) {
-    uint32_t len = 0, addr;
-    if (!sd_table_known(&p->fsys)) {
+    uint32_t len = 0, addr, layout_b = 0u;
+    if (!sd_table_known(&p->fsys, &layout_b)) {
         sd_keep_a();
         return;
     }
+    WS_STATE->sd.layout_b = layout_b;
     addr = resolve_so_sym_sized(LIBFSYS_PATH, fsys_base, "g_fsys", 1, &len);
     if (addr && (addr & 3u) == 0u && len >= 4096u && len <= 0x100000u && maps_covers(addr, len, 0)) {
         WS_STATE->sd.len = len;
@@ -1119,6 +1133,9 @@ static int fsys_resolve(void) {
     WS_STATE->fsys.find_next  = (fsys_findnext_t)((base + p->fsys_fn[WS_FSYS_FINDNEXT].off) | 1u);
     WS_STATE->fsys.write      = resolve_fsys_write(base);
     resolve_sd_table(p, base);
+    /* No verified drive table (sd.table == 0): the card's letter is not
+     * proven, so the mod's only Fsys write (ws_sta.cfg) is disabled. */
+    if (!WS_STATE->sd.table) WS_STATE->fsys.write = (fsys_write_t)0;
     WS_STATE->fsys.ready = 1;
     return 0;
 }
@@ -1384,7 +1401,8 @@ static void capture_hook_remove(void) {
  * from Sony's own drive table, with no call and no lock (E0222's method):
  * g_fsys (an exported object of libInfraFsys.so) starts with 26 record
  * pointers, one per letter, and a record holds its letter at +0x0B and the
- * device name Fsys_Mount was given at +0x954, the name's length at +0x973.
+ * device name Fsys_Mount was given at +0x954 (family B: +0xE1C), the name's
+ * length at +0x973 (family B: +0xE3B).
  * The card is the one mounted drive whose record says WS_SD_DEVICE; with
  * none, or two, or a table this code does not understand, there is no card:
  * nothing is opened, listed or written on any drive (fail closed). The table
@@ -1400,9 +1418,15 @@ static void capture_hook_remove(void) {
 #define WS_SD_DEVICE_LEN    9u
 #define FSYS_TABLE_BYTES    (26u * 4u)
 #define FSYS_REC_LETTER     0x0Bu
-#define FSYS_REC_DEVICE     0x954u
+#define FSYS_REC_DEVICE     0x954u   /* family A record layout */
 #define FSYS_REC_DEVLEN     0x973u
 #define FSYS_REC_NEED       (FSYS_REC_DEVLEN + 1u)
+/* Family B record layout (ILCE-7C FW 2.03, derived in Unicorn, see
+ * ws_sd_table_libs): same pointer table and letter offset, the device
+ * name sits deeper in the record. */
+#define FSYSB_REC_DEVICE    0xE1Cu
+#define FSYSB_REC_DEVLEN    0xE3Bu
+#define FSYSB_REC_NEED      (FSYSB_REC_DEVLEN + 1u)
 /* Fsys's own "drive not mounted"; fsys_walk() also gives it with no card. */
 #define WS_FSYS_NOT_MOUNTED 0x80000030u
 #define WS_SD_NO_TABLE      1u      /* sd_drive_none: g_fsys not found or too short */
@@ -1416,13 +1440,16 @@ static uint32_t sd_rd32(const volatile uint8_t *p) {
 /* The letter ('A'..'Z') of the one drive of the table whose record names
  * WS_SD_DEVICE, else 0 and *why = WS_SD_*. `img` is the table (`len` bytes)
  * and `addr` its address in the camera, which its record pointers count
- * from: on the camera both are g_fsys. */
-static __attribute__((noinline)) uint32_t sd_drive_scan(const volatile uint8_t *img, uint32_t addr,
-                                                        uint32_t len, uint32_t *why) {
+ * from: on the camera both are g_fsys. `dev_off`/`devlen_off` select the
+ * record layout (family A or B; the letter offset is the same in both). */
+static __attribute__((noinline)) uint32_t sd_drive_scan_l(const volatile uint8_t *img, uint32_t addr,
+                                                          uint32_t len, uint32_t *why,
+                                                          uint32_t dev_off, uint32_t devlen_off) {
     static const char dev[WS_SD_DEVICE_LEN + 1u] = WS_SD_DEVICE;
     uint32_t k, found = 0;
+    uint32_t need = devlen_off + 1u;
     *why = WS_SD_NO_TABLE;
-    if (!img || len < FSYS_TABLE_BYTES + FSYS_REC_NEED) return 0;
+    if (!img || len < FSYS_TABLE_BYTES + need) return 0;
     *why = WS_SD_NO_DRIVE;
     for (k = 0; k < 26u; k++) {
         uint32_t p = sd_rd32(img + 4u * k), off = p - addr, j;
@@ -1430,10 +1457,10 @@ static __attribute__((noinline)) uint32_t sd_drive_scan(const volatile uint8_t *
         if (!p) continue;
         /* Sony's records are slots of g_fsys itself: any other pointer is
          * not one this code understands, so it is not the card. */
-        if (p < addr || off < FSYS_TABLE_BYTES || off > len - FSYS_REC_NEED) continue;
+        if (p < addr || off < FSYS_TABLE_BYTES || off > len - need) continue;
         r = img + off;
-        if (r[FSYS_REC_LETTER] != (uint8_t)('A' + k) || r[FSYS_REC_DEVLEN] != WS_SD_DEVICE_LEN) continue;
-        for (j = 0; j <= WS_SD_DEVICE_LEN && r[FSYS_REC_DEVICE + j] == (uint8_t)dev[j]; j++) { }
+        if (r[FSYS_REC_LETTER] != (uint8_t)('A' + k) || r[devlen_off] != WS_SD_DEVICE_LEN) continue;
+        for (j = 0; j <= WS_SD_DEVICE_LEN && r[dev_off + j] == (uint8_t)dev[j]; j++) { }
         if (j <= WS_SD_DEVICE_LEN) continue;            /* the NUL is compared too: "/dev/mmca", nothing longer */
         if (sd_rd32(img + 4u * k) != p) continue;       /* unmounted or mounted again under the read */
         if (found) {
@@ -1444,6 +1471,11 @@ static __attribute__((noinline)) uint32_t sd_drive_scan(const volatile uint8_t *
     }
     if (found) *why = 0;
     return found;
+}
+
+static uint32_t sd_drive_scan(const volatile uint8_t *img, uint32_t addr,
+                              uint32_t len, uint32_t *why) {
+    return sd_drive_scan_l(img, addr, len, why, FSYS_REC_DEVICE, FSYS_REC_DEVLEN);
 }
 
 /* The card's letter now, 0 with none. The log says it when it changes:
@@ -1461,7 +1493,9 @@ static uint32_t sd_drive(void) {
     const volatile uint8_t *img;
     if (WS_ONCE(WS_STATE->sd.fixed_a)) return 'A';     /* table not read on this profile */
     img = WS_SD_TABLE(&addr, &len);
-    d = sd_drive_scan(img, addr, len, &why);
+    d = WS_ONCE(WS_STATE->sd.layout_b)
+        ? sd_drive_scan_l(img, addr, len, &why, FSYSB_REC_DEVICE, FSYSB_REC_DEVLEN)
+        : sd_drive_scan(img, addr, len, &why);
     now = d ? d : (0x100u | why);
     if (WS_ONCE(WS_STATE->sd.last) != now) {
         WS_STATE->sd.last = now;
@@ -2076,6 +2110,12 @@ static int platform_save_sta_cfg(void *ctx, const char *text, uint32_t len) {
     (void)ctx;
     if (!WS_STATE->fsys.ready || !fo || !fw || !fc || !text || !len) {
         sta_save_diag("fail_not_ready");
+        return -1;
+    }
+    /* No verified drive table (fixed-A profile or unresolved g_fsys): the
+     * card's letter is not proven, so nothing is written (E0222). */
+    if (WS_STATE->sd.fixed_a) {
+        sta_save_diag("fail_no_sd_table");
         return -1;
     }
     for (pi = 0; pi < 2u && !opened; pi++) {
@@ -4217,6 +4257,183 @@ static void suspend_hook_remove(void) {
     WS_STATE->srv.suspend_hook = 0;
 }
 
+/* ---- BUS1: two-stage KEY_USB_JACK (USB plug-in must not reboot the camera
+ * under a live AP: CUsbSvc::unregisterGadget warm-reboots, E2600016). The ev
+ * callback (prio -115) swallows the first KEY_USB_JACK without blocking the
+ * ev thread; the worker then runs the proven presuspend() teardown (SIGKILL
+ * wpa_supplicant/dhcpd by pidfile, ap.sh suspend unloads bcmdhd, WL_REG_ON
+ * low); ui_drain replays the event on ui_tid once the modules are gone.
+ * Best-effort: without a BUS1 v3 api the feature stays off and the im.elf
+ * suspend hook still covers power-save sleeps. ---- */
+#define WS_BUS_OWNER            0x32534657u /* unique per-mod BUS1 owner token */
+#define WS_KEY_USB_JACK         0x15040010u
+#define WS_UI_DRAIN_EVENT       0x150FFF01u
+#define WS_BUS_API_MAGIC        0x31535542u /* "BUS1" */
+#define WS_SHIM_MAGIC           0x4853324Du /* "M2SH" */
+#define WS_SHIM_SLOT_OFF        0x2800u     /* libtestcmd.so base + off -> ShimState* */
+
+typedef int (*ws_bus_ev_cb_t)(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user);
+typedef void (*ws_bus_ui_drain_cb_t)(void *user);
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t caps;
+    uint32_t reserved0;
+    int      (*ev_subscribe)(uint32_t owner, int8_t prio, ws_bus_ev_cb_t cb, void *user);
+    int      (*ev_unsubscribe)(int handle);
+    int      (*push_event)(uint32_t event_id, uint8_t type, uint8_t flag);
+    void     *render_subscribe;
+    void     *render_unsubscribe;
+    void     *ppf_subscribe;
+    void     *ppf_unsubscribe;
+    void     *touch_subscribe;
+    void     *touch_unsubscribe;
+    void     *touch_dispatch;
+    void     *get_oril_info;
+    int      (*query_live_view)(void);
+    void     *get_widget;
+    void     *set_label_text;
+    void     *set_widget_mode;
+    void     *uxc_register_override;
+    void     *uxc_unregister_override;
+    uint32_t (*cleanup_owner)(uint32_t owner);
+    int      (*ui_drain_register)(uint32_t owner, ws_bus_ui_drain_cb_t cb, void *user);
+    int      (*ui_drain_unregister)(int handle);
+} ws_bus_api_t;
+
+_Static_assert(__builtin_offsetof(ws_bus_api_t, ev_subscribe) == 0x10u, "MlBusApi ABI");
+_Static_assert(__builtin_offsetof(ws_bus_api_t, push_event) == 0x18u, "MlBusApi ABI");
+_Static_assert(__builtin_offsetof(ws_bus_api_t, cleanup_owner) == 0x54u, "MlBusApi ABI");
+_Static_assert(__builtin_offsetof(ws_bus_api_t, ui_drain_register) == 0x58u, "MlBusApi ABI");
+
+static int ws_bus_valid_va(uint32_t va) {
+    return va >= 0x00100000u && (va & 3u) == 0u;
+}
+
+static uint32_t ws_parse_hex(const char *s, int *n) {
+    uint32_t v = 0;
+    int i = 0;
+    while (s[i] && ((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f') || (s[i] >= 'A' && s[i] <= 'F'))) {
+        char ch = s[i];
+        uint32_t d = (ch <= '9') ? (uint32_t)(ch - '0') : (uint32_t)((ch | 32) - 'a' + 10);
+        v = (v << 4) | d;
+        i++;
+    }
+    *n = i;
+    return v;
+}
+
+/* BUS1 api from /proc/self/maps (libtestcmd.so + 0x2800 -> ShimState -> bus_api). */
+static ws_bus_api_t *ws_discover_bus(void) {
+    uint32_t shim_va, bus_va;
+    const volatile uint32_t *sh;
+    ws_bus_api_t *bus;
+    int fd = ml_open("/proc/self/maps", O_RDONLY);
+    char rbuf[512];
+    char line[192];
+    int llen = 0;
+    uint32_t testcmd_base = 0u;
+    if (fd < 0) return (ws_bus_api_t *)0;
+    for (;;) {
+        int r = ml_read(fd, rbuf, sizeof(rbuf));
+        if (r <= 0) break;
+        for (int i = 0; i < r; i++) {
+            char ch = rbuf[i];
+            if (ch != '\n') {
+                if (llen < (int)sizeof(line) - 1) line[llen++] = ch;
+                continue;
+            }
+            line[llen] = '\0';
+            int n1 = 0, n2 = 0, n3 = 0;
+            uint32_t lo = ws_parse_hex(line, &n1);
+            if (n1 <= 0 || line[n1] != '-') continue;
+            uint32_t hi = ws_parse_hex(line + n1 + 1, &n2);
+            if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
+            int p = n1 + 1 + n2;
+            while (line[p] == ' ') p++;
+            while (line[p] && line[p] != ' ') p++;
+            while (line[p] == ' ') p++;
+            (void)ws_parse_hex(line + p, &n3);
+            if (!ws_bus_valid_va(lo) || hi <= lo || n3 > 0) continue;
+            if (testcmd_base == 0u && ends_with(line, "/libtestcmd.so") && (hi - lo) >= (WS_SHIM_SLOT_OFF + 4u))
+                testcmd_base = lo;
+        }
+    }
+    ml_close(fd);
+    if (!ws_bus_valid_va(testcmd_base)) return (ws_bus_api_t *)0;
+    shim_va = *(const volatile uint32_t *)(uintptr_t)(testcmd_base + WS_SHIM_SLOT_OFF);
+    if (!ws_bus_valid_va(shim_va)) return (ws_bus_api_t *)0;
+    sh = (const volatile uint32_t *)(uintptr_t)shim_va;
+    if (sh[0] != WS_SHIM_MAGIC || sh[0x34u / 4u] != WS_BUS_API_MAGIC) return (ws_bus_api_t *)0;
+    bus_va = sh[0x38u / 4u];
+    if (!ws_bus_valid_va(bus_va)) return (ws_bus_api_t *)0;
+    bus = (ws_bus_api_t *)(uintptr_t)bus_va;
+    if (bus->magic != WS_BUS_API_MAGIC || bus->version < 3u || !bus->ev_subscribe || !bus->ui_drain_register)
+        return (ws_bus_api_t *)0;
+    WS_STATE->bus_va = bus_va;
+    return bus;
+}
+
+static ws_bus_api_t *ws_bus_cached(void) {
+    ws_bus_api_t *bus;
+    if (!ws_bus_valid_va(WS_STATE->bus_va)) return (ws_bus_api_t *)0;
+    bus = (ws_bus_api_t *)(uintptr_t)WS_STATE->bus_va;
+    if (bus->magic != WS_BUS_API_MAGIC || bus->version < 3u) return (ws_bus_api_t *)0;
+    return bus;
+}
+
+/* ev thread: never block. Swallow the jack event; the worker owns teardown. */
+static int ws_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
+    (void)mgr; (void)ev; (void)notify; (void)user;
+    if (event_id != WS_KEY_USB_JACK) return 0; /* MLV2_EVT_PASS */
+    if (!WS_STATE->ready || !WS_STATE->session) return 0;
+    if (WS_STATE->usb_pending || WS_STATE->usb_replay || WS_STATE->srv.suspending) return 1;
+    WS_STATE->usb_pending = 1u;
+    return 1; /* MLV2_EVT_SWALLOW */
+}
+
+/* ui_tid (via ui_drain): replay the swallowed jack event to stock handling. */
+static void ws_ui_drain_cb(void *user) {
+    ws_bus_api_t *bus;
+    (void)user;
+    if (!WS_STATE->usb_replay) return;
+    WS_STATE->usb_replay = 0u;
+    bus = ws_bus_cached();
+    if (bus && bus->push_event) {
+        (void)bus->push_event(WS_KEY_USB_JACK, 4u, 1u);
+        platform_log("usb_jack_replayed", 0);
+    }
+}
+
+static void ws_bus_subscribe(void) {
+    ws_bus_api_t *bus = ws_discover_bus();
+    int h;
+    if (!bus) {
+        platform_log("usb_bus_none", 0);
+        return;
+    }
+    if (WS_STATE->bus_ev_h <= 0) {
+        h = bus->ev_subscribe(WS_BUS_OWNER, -115, ws_ev_cb, (void *)0);
+        if (h > 0) WS_STATE->bus_ev_h = h;
+    }
+    if (WS_STATE->bus_drain_h <= 0 && bus->ui_drain_register) {
+        h = bus->ui_drain_register(WS_BUS_OWNER, ws_ui_drain_cb, (void *)0);
+        if (h > 0) WS_STATE->bus_drain_h = h;
+    }
+    platform_log("usb_bus_ok", (uint32_t)(WS_STATE->bus_ev_h > 0) | ((uint32_t)(WS_STATE->bus_drain_h > 0) << 1));
+}
+
+static void ws_bus_cleanup(void) {
+    ws_bus_api_t *bus = ws_bus_cached();
+    if (bus && bus->cleanup_owner && (WS_STATE->bus_ev_h > 0 || WS_STATE->bus_drain_h > 0))
+        (void)bus->cleanup_owner(WS_BUS_OWNER);
+    WS_STATE->bus_ev_h = 0;
+    WS_STATE->bus_drain_h = 0;
+    WS_STATE->usb_pending = 0u;
+    WS_STATE->usb_replay = 0u;
+}
+
 /* On im.elf's thread, inside its open of /sys/power/state, bounded: stop the
  * AP and unload our modules while the chip still answers, then WL_REG_ON low.
  * On a chip already dead: SIGKILL the daemons only, no ioctl. */
@@ -4262,6 +4479,23 @@ static void presuspend(void) {
     WS_STATE->srv.presuspends++;
     WS_STATE->srv.last_presuspend_rc = (uint32_t)rc;
     platform_log("presuspend_rc", (uint32_t)rc);
+}
+
+/* Worker side of the USB two-stage: run the same bounded teardown as a
+ * power-save suspend (daemons killed by pidfile, ap.sh suspend unloads
+ * bcmdhd), then queue the ui_drain replay of KEY_USB_JACK. While
+ * srv.suspending stays set the worker starts nothing; the AP comes back
+ * through the existing wake/cold-start path (or the next OFF/ON). */
+static void ws_usb_teardown(void) {
+    ws_bus_api_t *bus;
+    if (!WS_STATE->usb_pending) return;
+    WS_STATE->usb_pending = 0u;
+    if (!WS_STATE->ready) return;
+    platform_log("usb_jack_teardown", 0);
+    presuspend();
+    WS_STATE->usb_replay = 1u;
+    bus = ws_bus_cached();
+    if (bus && bus->push_event) (void)bus->push_event(WS_UI_DRAIN_EVENT, 4u, 3u);
 }
 
 /* The modules are gone after a dead chip: cold start, counted as a recovery,
@@ -4415,6 +4649,7 @@ static void ws_worker(void) {
         } else if (woke) {
             platform_log("wake_no_suspend", 0);     /* no write seen: the kernel log decides */
         }
+        ws_usb_teardown();   /* KEY_USB_JACK swallowed by ws_ev_cb: tear down, then replay */
         if (woke || (uint32_t)(beat - last_health_ms) >= 5000u) chip_check_kmsg();   /* no fork */
         if (WS_STATE->srv.suspending) {
             /* nothing until the resume */
@@ -5277,6 +5512,7 @@ __attribute__((used)) void ws_on(int on) {
 
     if (!on) {
         ws_clock_ops clk;
+        ws_bus_cleanup();
         ble_prov_stop();
         suspend_hook_remove();                 /* im.elf's open/close back to libc */
         WS_STATE->stop_flag = 1;
@@ -5564,6 +5800,7 @@ __attribute__((used)) void ws_on(int on) {
         ws_on(0);
         return;
     }
+    ws_bus_subscribe();   /* KEY_USB_JACK two-stage (best-effort, see ws_ev_cb) */
     platform_log("mod_active", 0);
 }
 
