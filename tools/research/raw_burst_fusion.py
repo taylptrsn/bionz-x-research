@@ -370,6 +370,68 @@ def demosaic_preview_srgb(
     return np.clip(srgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
 
+def normalize_flat_field_cfa(
+    flat_cfa: np.ndarray,
+    *,
+    min_gain: float = 0.25,
+    max_gain: float = 4.0,
+) -> tuple[np.ndarray, float, float]:
+    """Normalize a flat-field Bayer CFA frame per phase median, clamped to ``[min_gain, max_gain]``."""
+    ff = np.asarray(flat_cfa, dtype=np.float32)
+    gain = np.ones_like(ff, dtype=np.float32)
+    for py in (0, 1):
+        for px in (0, 1):
+            ch = ff[py::2, px::2]
+            pos = ch[np.isfinite(ch) & (ch > 0.0)]
+            med = float(np.median(pos)) if pos.size else 1.0
+            gain[py::2, px::2] = np.clip(ch / max(med, 1e-6), min_gain, max_gain)
+    return gain, float(np.min(gain)), float(np.max(gain))
+
+
+def apply_flat_field_cfa(cfa: np.ndarray, flat_gain: np.ndarray) -> np.ndarray:
+    """Divide a linear Bayer CFA frame by a normalized flat-field gain map."""
+    return np.asarray(cfa, dtype=np.float32) / np.maximum(np.asarray(flat_gain, dtype=np.float32), 1e-6)
+
+
+def detect_defect_pixels_from_dark(
+    dark_cfa: np.ndarray,
+    *,
+    sigma_thresh: float = 8.0,
+) -> np.ndarray:
+    """Return a boolean mask of hot/stuck outlier pixels detected per Bayer phase."""
+    dk = np.asarray(dark_cfa, dtype=np.float32)
+    mask = np.zeros(dk.shape, dtype=bool)
+    for py in (0, 1):
+        for px in (0, 1):
+            ch = dk[py::2, px::2]
+            med = float(np.median(ch))
+            mad = max(float(np.median(np.abs(ch - med))) * 1.4826, 1e-6)
+            mask[py::2, px::2] = np.abs(ch - med) > float(sigma_thresh) * mad
+    return mask
+
+
+def repair_defect_pixels_cfa(cfa: np.ndarray, defect_mask: np.ndarray) -> tuple[np.ndarray, int]:
+    """Replace defect pixels with the median of their 8 same-phase Bayer neighbors."""
+    out = np.asarray(cfa, dtype=np.float32).copy()
+    ys, xs = np.nonzero(defect_mask)
+    if ys.size == 0:
+        return out, 0
+    h, w = out.shape
+    src = out.copy()
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        nb = []
+        for dy in (-2, 0, 2):
+            for dx in (-2, 0, 2):
+                if dy == 0 and dx == 0:
+                    continue
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < h and 0 <= nx < w:
+                    nb.append(src[ny, nx])
+        if nb:
+            out[y, x] = float(np.median(nb))
+    return out, int(ys.size)
+
+
 def validate_dark_frame(
     dark_cfa: np.ndarray,
     signal_cfa: np.ndarray,
@@ -438,6 +500,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--inputs", nargs="+", type=Path, required=True, help="Input .ARW files (frame 0 = reference)")
     ap.add_argument("--out-dir", type=Path, required=True, help="Output directory for JSON report and previews")
     ap.add_argument("--dark", type=Path, default=None, help="Optional dark frame .ARW")
+    ap.add_argument("--flat", type=Path, default=None, help="Optional flat-field calibration frame .ARW")
+    ap.add_argument("--defect-sigma", type=float, default=8.0, help="MAD sigma threshold for dark-frame defect detection")
+    ap.add_argument("--no-defect-repair", action="store_true", help="Disable automatic defect-pixel repair")
     ap.add_argument("--force-dark", action="store_true", help="Bypass uncapped-dark sanity check")
     ap.add_argument("--tile-size", type=int, default=32)
     ap.add_argument("--motion-sigma", type=float, default=3.5)
@@ -455,6 +520,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     cfas = [f.cfa for f in loaded]
     if dark is not None and not args.force_dark:
         validate_dark_frame(dark, cfas[0])
+    defect_count = 0
+    if dark is not None and not args.no_defect_repair:
+        dmask = detect_defect_pixels_from_dark(dark, sigma_thresh=args.defect_sigma)
+        defect_count = int(np.count_nonzero(dmask))
+        if defect_count > 0:
+            cfas = [repair_defect_pixels_cfa(c, dmask)[0] for c in cfas]
+    flat_info: dict[str, Any] = {"applied": False}
+    if args.flat is not None:
+        ff = load_linear_cfa(args.flat).cfa
+        if dark is not None:
+            ff = np.maximum(ff - dark, 0.0)
+        fgain, gmin, gmax = normalize_flat_field_cfa(ff)
+        cfas = [apply_flat_field_cfa(c, fgain) for c in cfas]
+        flat_info = {"applied": True, "gain_min": gmin, "gain_max": gmax}
 
     report: dict[str, Any] = {
         "inputs": [str(p) for p in args.inputs],
@@ -464,6 +543,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "black_level": loaded[0].black_level,
         "white_level": loaded[0].white_level,
         "mode": "bracket" if args.bracket else ("static" if args.static else "burst"),
+        "calibration": {
+            "dark_subtracted": dark is not None,
+            "defect_count": defect_count,
+            "defect_sigma": args.defect_sigma,
+            "flat_field": flat_info,
+        },
         "runs": {},
     }
 

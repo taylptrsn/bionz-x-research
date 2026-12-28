@@ -10,12 +10,16 @@ from pathlib import Path
 import numpy as np
 
 from tools.research.raw_burst_fusion import (
+    apply_flat_field_cfa,
     demosaic_preview_srgb,
+    detect_defect_pixels_from_dark,
     estimate_shift_fft,
     evaluate_cfa_metrics,
     fuse_bracket_cfa,
     fuse_burst_cfa,
     merge_bayer_rggb,
+    normalize_flat_field_cfa,
+    repair_defect_pixels_cfa,
     split_bayer_rggb,
     validate_dark_frame,
     write_linear_rgb16_tiff,
@@ -184,6 +188,35 @@ class TestRawBurstFusion(unittest.TestCase):
             self.assertAlmostEqual(int(arr[0, 0, 0]), int(0.50 * 65535.0 + 0.5), delta=1)
             self.assertAlmostEqual(int(arr[0, 0, 1]), int(0.50 * 65535.0 + 0.5), delta=1)
             self.assertAlmostEqual(int(arr[0, 0, 2]), int(0.15 * 65535.0 + 0.5), delta=1)
+
+    def test_flat_field_corrects_vignetting(self):
+        yy, xx = np.mgrid[0:64, 0:64].astype(np.float32)
+        dy = (yy - 31.5) / 31.5
+        dx = (xx - 31.5) / 31.5
+        vig = np.maximum(1.0 - 0.35 * (dx * dx + dy * dy) * 0.5, 0.5)
+        flat = 0.5 * vig
+        sig = 0.2 * vig
+        gain, gmin, gmax = normalize_flat_field_cfa(flat)
+        self.assertLess(gmin, 0.9)
+        self.assertGreater(gmax, 1.05)
+        corr = apply_flat_field_cfa(sig, gain)
+        self.assertLess(float(corr.max() - corr.min()), float(sig.max() - sig.min()) * 0.05)
+
+    def test_defect_repair_removes_hot_pixels(self):
+        rng = np.random.default_rng(99)
+        dark = (0.001 + rng.normal(0.0, 0.0002, (32, 32))).astype(np.float32)
+        sig = np.full((32, 32), 0.10, dtype=np.float32)
+        hot = [(6, 6), (15, 21), (24, 10)]
+        for y, x in hot:
+            dark[y, x] = 0.25
+            sig[y, x] = 0.95
+        mask = detect_defect_pixels_from_dark(dark, sigma_thresh=8.0)
+        for y, x in hot:
+            self.assertTrue(bool(mask[y, x]))
+        repaired, count = repair_defect_pixels_cfa(sig, mask)
+        self.assertGreaterEqual(count, len(hot))
+        for y, x in hot:
+            self.assertAlmostEqual(float(repaired[y, x]), 0.10, places=4)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,194 @@ impl std::fmt::Display for FusionError {
 
 impl std::error::Error for FusionError {}
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CalibrationStats {
+    pub dark_subtracted: bool,
+    pub flat_applied: bool,
+    pub defect_count: usize,
+    pub defect_sigma: f32,
+    pub flat_gain_min: Option<f32>,
+    pub flat_gain_max: Option<f32>,
+}
+
+/// Compute per-Bayer-channel median-normalized flat-field gain map (`flat / ch_median`).
+///
+/// Clamps gains to `[min_gain, max_gain]` to guard against dead borders or dust holes.
+pub fn normalize_flat_field_cfa(
+    flat_cfa: &[f32],
+    width: usize,
+    height: usize,
+    min_gain: f32,
+    max_gain: f32,
+) -> Result<(Vec<f32>, f32, f32), FusionError> {
+    if flat_cfa.len() != width * height || width < 2 || height < 2 {
+        return Err(FusionError::ShapeMismatch);
+    }
+    let mut gain = vec![1.0f32; width * height];
+    let mut ch_vals = Vec::with_capacity((width / 2) * (height / 2));
+    let mut g_min = f32::INFINITY;
+    let mut g_max = f32::NEG_INFINITY;
+    for py in 0..2 {
+        for px in 0..2 {
+            ch_vals.clear();
+            let mut y = py;
+            while y < height {
+                let mut x = px;
+                while x < width {
+                    let v = flat_cfa[y * width + x];
+                    if v.is_finite() && v > 0.0 {
+                        ch_vals.push(v);
+                    }
+                    x += 2;
+                }
+                y += 2;
+            }
+            if ch_vals.is_empty() {
+                continue;
+            }
+            let mid = ch_vals.len() / 2;
+            ch_vals.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let med = ch_vals[mid].max(1e-6);
+            let mut y = py;
+            while y < height {
+                let mut x = px;
+                while x < width {
+                    let g = (flat_cfa[y * width + x] / med).clamp(min_gain, max_gain);
+                    gain[y * width + x] = g;
+                    if g < g_min {
+                        g_min = g;
+                    }
+                    if g > g_max {
+                        g_max = g;
+                    }
+                    x += 2;
+                }
+                y += 2;
+            }
+        }
+    }
+    if !g_min.is_finite() {
+        g_min = 1.0;
+        g_max = 1.0;
+    }
+    Ok((gain, g_min, g_max))
+}
+
+/// Divide a linear Bayer CFA frame by a normalized flat-field gain map.
+pub fn apply_flat_field_cfa(cfa: &[f32], flat_gain: &[f32]) -> Result<Vec<f32>, FusionError> {
+    if cfa.len() != flat_gain.len() {
+        return Err(FusionError::ShapeMismatch);
+    }
+    Ok(cfa
+        .iter()
+        .zip(flat_gain.iter())
+        .map(|(&s, &g)| s / g.max(1e-6))
+        .collect())
+}
+
+/// Detect hot/stuck outlier pixel indices from a linear dark frame per Bayer phase.
+pub fn detect_defect_pixels_from_dark(
+    dark_cfa: &[f32],
+    width: usize,
+    height: usize,
+    sigma_thresh: f32,
+) -> Result<Vec<usize>, FusionError> {
+    if dark_cfa.len() != width * height || width < 4 || height < 4 {
+        return Err(FusionError::ShapeMismatch);
+    }
+    let mut defects = Vec::new();
+    let mut vals = Vec::with_capacity((width / 2) * (height / 2));
+    let mut devs = Vec::with_capacity((width / 2) * (height / 2));
+    for py in 0..2 {
+        for px in 0..2 {
+            vals.clear();
+            let mut y = py;
+            while y < height {
+                let mut x = px;
+                while x < width {
+                    vals.push(dark_cfa[y * width + x]);
+                    x += 2;
+                }
+                y += 2;
+            }
+            if vals.is_empty() {
+                continue;
+            }
+            let mid = vals.len() / 2;
+            vals.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let med = vals[mid];
+            devs.clear();
+            for &v in &vals {
+                devs.push((v - med).abs());
+            }
+            devs.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let mad = (devs[mid] * 1.4826).max(1e-6);
+            let hi = med + sigma_thresh * mad;
+            let lo = med - sigma_thresh * mad;
+            let mut y = py;
+            while y < height {
+                let mut x = px;
+                while x < width {
+                    let idx = y * width + x;
+                    let v = dark_cfa[idx];
+                    if v > hi || v < lo {
+                        defects.push(idx);
+                    }
+                    x += 2;
+                }
+                y += 2;
+            }
+        }
+    }
+    Ok(defects)
+}
+
+/// Replace each defect pixel index with the median of its 8 same-phase Bayer neighbors.
+pub fn repair_defect_pixels_cfa(
+    cfa: &mut [f32],
+    width: usize,
+    height: usize,
+    defect_indices: &[usize],
+) -> Result<usize, FusionError> {
+    if cfa.len() != width * height {
+        return Err(FusionError::ShapeMismatch);
+    }
+    if defect_indices.is_empty() {
+        return Ok(0);
+    }
+    let src = cfa.to_vec();
+    let mut nb = [0.0f32; 8];
+    let mut repaired = 0usize;
+    for &idx in defect_indices {
+        if idx >= cfa.len() {
+            continue;
+        }
+        let y = (idx / width) as isize;
+        let x = (idx % width) as isize;
+        let mut n = 0usize;
+        for dy in [-2isize, 0, 2] {
+            for dx in [-2isize, 0, 2] {
+                if dy == 0 && dx == 0 {
+                    continue;
+                }
+                let ny = y + dy;
+                let nx = x + dx;
+                if ny >= 0 && ny < height as isize && nx >= 0 && nx < width as isize {
+                    nb[n] = src[(ny as usize) * width + (nx as usize)];
+                    n += 1;
+                }
+            }
+        }
+        if n > 0 {
+            let slice = &mut nb[..n];
+            slice.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            cfa[idx] = slice[n / 2];
+            repaired += 1;
+        }
+    }
+    Ok(repaired)
+}
+
 #[derive(Clone, Debug)]
 pub struct BurstConfig {
     pub align: bool,
@@ -840,5 +1028,51 @@ mod tests {
             validate_dark_frame(&uncapped, &sig, 0.25),
             Err(FusionError::UncappedDarkFrame { .. })
         ));
+    }
+
+    #[test]
+    fn flat_field_corrects_vignetting() {
+        let (w, h) = (64usize, 64usize);
+        let mut flat = vec![0.0f32; w * h];
+        let mut sig = vec![0.0f32; w * h];
+        for y in 0..h {
+            let dy = (y as f32 - 31.5) / 31.5;
+            for x in 0..w {
+                let dx = (x as f32 - 31.5) / 31.5;
+                let vig = (1.0 - 0.35 * (dx * dx + dy * dy) * 0.5).max(0.5);
+                flat[y * w + x] = 0.5 * vig;
+                sig[y * w + x] = 0.2 * vig;
+            }
+        }
+        let (gain, g_min, g_max) = normalize_flat_field_cfa(&flat, w, h, 0.25, 4.0).unwrap();
+        assert!(g_min < 0.9 && g_max > 1.05);
+        let corr = apply_flat_field_cfa(&sig, &gain).unwrap();
+        let raw_span = sig.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+            - sig.iter().copied().fold(f32::INFINITY, f32::min);
+        let corr_span = corr.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+            - corr.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(corr_span < raw_span * 0.05, "raw_span={raw_span}, corr_span={corr_span}");
+    }
+
+    #[test]
+    fn defect_repair_replaces_hot_pixels_from_same_phase() {
+        let (w, h) = (32usize, 32usize);
+        let mut rng = Lcg(99);
+        let mut dark: Vec<f32> = (0..(w * h)).map(|_| 0.001 + rng.next_gauss(0.0002)).collect();
+        let mut sig = vec![0.10f32; w * h];
+        let hot = [6 * w + 6, 15 * w + 21, 24 * w + 10];
+        for &idx in &hot {
+            dark[idx] = 0.25;
+            sig[idx] = 0.95;
+        }
+        let defects = detect_defect_pixels_from_dark(&dark, w, h, 8.0).unwrap();
+        for &idx in &hot {
+            assert!(defects.contains(&idx), "missed hot pixel {idx}");
+        }
+        let repaired = repair_defect_pixels_cfa(&mut sig, w, h, &defects).unwrap();
+        assert!(repaired >= hot.len());
+        for &idx in &hot {
+            assert!((sig[idx] - 0.10).abs() < 1e-4, "sig[{idx}]={}", sig[idx]);
+        }
     }
 }

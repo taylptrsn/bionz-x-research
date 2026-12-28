@@ -86,6 +86,15 @@ enum Command {
         /// Optional optical dark frame .ARW.
         #[arg(long)]
         dark: Option<PathBuf>,
+        /// Optional flat-field calibration frame .ARW (same lens/aperture).
+        #[arg(long)]
+        flat: Option<PathBuf>,
+        /// Outlier sigma threshold for automatic hot/stuck-pixel detection from --dark.
+        #[arg(long, default_value_t = 8.0)]
+        defect_sigma: f32,
+        /// Disable automatic defect-pixel repair when --dark is provided.
+        #[arg(long)]
+        no_defect_repair: bool,
         /// Bypass the uncapped-dark sanity guard.
         #[arg(long)]
         force_dark: bool,
@@ -750,9 +759,24 @@ fn main() -> anyhow::Result<()> {
                 );
             }
         }
-        Command::Fuse { mode, dark, force_dark, min_shift_conf, export_tiff, report_json, inputs } => {
-            use bionz_core::fusion::{evaluate_cfa_metrics, fuse_bracket_cfa, fuse_burst_cfa, BurstConfig};
-            let frames = inputs
+        Command::Fuse {
+            mode,
+            dark,
+            flat,
+            defect_sigma,
+            no_defect_repair,
+            force_dark,
+            min_shift_conf,
+            export_tiff,
+            report_json,
+            inputs,
+        } => {
+            use bionz_core::fusion::{
+                apply_flat_field_cfa, detect_defect_pixels_from_dark, evaluate_cfa_metrics,
+                fuse_bracket_cfa, fuse_burst_cfa, normalize_flat_field_cfa,
+                repair_defect_pixels_cfa, BurstConfig, CalibrationStats,
+            };
+            let mut frames = inputs
                 .iter()
                 .map(|p| bionz_raw::decode_raw_cfa_linear(p))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -764,6 +788,40 @@ fn main() -> anyhow::Result<()> {
                 None => None,
             };
             let dark_slice = dark_frame.as_ref().map(|d| d.cfa.as_slice());
+            let defects = match (dark_slice, no_defect_repair) {
+                (Some(dk), false) => detect_defect_pixels_from_dark(dk, w, h, defect_sigma)?,
+                _ => Vec::new(),
+            };
+            let (flat_gain, flat_min, flat_max) = match &flat {
+                Some(p) => {
+                    let ff = bionz_raw::decode_raw_cfa_linear(p)?;
+                    let ff_sub: Vec<f32> = match dark_slice {
+                        Some(dk) => ff.cfa.iter().zip(dk.iter()).map(|(&a, &b)| (a - b).max(0.0)).collect(),
+                        None => ff.cfa,
+                    };
+                    let (g, gmin, gmax) = normalize_flat_field_cfa(&ff_sub, w, h, 0.25, 4.0)?;
+                    (Some(g), Some(gmin), Some(gmax))
+                }
+                None => (None, None, None),
+            };
+            let calib_stats = CalibrationStats {
+                dark_subtracted: dark_slice.is_some(),
+                flat_applied: flat_gain.is_some(),
+                defect_count: defects.len(),
+                defect_sigma,
+                flat_gain_min: flat_min,
+                flat_gain_max: flat_max,
+            };
+            if !defects.is_empty() {
+                for f in &mut frames {
+                    repair_defect_pixels_cfa(&mut f.cfa, w, h, &defects)?;
+                }
+            }
+            if let Some(ref fg) = flat_gain {
+                for f in &mut frames {
+                    f.cfa = apply_flat_field_cfa(&f.cfa, fg)?;
+                }
+            }
             let (merged, report) = match mode.as_str() {
                 "bracket" => {
                     let mut exps = Vec::with_capacity(frames.len());
@@ -793,6 +851,7 @@ fn main() -> anyhow::Result<()> {
                         "shape": [h, w],
                         "iso": frames[0].iso,
                         "base_exposure_sec": base,
+                        "calibration": calib_stats,
                         "stats": stats,
                         "metrics": metrics,
                     });
@@ -814,6 +873,7 @@ fn main() -> anyhow::Result<()> {
                         "shape": [h, w],
                         "iso": frames[0].iso,
                         "exposure_sec": frames[0].exposure_sec,
+                        "calibration": calib_stats,
                         "n1_metrics": m1,
                         "stats": stats,
                         "metrics": metrics,
