@@ -45,7 +45,10 @@ ST_LAST_ERR = 28
 ST_MEMFD = 4
 
 FAKE_MAPS = (
+    "00100000-00101000 r-xp 00000000 00:00 0\n"
+    "20000000-20001000 r-xp 00000000 00:00 0 /usr/lib/libtestcmd.so\n"
     f"{LIBOBJ_RUN_BASE:08x}-{LIBOBJ_RUN_BASE + 0x1500000:08x} r-xp 00000000 00:00 0 /usr/lib/libObj.so\n"
+    "60000000-60001000 rw-p 00000000 00:00 0 /usr/lib/libObj.so\n"
 ).encode()
 
 

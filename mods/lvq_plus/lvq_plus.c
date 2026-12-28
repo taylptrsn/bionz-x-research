@@ -135,6 +135,8 @@ static uint32_t lvq_find_libobj(void) {
                 continue;
             }
             line[llen] = '\0';
+            int cur_len = llen;
+            llen = 0;
             int n1 = 0, n2 = 0, n3 = 0;
             uint32_t lo = lvq_parse_hex(line, &n1);
             if (n1 <= 0 || line[n1] != '-') continue;
@@ -146,7 +148,7 @@ static uint32_t lvq_find_libobj(void) {
             while (line[p] == ' ') p++;
             uint32_t pgoff = lvq_parse_hex(line + p, &n3);
             if (found == 0u && n3 > 0 && pgoff == 0u && lo >= 0x00100000u &&
-                lvq_ends_with(line, llen, "/libObj.so"))
+                lvq_ends_with(line, cur_len, "/libObj.so"))
                 found = lo;
         }
     }
