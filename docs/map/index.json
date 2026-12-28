@@ -5951,7 +5951,8 @@
         "C2600029",
         "C2600030",
         "C2600031",
-        "C2600032"
+        "C2600032",
+        "C2600033"
       ],
       "inactive_claims": [
         "C18",
@@ -38082,6 +38083,15 @@
         "kind": "claim",
         "id": "C2600032",
         "file": "2600032-a7c-multiframe-raw-burst-fusion.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600033": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600033",
+        "file": "2600033-a7c-raw-fusion-shift-gate-and-bracket.md",
         "status": "verified-physical"
       }
     ],
@@ -70670,6 +70680,9 @@
       "mods"
     ],
     "2600032-a7c-multiframe-raw-burst-fusion.md": [
+      "mods"
+    ],
+    "2600033-a7c-raw-fusion-shift-gate-and-bracket.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

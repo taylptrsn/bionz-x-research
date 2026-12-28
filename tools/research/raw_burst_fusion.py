@@ -81,16 +81,14 @@ def _half_res_luma(cfa: np.ndarray) -> np.ndarray:
     return (0.5 * (g1 + g2)).astype(np.float32)
 
 
-def estimate_shift_fft(
+def estimate_shift_fft_with_conf(
     ref_luma: np.ndarray, mov_luma: np.ndarray, *, max_shift: int = 32
-) -> tuple[int, int]:
-    """Estimate integer Bayer-cell shift ``(dy, dx)`` aligning ``mov_luma`` onto ``ref_luma``.
+) -> tuple[int, int, float]:
+    """Estimate integer Bayer-cell shift ``(dy, dx)`` and peak-to-sidelobe ratio (PSR).
 
-    Uses FFT phase correlation on a mean-centered Hanning-windowed crop. Shifting the
-    full Bayer plane by ``(2 * dy, 2 * dx)`` preserves exact RGGB Bayer phase.
+    Uses regularized FFT phase correlation on a mean-centered Hanning-windowed crop.
     """
     h, w = ref_luma.shape
-    # Use a central crop capped at 512x512 for speed and border safety.
     ch = min(h, 512)
     cw = min(w, 512)
     y0 = (h - ch) // 2
@@ -109,19 +107,37 @@ def estimate_shift_fft(
     denom = mag + 0.05 * float(np.max(mag)) + 1e-8
     corr = np.fft.irfft2(cross / denom, s=(ch, cw))
 
-    # Restrict peak search to [-max_shift, max_shift] along each axis.
     ms_y = min(max_shift, ch // 2 - 1)
     ms_x = min(max_shift, cw // 2 - 1)
     ys = np.concatenate([np.arange(0, ms_y + 1), np.arange(ch - ms_y, ch)])
     xs = np.concatenate([np.arange(0, ms_x + 1), np.arange(cw - ms_x, cw)])
     sub = corr[np.ix_(ys, xs)]
     iy, ix = np.unravel_index(int(np.argmax(sub)), sub.shape)
+    peak = float(sub[iy, ix])
+    med = float(np.median(sub))
+    mad_std = float(np.median(np.abs(sub - med))) * 1.4826
+    psr = (peak - med) / (mad_std + 1e-8)
+
     dy = int(ys[iy])
     dx = int(xs[ix])
     if dy > ch // 2:
         dy -= ch
     if dx > cw // 2:
         dx -= cw
+    return dy, dx, psr
+
+
+def estimate_shift_fft(
+    ref_luma: np.ndarray,
+    mov_luma: np.ndarray,
+    *,
+    max_shift: int = 32,
+    min_shift_conf: float = 0.0,
+) -> tuple[int, int]:
+    """Estimate integer Bayer-cell shift ``(dy, dx)``; returns ``(0, 0)`` if PSR < ``min_shift_conf``."""
+    dy, dx, psr = estimate_shift_fft_with_conf(ref_luma, mov_luma, max_shift=max_shift)
+    if min_shift_conf > 0.0 and psr < min_shift_conf:
+        return 0, 0
     return dy, dx
 
 
@@ -161,12 +177,17 @@ def fuse_burst_cfa(
     tile_size: int = 32,
     motion_sigma: float = 3.5,
     max_shift: int = 32,
+    align: bool = True,
+    min_shift_conf: float = 6.0,
     dark_frame: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Align and robustly merge same-exposure linear Bayer CFA frames.
 
     Motion/outlier regions whose tile RMS difference exceeds ``motion_sigma * sigma``
     smoothly fall back to the reference frame (frame 0) to prevent ghosting.
+    When ``align=False`` (tripod/static mode), frames are merged at ``(0, 0)``.
+    When ``align=True`` and peak-to-sidelobe ratio < ``min_shift_conf``, the frame
+    falls back to ``(0, 0)`` to avoid spurious offsets on low-key/flat scenes.
     """
     if not frames:
         raise ValueError("frames must be non-empty")
@@ -177,11 +198,12 @@ def fuse_burst_cfa(
         ref = ref - dk
 
     h, w = ref.shape
-    ref_luma = _half_res_luma(ref)
+    ref_luma = _half_res_luma(ref) if align else None
     accum = ref.copy()
     wsum = np.ones((h, w), dtype=np.float32)
 
     shifts: list[list[int]] = [[0, 0]]
+    shift_confs: list[float] = [0.0]
     rejected_fracs: list[float] = [0.0]
     noise_sigmas: list[float] = [0.0]
 
@@ -194,8 +216,13 @@ def fuse_burst_cfa(
         mov = np.asarray(frames[i], dtype=np.float32)
         if dark_frame is not None:
             mov = mov - dk
-        mov_luma = _half_res_luma(mov)
-        dy, dx = estimate_shift_fft(ref_luma, mov_luma, max_shift=max_shift)
+        if align and ref_luma is not None:
+            mov_luma = _half_res_luma(mov)
+            dy, dx, psr = estimate_shift_fft_with_conf(ref_luma, mov_luma, max_shift=max_shift)
+            if psr < min_shift_conf:
+                dy, dx = 0, 0
+        else:
+            dy, dx, psr = 0, 0, 0.0
         aligned = _shift_cfa_phase_safe(mov, dy, dx)
         diff = aligned - ref
         sigma = _estimate_noise_sigma(diff, ts)
@@ -223,15 +250,19 @@ def fuse_burst_cfa(
         accum += aligned * wt
         wsum += wt
         shifts.append([dy, dx])
+        shift_confs.append(round(float(psr), 3))
         rejected_fracs.append(round(rej, 5))
         noise_sigmas.append(round(sigma, 6))
 
     merged = (accum / np.maximum(wsum, 1e-6)).astype(np.float32)
     stats = {
         "n_frames": len(frames),
+        "align": bool(align),
+        "min_shift_conf": float(min_shift_conf),
         "tile_size": ts,
         "motion_sigma": float(motion_sigma),
         "shifts_bayer_cells": shifts,
+        "shift_confs_psr": shift_confs,
         "rejected_tile_fracs": rejected_fracs,
         "mean_rejected_frac": round(float(np.mean(rejected_fracs[1:])) if len(frames) > 1 else 0.0, 5),
         "pair_noise_sigmas": noise_sigmas,
@@ -345,6 +376,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--dark", type=Path, default=None, help="Optional dark frame .ARW")
     ap.add_argument("--tile-size", type=int, default=32)
     ap.add_argument("--motion-sigma", type=float, default=3.5)
+    ap.add_argument("--static", action="store_true", help="Disable FFT alignment (tripod mode)")
+    ap.add_argument("--min-shift-conf", type=float, default=6.0, help="Min PSR to accept non-zero FFT shift")
+    ap.add_argument("--bracket", action="store_true", help="Run linear-light exposure-bracket fusion using EXIF exposure_sec")
     ap.add_argument("--subsets", nargs="*", type=int, default=[1, 4, 8], help="Frame counts to evaluate")
     ap.add_argument("--preview", action="store_true", help="Write half-res sRGB PNG previews")
     args = ap.parse_args(argv)
@@ -361,34 +395,64 @@ def main(argv: Sequence[str] | None = None) -> int:
         "exposure_sec": loaded[0].exposure_sec,
         "black_level": loaded[0].black_level,
         "white_level": loaded[0].white_level,
+        "mode": "bracket" if args.bracket else ("static" if args.static else "burst"),
         "runs": {},
     }
 
-    ref_gain: float | None = None
-    for n in args.subsets:
-        if n < 1 or n > len(cfas):
-            continue
-        if n == 1:
-            merged = cfas[0] - dark if dark is not None else cfas[0]
-            stats: dict[str, Any] = {"n_frames": 1}
+    if args.bracket:
+        exps = [float(f.exposure_sec or 0.0) for f in loaded]
+        if any(e <= 0.0 for e in exps):
+            raise ValueError("--bracket requires positive EXIF exposure_sec on every input")
+        base_exp = float(np.median(exps))
+        ev_offsets = [round(math.log2(e / base_exp), 4) for e in exps]
+        if dark is not None:
+            cfas_in = [c - dark for c in cfas]
         else:
-            merged, stats = fuse_burst_cfa(
-                cfas[:n],
-                tile_size=args.tile_size,
-                motion_sigma=args.motion_sigma,
-                dark_frame=dark,
-            )
-        metrics = evaluate_cfa_metrics(merged, ref_cfa=cfas[0] if n > 1 else None)
-        report["runs"][f"n{n}"] = {"stats": stats, "metrics": metrics}
+            cfas_in = cfas
+        merged, bstats = fuse_bracket_cfa(cfas_in, ev_offsets)
+        report["base_exposure_sec"] = base_exp
+        report["runs"]["bracket"] = {
+            "stats": bstats,
+            "metrics": evaluate_cfa_metrics(merged),
+        }
+        for i, (f, ev) in enumerate(zip(loaded, ev_offsets)):
+            report["runs"][f"single_{i}_ev{ev:+.2f}"] = {
+                "exposure_sec": f.exposure_sec,
+                "metrics": evaluate_cfa_metrics(cfas_in[i]),
+            }
         if args.preview:
             from PIL import Image
 
-            if ref_gain is None:
-                _, g1, g2, _ = split_bayer_rggb(merged)
-                p99 = float(np.percentile(np.maximum(0.5 * (g1 + g2), 0.0), 99.5))
-                ref_gain = (0.75 / p99) if p99 > 1e-4 else 1.0
-            rgb = demosaic_preview_srgb(merged, gain=ref_gain)
-            Image.fromarray(rgb).save(args.out_dir / f"preview_n{n}.png")
+            rgb = demosaic_preview_srgb(merged)
+            Image.fromarray(rgb).save(args.out_dir / "preview_bracket.png")
+    else:
+        ref_gain: float | None = None
+        for n in args.subsets:
+            if n < 1 or n > len(cfas):
+                continue
+            if n == 1:
+                merged = cfas[0] - dark if dark is not None else cfas[0]
+                stats: dict[str, Any] = {"n_frames": 1}
+            else:
+                merged, stats = fuse_burst_cfa(
+                    cfas[:n],
+                    tile_size=args.tile_size,
+                    motion_sigma=args.motion_sigma,
+                    align=not args.static,
+                    min_shift_conf=args.min_shift_conf,
+                    dark_frame=dark,
+                )
+            metrics = evaluate_cfa_metrics(merged, ref_cfa=cfas[0] if n > 1 else None)
+            report["runs"][f"n{n}"] = {"stats": stats, "metrics": metrics}
+            if args.preview:
+                from PIL import Image
+
+                if ref_gain is None:
+                    _, g1, g2, _ = split_bayer_rggb(merged)
+                    p99 = float(np.percentile(np.maximum(0.5 * (g1 + g2), 0.0), 99.5))
+                    ref_gain = (0.75 / p99) if p99 > 1e-4 else 1.0
+                rgb = demosaic_preview_srgb(merged, gain=ref_gain)
+                Image.fromarray(rgb).save(args.out_dir / f"preview_n{n}.png")
 
     out_json = args.out_dir / "fusion_report.json"
     out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

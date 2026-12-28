@@ -116,6 +116,25 @@ class TestRawBurstFusion(unittest.TestCase):
         std_merged = float(np.std(merged[:, :32]))
         self.assertLess(std_merged, std_0ev * 0.4)
 
+    def test_low_contrast_flat_burst_falls_back_to_zero_shift(self):
+        rng = np.random.default_rng(17)
+        base = np.full((128, 128), 0.006, dtype=np.float32)
+        f0 = base + rng.normal(0.0, 0.0005, base.shape).astype(np.float32)
+        f1 = base + rng.normal(0.0, 0.0005, base.shape).astype(np.float32)
+        merged, stats = fuse_burst_cfa([f0, f1], tile_size=16, motion_sigma=3.5, min_shift_conf=6.0)
+        self.assertEqual(stats["shifts_bayer_cells"], [[0, 0], [0, 0]])
+        self.assertLess(stats["mean_rejected_frac"], 0.05)
+        self.assertEqual(merged.shape, base.shape)
+
+    def test_static_mode_skips_alignment(self):
+        rng = np.random.default_rng(23)
+        clean = _make_textured_cfa(128, 128, base=0.2)
+        f0 = clean + rng.normal(0.0, 0.01, clean.shape).astype(np.float32)
+        f1 = np.roll(clean, shift=(8, 8), axis=(0, 1))
+        _, stats = fuse_burst_cfa([f0, f1], tile_size=16, align=False)
+        self.assertFalse(stats["align"])
+        self.assertEqual(stats["shifts_bayer_cells"], [[0, 0], [0, 0]])
+
     def test_demosaic_preview_srgb_shape_and_dtype(self):
         cfa = _make_textured_cfa(64, 96, base=0.2)
         rgb = demosaic_preview_srgb(cfa)

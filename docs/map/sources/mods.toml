@@ -51,6 +51,7 @@ records = [
   "E2600030",
   "E2600031",
   "E2600032",
+  "E2600033",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1173,3 +1174,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Real ILCE-7C FW 2.03 8-frame 14-bit ARW2 burst (taylptrsn; DSC01955..DSC01962.ARW, 6048x4024, ISO 800, 1/160 s, f/2.5, black=512, 24.6 MB each via USB 0xFFFFC001) decoded 8/8 without rawpy and fused via new host-side tools/research/raw_burst_fusion.py (tests.test_raw_burst_fusion 6/6 synthetic positive controls PASS, including regularized FFT shift recovery, motion rejection, and +/-2 EV bracket fusion). Linear flat-patch noise std dropped 0.0001948 (N=1, 6.813 dB) -> 0.0001007 (N=4, 1.93x, 13.076 dB, +6.26 dB) -> 0.0000729 (N=8, 2.67x, 15.868 dB, +9.06 dB ~ +1.5 stops); shadow std dropped 2.56x at N=8. Honest finding: low-key center crop caused spurious FFT shifts (23-27% rejected tiles); follow-up adds a shift-confidence gate / --static tripod mode."
 evidence = ["E2600032"]
+
+[[claim]]
+id = "C2600033"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Upgraded tools/research/raw_burst_fusion.py (taylptrsn; ILCE-7C FW 2.03) with PSR shift-confidence gating (min_shift_conf=6.0), --static tripod mode, and --bracket EXIF EV CLI mode (tests.test_raw_burst_fusion 8/8 PASS). On the real E2600032 8-frame low-key ISO 800 burst, all 7 non-reference frames scored PSR 1.201-1.466 (<<6.0) and fell back cleanly to [0,0], eliminating all spurious FFT shifts while preserving 1.91x (N=4, +5.61 dB) and 2.59x (N=8, +8.27 dB) flat-patch noise reduction (shadow std 2.50x at N=8). Captured real +/-2 EV bracket (1/640, 1/160, 1/40 s) + uncapped 1/8000 s bias ref (DSC05032..DSC05035.ARW, 24.7 MB each, pid=162); --bracket executed end-to-end with exact EXIF EV offsets [-2.0, 0.0, +2.0] (caveat: camera at ISO 8000 with uncapped bias frame; manual-ISO high-contrast DR run remains open)."
+evidence = ["E2600033"]
