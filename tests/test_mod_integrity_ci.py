@@ -19,7 +19,7 @@ from src.a6400.mod_manager.catalog import (
     BUILTIN_RUNTIME_MODS_ILCE7C_203,
     BUILTIN_RUNTIME_MODS_ILCE7M3,
 )
-from src.a6400.mod_manager.smod import parse_smod
+from src.a6400.mod_manager.smod import SmodError, fnv1a_32, parse_smod
 
 _V2_HDR = struct.Struct("<III32s6I")
 _TGT_HDR = struct.Struct("<IHHII")
@@ -77,6 +77,26 @@ def _parse_tgt1_orils(data: bytes) -> tuple[int, list[tuple[int, int, list[tuple
 
 
 class TestModIntegrityCI(unittest.TestCase):
+    def test_empty_reloc_trailer_rejected_like_loader(self) -> None:
+        def _make_reloc_mod(nlib: int, nrel: int) -> bytes:
+            code = b"\x00" * 16
+            hdr = _V2_HDR.pack(
+                0x444F4D53, 2, 4, b"RelocMod".ljust(32, b"\x00"),
+                len(code), fnv1a_32(code), 16, 1, 1, 0,
+            )
+            trailer = struct.pack("<IHH", 0x31434C52, nlib, nrel)
+            if nlib:
+                trailer += struct.pack("<II24s", 0x1000, 0x2000, b"libc.so".ljust(24, b"\x00")) * nlib
+            if nrel:
+                trailer += struct.pack(f"<{nrel}I", *([0] * nrel))
+            trailer += struct.pack("<I", fnv1a_32(trailer))
+            return hdr + code + trailer
+
+        with self.assertRaises(SmodError):
+            parse_smod(_make_reloc_mod(0, 0), filename="EmptyReloc.mod")
+        info = parse_smod(_make_reloc_mod(1, 0), filename="ValidReloc.mod")
+        self.assertTrue(info.has_reloc)
+
     def test_all_committed_mods_parse_cleanly(self) -> None:
         mod_files = sorted(PROJECT_ROOT.glob("mods/**/*.mod"))
         self.assertGreaterEqual(len(mod_files), 70)

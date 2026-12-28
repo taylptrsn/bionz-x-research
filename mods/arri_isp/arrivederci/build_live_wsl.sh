@@ -73,7 +73,6 @@ python3 -m tools.research.pack_mod_v2 \
   --off arri_live_life \
   --bss 192 \
   --action \
-  --reloc-layout tools/native_camera/mlv2/reference_layout_ilce6400.txt \
   "${DATA_SYMS[@]}" \
   --out "$OUT/ArrivederciLive.mod" | tee "$OUT/pack.json"
 

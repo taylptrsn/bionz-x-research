@@ -21,6 +21,8 @@ python mods/arri_isp/arrivederci/test_live_unicorn.py artifacts/tests/arrivederc
 wsl.exe --exec bash mods/arri_isp/arrivederci/test_live_qemu.sh artifacts/tests/arrivederci-live-build-v10
 ```
 
+**No relocation trailer:** `ArrivederciLive.mod` has no static relocations. `build_live_wsl.sh` must not pass `--reloc-layout`; `pack_mod_v2` would otherwise append an empty `RLC1` table (`nlib=0`, `nrel=0`) that Mod Loader `core.c` `reloc_apply()` rejects (`scan_bad`). Current binary: `mods/arri_isp/arrivederci/ArrivederciLive.mod` (`28,844 B`, flags `0x110` = BUS | ACTION, SHA-256 `840cf04ce1efae5a50c715da079dde31d0803462bdea64fc2a9632948e5ab157`).
+
 ---
 
 ## Historical Notes (v1–v5 Single-Toggle Architecture)

@@ -5947,6 +5947,7 @@
         "C2600025",
         "C2600026",
         "C2600027",
+        "C2600028",
         "C2600029",
         "C2600030",
         "C2600031"
@@ -38036,6 +38037,15 @@
         "id": "C2600027",
         "file": "2600027-a7c-filmpost-and-silent-autohdr-pixel-proof.md",
         "status": "verified-physical"
+      }
+    ],
+    "E2600028": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600028",
+        "file": "2600028-arrivederci-live-empty-rlc1.md",
+        "status": "verified-offline"
       }
     ],
     "E2600029": [
@@ -70635,6 +70645,9 @@
       "mods"
     ],
     "2600027-a7c-filmpost-and-silent-autohdr-pixel-proof.md": [
+      "mods"
+    ],
+    "2600028-arrivederci-live-empty-rlc1.md": [
       "mods"
     ],
     "2600029-a7c-perffix-p0-and-v2.md": [

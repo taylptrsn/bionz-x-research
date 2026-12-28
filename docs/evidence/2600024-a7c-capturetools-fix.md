@@ -36,4 +36,4 @@ Single `PtpLinkSession` against `054C:0D2B`:
 ## 4. Open / Untested
 
 - Bulb Timer and Intervalometer live S2 shutter sequences remain Unicorn-only until run with physical exposure captures.
-- Note from audit of `origin/main` `.mod` files: `mods/arri_isp/arrivederci/ArrivederciLive.mod` (`flags=0x114`) also contains an empty `RLC1` trailer (`nlib=0, nrel=0`); left out of scope for this commit.
+- Note from audit of `origin/main` `.mod` files: `mods/arri_isp/arrivederci/ArrivederciLive.mod` (`flags=0x114`) also contains an empty `RLC1` trailer (`nlib=0, nrel=0`); left out of scope for this commit. Followed up in [E2600028](2600028-arrivederci-live-empty-rlc1.md).

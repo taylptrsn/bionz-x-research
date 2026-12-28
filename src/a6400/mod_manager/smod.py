@@ -221,8 +221,8 @@ def _validate_reloc_table(data: bytes, offset: int) -> int:
     magic, nlib, nrel = _RELOC_HDR.unpack_from(data, offset)
     if magic != SMOD_RELOC_MAGIC:
         raise SmodError("Invalid SMOD v2 relocation table magic")
-    if nlib > SMOD_RELOC_MAX_LIBS or nrel > SMOD_RELOC_MAX_RELOCS:
-        raise SmodError("SMOD v2 relocation table exceeds loader limits")
+    if nlib == 0 or nlib > SMOD_RELOC_MAX_LIBS or nrel > SMOD_RELOC_MAX_RELOCS:
+        raise SmodError("SMOD v2 relocation table has no libraries or exceeds loader limits")
     table_len = _RELOC_HDR.size + nlib * _RELOC_LIB.size + nrel * 4
     if len(data) < offset + table_len + 4:
         raise SmodError("SMOD v2 relocation table truncated")
