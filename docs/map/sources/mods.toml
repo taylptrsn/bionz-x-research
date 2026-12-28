@@ -40,6 +40,7 @@ records = [
   "E2600005",
   "E2600020",
   "E2600021",
+  "E2600022",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1085,3 +1086,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; volatile /tmp_bt only, zero NAND/SD writes) live upgrade from CTX_VERSION 7 / BUS1 v2 (caps=0x7f) to CTX_VERSION 8 / BUS1 v3 (caps=0x1ff) and CineHUD.mod verification: fixed two live-upgrade defects in tools/native_camera/mlv2/core.c: (1) missing braces on the #else branch at core.c:4165 caused c = 0 after ctx_v7_migrated (added V7Ctx -> Ctx v8 regression test in test_mlv2_a7c203_unicorn.py, RESULT PASS 0), and (2) BUS1 v2 -> v3 left old_v2->*_entry_stub[1] pointing at old v2 handlers reading shifted v3 MlBusState offsets (klog fault lr=0x0e167545, pc=0x00000000); added frozen BusV2HookSlot/MlBusStateV2 migration (_Static_assert pub_v2 == 96 B), I-cache flush, memory barriers, and entry_stub redirection. Rebuilt core.bin.busv3 (42,672 B, fnv1a_32=0xdbebb16f, sha256 db2f24b0...) staged volately and upgraded cleanly via single virtual MENU pulse (ctx_v7_migrated 0000000d, core_init 00000008, bus_upgrade 00000002, bus_v2_migrated 000001ff, bus_init 000001ff, core_load dbebb16f; 2CTX version=8 mod_count=13, BUS1 version=3 caps=0x1ff). Hot-pushed CineHUD.mod over PLU0 (idx=2, mod_fnv 0869976a, cine_hud.log ch_on 0000000a), verified byte-identical ui_dispatch_orig_tramp before/+1.0s/after OFF -> ON -> OFF (pid=162, monotonic uptime_ms 394050->398220, threads 197->199, zero crashes)."
 evidence = ["E2600021"]
+
+[[claim]]
+id = "C2600022"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested): (1) Reproduced CineHUD.mod + BUS1 v3 shot --buf warm-reboot twice with Illegal Instruction at bus_p+0x138 (ui_dispatch_orig_tramp+12, sp=r7=0x1603ba10) across cpu:0 (0x0b7e2138) and cpu:2 (0x04026138); OFF baseline shot --buf succeeded (614,416 B PLSH), so SD core.bin remains on stable BUS1 v2. (2) FilmPost.mod (idx=3, 3ca93351...) with manual recipe Halation=35mm, Mix=100%, Grain=35mm ISO 500, High 92 processed a live 24 MP frame with zero crashes (fp_jpg #0001 wh=1770x0fa0 sz=0037dd97->0030e24e nw=3 sl=1 ms=007c8b, 31.88 s, pid=162, threads 197->199); paired saved-JPEG pixel delta remains open because SaveMedia was PC Only. (3) Staged 4 verified ALIGN(8) AUTO_ON=0 mods to SD /MODS/ over touchless MSC round-trip with bit-exact SHA-256 verification and zero ._* AppleDouble files (DCVSOFT.MOD 162b60de..., ISOMINSS.MOD ac94d773..., CINEHUD.MOD c4741655..., FILMPOST.MOD 3ca93351...), leaving PRISMLNK.MOD, FILMSIMS.MOD, Path B card.tar, and /setting NAND untouched."
+evidence = ["E2600022"]
