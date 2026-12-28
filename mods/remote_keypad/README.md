@@ -183,3 +183,34 @@ These need a lens or a real body:
 - the wheel and dial in the shooting modes (with no lens, live view ignores them);
 - which physical dial `WHEEL2` (`0xD2FD`) is on the body;
 - the install pause on real hardware.
+
+## SMOD v2 wrap: `RemoteKeypad.mod` (ILCE-7C FW 2.03)
+
+Author / contributor: `taylptrsn`
+
+> **Verification status:** **`ILCE-7C` FW 2.03 offline / Unicorn-verified only.**
+> The cave payload itself is Unicorn-verified against the real
+> `libInfraRemote.so` (`build_mrpw_macos.sh`, `verify_mrpw.py` PASS); the mod
+> loader wrapper is covered by `tests/test_remote_keypad_a7c.py`.
+> Not run on a camera. `AUTO_ON = 0`, EXC1 group 2 (mutually exclusive with
+> PrismLink: shared `MrpwDeviceManager` hooks; PrismLink should also declare
+> group 2 in its pack step for the exclusion to bite both ways).
+
+SHA-256: `a28029e5a12effb4c6f0ba233ccee630e3493694ffd6b344fb7c1cc6914eb940`
+
+Dynamic wrap of `kpguard_mrpw` above: no static hook records (the library is
+only mapped inside PC Remote USB sessions). A 1 Hz worker polls
+`/proc/self/maps`; when `libInfraRemote.so` appears it verifies the stock
+words at `ControlDevice +0x691d8c` and `MakeSupportedCodeListFromBoard
++0x6930be` and that the RX page-tail cave (`+0x81ae68`, 210 B used of 408 B)
+is still zero, then mprotects the three pages RWX, writes cave + hooks,
+`dsb`, restores RX, and reads back. Unmap/remap (same or new base) is
+reinstalled automatically. OFF restores the stock words and zeroes the
+cave. The dispatcher posts only its 13 verified body-input codes
+(`mrpw_c2k.S` phys table); reserved remote index `0x2E`
+(`KEY_REMOTE_FORMAT`, `0x1A00002E`) is never mapped.
+
+```bash
+bash mods/remote_keypad/build_v2_macos.sh /tmp/remotekeypad-build
+../../../venv/bin/python -m unittest tests.test_remote_keypad_a7c -v
+```

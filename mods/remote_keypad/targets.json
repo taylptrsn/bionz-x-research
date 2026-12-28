@@ -1,0 +1,51 @@
+{
+  "mod_file": "RemoteKeypad.mod",
+  "pack_name": "RemoteKeypad",
+  "on": "rk_on",
+  "off": "rk_off",
+  "sources": [
+    "mods/remote_keypad/remote_keypad.c",
+    "mods/remote_keypad/build_v2_macos.sh",
+    "mods/remote_keypad/mrpw_c2k.S",
+    "mods/remote_keypad/gen_patch_mrpw.py"
+  ],
+  "contributor": "taylptrsn",
+  "excl_group": 2,
+  "cflags": [
+    "--target=thumbv7-linux-gnueabi",
+    "-mthumb",
+    "-mcpu=cortex-a5",
+    "-mno-unaligned-access",
+    "-mfpu=vfpv3-d16",
+    "-mfloat-abi=softfp",
+    "-mno-movt",
+    "-Os",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-nostdlib",
+    "-fno-stack-protector",
+    "-fomit-frame-pointer",
+    "-fno-tree-vectorize",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-parameter",
+    "-fpie",
+    "-fvisibility=hidden"
+  ],
+  "pack": {
+    "submenu_items": []
+  },
+  "install_path": "mods/remote_keypad/RemoteKeypad.mod",
+  "test_modules": [
+    "tests.test_remote_keypad_a7c"
+  ],
+  "targets": {
+    "ilce_7c_203": {
+      "defines": [],
+      "bss": 32,
+      "hooks": [],
+      "reloc_layout": "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt"
+    }
+  }
+}

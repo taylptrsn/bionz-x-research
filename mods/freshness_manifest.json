@@ -359,13 +359,25 @@
     },
     {
       "mod_path": "mods/lvq_plus/LVQPlus.mod",
-      "mod_sha256": "19720feaf4d711e4519f149f2dd1419f5b445640e81e93c1e0885c3f505926f3",
+      "mod_sha256": "b62b49cf5a22e78339db46875bce6f949c95b4ca3339af597d9486ddb9c5b729",
       "sources": {
-        "mods/lvq_plus/lvq_plus.c": "d7b31e9c46d1e09c571b073c0bb5f63688b52d7528fa281ca2453e8f0e4e543b",
+        "mods/lvq_plus/lvq_plus.c": "fcfff3825e64f80fd668c5d735b9da09f97655ca805d31d177dd440ac12054b2",
         "mods/lvq_plus/build_v2_macos.sh": "7b3653114c9ac10c408ae0ca00bb58a4a11f70a7cf22df45cab74cfbd701c4c1",
         "mods/lvq_plus/targets.json": "8353f8caad56ddb4bcf3d23a95b32fd683b88d7a3c5156b382070e73fb0153a0"
       },
       "rebuild_cmd": "bash mods/lvq_plus/build_v2_macos.sh /tmp/lvqplus-build"
+    },
+    {
+      "mod_path": "mods/remote_keypad/RemoteKeypad.mod",
+      "mod_sha256": "a28029e5a12effb4c6f0ba233ccee630e3493694ffd6b344fb7c1cc6914eb940",
+      "sources": {
+        "mods/remote_keypad/remote_keypad.c": "5b203915e0686bac492ff8f20faa5e7e23d2c7f786e0d06f78332587f006d8a9",
+        "mods/remote_keypad/build_v2_macos.sh": "5542eef29dfe74aee4ddf3efc2c43ab2bfdac2f1a80a2b5c55f794e84b9335f4",
+        "mods/remote_keypad/targets.json": "b02d6cc774cb52ae9ced2096e8ee963c4f0ef92b4d1266575523cf204cdca7b0",
+        "mods/remote_keypad/mrpw_c2k.S": "3a462debadce849a5c42bd3d4a1318ceb9e1f13059c63085bfe78f7e5986b3e2",
+        "mods/remote_keypad/gen_patch_mrpw.py": "c40ddcf2a5f2937ca74ead64a6707542a1205e7e278da844f7cbd02754e0c9e3"
+      },
+      "rebuild_cmd": "bash mods/remote_keypad/build_v2_macos.sh /tmp/remotekeypad-build"
     }
   ]
 }
