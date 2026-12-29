@@ -262,12 +262,14 @@ class TestCameraQoLUnicorn(unittest.TestCase):
         rlc_magic, nlib, nrel = struct.unpack_from("<IHH", h.raw, rlc_off)
         self.assertEqual(rlc_magic, 0x31434C52)
         self.assertEqual(nlib, 1)
-        self.assertEqual(nrel, 8)
+        self.assertEqual(nrel, 9)
         smnu_off = rlc_off + 8 + nlib * 32 + nrel * 4 + 4
         self.assertEqual(h.raw[smnu_off + 4], 6)
 
     def test_all_five_subsystems_lifecycle_and_restore(self):
         h = CameraQoLHarness()
+        # Pre-qol_on() race guard: silent_unlock_hook with silent_res_va == 0 must not jump to 0x0
+        self.assertEqual(h.call(MOD_BASE + h.hook_entries[7], 0, 0x9983, 1, 0x9A53, stack_args=(1, 0)), 0x55)
         cell = DEF_INH_BASE + (0x00B6 * 200 + (0x0A83 >> 5)) * 4
         # ON
         self.assertEqual(h.call(MOD_BASE + h.on_off), 0)

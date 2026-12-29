@@ -178,8 +178,6 @@ extern void pf_orig_grid_scroll_dir(void *self, uint32_t dir, uint32_t mode, uin
 extern void pf_orig_grid_set_area_pos(void *self, int pos, uint32_t foff, uint32_t anim) __attribute__((visibility("hidden")));
 extern void pf_orig_grid_scroll_iib(void *self, int x, int y, uint32_t anim) __attribute__((visibility("hidden")));
 extern uint32_t silent_orig_check(void *self, uint32_t src_param, uint32_t src_val, uint32_t dst_param, uint32_t dst_val, uint32_t *out_buf, uint32_t resume_va) __attribute__((visibility("hidden")));
-extern volatile uint32_t *silent_get_inh_ref_tbl(void) __attribute__((visibility("hidden")));
-extern volatile uint16_t *silent_get_strobe_gate(void) __attribute__((visibility("hidden")));
 
 static inline long q_sc3(long n, long a, long b, long c) {
     register long r0 __asm__("r0") = a, r1 __asm__("r1") = b, r2 __asm__("r2") = c;

@@ -19,8 +19,6 @@
 #define PF_RES_GRID_SCROLL_IIB   0x05e4fb1b
 
 #define SILENT_RESUME_VA         0x069a3d8d
-#define SILENT_INH_TBL_VA        0x05692e98
-#define SILENT_STROBE_VA         0x06865e34
 #define SILENT_EXC_R0            0xc03a
 
 .balign 4
@@ -133,6 +131,12 @@ silent_orig_check:
     mov r4, r0
     movw r0, #SILENT_EXC_R0
     add r7, sp, #0
+    cmp ip, #0
+    bne 1f
+.balign 4
+    ldr.w pc, [pc, #0]
+    .word SILENT_RESUME_VA
+1:
     bx ip
 
 .section .note.GNU-stack,"",%progbits

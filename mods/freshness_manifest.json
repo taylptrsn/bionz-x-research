@@ -285,23 +285,41 @@
     },
     {
       "mod_path": "mods/camera_qol/CameraQoL.mod",
-      "mod_sha256": "b975be7e60649b18c43bbf588a4595e6bd04435d8f2fef0adc01c3b8407e3f48",
+      "mod_sha256": "b21393eb7408d1da696aaa5575d438ea810546f78bc0618ddd50271402a4a0d0",
       "sources": {
-        "mods/camera_qol/camera_qol.c": "9246914233bb8f5e47387375af00b18220b1f53508e001bcb60fb6c2e3c8ffe8",
-        "mods/camera_qol/camera_qol_trampoline.S": "325b813870da498e49d7f63d552f8c80945a8835eebb73dc7031a45e3468ac95",
+        "mods/camera_qol/camera_qol.c": "40298005b4be04095b2fde4bd3ad999b5b2a771fe834bc3d0d63adabae19902e",
+        "mods/camera_qol/camera_qol_trampoline.S": "f4598ce836484716f300c7e0b9845573d00721a63c8d2a4989866c37470f1736",
         "mods/camera_qol/build_v2_macos.sh": "9ff4086df1dabb6e3a3eb8676db10477a4da65e28c76a5378b6fc01d8cc7483a"
       },
       "rebuild_cmd": "bash mods/camera_qol/build_v2_macos.sh /tmp/camera-qol-build"
     },
     {
       "mod_path": "mods/ilce_7c_203/CameraQoL.mod",
-      "mod_sha256": "b975be7e60649b18c43bbf588a4595e6bd04435d8f2fef0adc01c3b8407e3f48",
+      "mod_sha256": "b21393eb7408d1da696aaa5575d438ea810546f78bc0618ddd50271402a4a0d0",
       "sources": {
-        "mods/camera_qol/camera_qol.c": "9246914233bb8f5e47387375af00b18220b1f53508e001bcb60fb6c2e3c8ffe8",
-        "mods/camera_qol/camera_qol_trampoline.S": "325b813870da498e49d7f63d552f8c80945a8835eebb73dc7031a45e3468ac95",
+        "mods/camera_qol/camera_qol.c": "40298005b4be04095b2fde4bd3ad999b5b2a771fe834bc3d0d63adabae19902e",
+        "mods/camera_qol/camera_qol_trampoline.S": "f4598ce836484716f300c7e0b9845573d00721a63c8d2a4989866c37470f1736",
         "mods/camera_qol/build_v2_macos.sh": "9ff4086df1dabb6e3a3eb8676db10477a4da65e28c76a5378b6fc01d8cc7483a"
       },
       "rebuild_cmd": "bash mods/camera_qol/build_v2_macos.sh /tmp/camera-qol-build"
+    },
+    {
+      "mod_path": "mods/focus_zoom/FocusZoom.mod",
+      "mod_sha256": "57d32dc451a589bb65313c335b109a9d56235d1e140fb1b3df791f14b1807d00",
+      "sources": {
+        "mods/focus_zoom/focus_zoom.c": "c78bb6bf76f781cd595c4ca4340fbf3a49ffd523908a3aa088b805bf75427f16",
+        "mods/focus_zoom/build_macos.sh": "fef5a9bd8e427826dfec5be6922243f1e17066aef697914a1aab9f6506923d02"
+      },
+      "rebuild_cmd": "bash mods/focus_zoom/build_macos.sh /tmp/focus-zoom-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/FocusZoom.mod",
+      "mod_sha256": "57d32dc451a589bb65313c335b109a9d56235d1e140fb1b3df791f14b1807d00",
+      "sources": {
+        "mods/focus_zoom/focus_zoom.c": "c78bb6bf76f781cd595c4ca4340fbf3a49ffd523908a3aa088b805bf75427f16",
+        "mods/focus_zoom/build_macos.sh": "fef5a9bd8e427826dfec5be6922243f1e17066aef697914a1aab9f6506923d02"
+      },
+      "rebuild_cmd": "bash mods/focus_zoom/build_macos.sh /tmp/focus-zoom-build"
     }
   ]
 }
