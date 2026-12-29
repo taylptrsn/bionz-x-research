@@ -192,11 +192,12 @@ Author / contributor: `taylptrsn`
 > The cave payload itself is Unicorn-verified against the real
 > `libInfraRemote.so` (`build_mrpw_macos.sh`, `verify_mrpw.py` PASS); the mod
 > loader wrapper is covered by `tests/test_remote_keypad_a7c.py`.
-> Not run on a camera. `AUTO_ON = 0`, EXC1 group 2 (mutually exclusive with
+> Not run on a camera. `AUTO_ON = 0`, EXC1 group 3 (mutually exclusive with
 > PrismLink: shared `MrpwDeviceManager` hooks; PrismLink should also declare
-> group 2 in its pack step for the exclusion to bite both ways).
+> group 3 in its pack step for the exclusion to bite both ways). Groups 1
+> (`Arrivederci`/`S-Log3 Ext`) and 2 (`StillsIQ`/`Astro.mod`) are in use.
 
-SHA-256: `b340e4f01ecc1d2a6d98d14b70f5e5aa8c5292ece822de7b1dad04c48d71ab8f`
+SHA-256: `8740f9f7dc9291835a98544f84c49d0ab58e9a6687851af19f53ee80d3861cd6`
 
 Dynamic wrap of `kpguard_mrpw` above: no static hook records (the library is
 only mapped inside PC Remote USB sessions). A 1 Hz worker polls

@@ -10,7 +10,7 @@
     "mods/remote_keypad/gen_patch_mrpw.py"
   ],
   "contributor": "taylptrsn",
-  "excl_group": 2,
+  "excl_group": 3,
   "cflags": [
     "--target=thumbv7-linux-gnueabi",
     "-mthumb",

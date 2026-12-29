@@ -369,11 +369,11 @@
     },
     {
       "mod_path": "mods/remote_keypad/RemoteKeypad.mod",
-      "mod_sha256": "b340e4f01ecc1d2a6d98d14b70f5e5aa8c5292ece822de7b1dad04c48d71ab8f",
+      "mod_sha256": "8740f9f7dc9291835a98544f84c49d0ab58e9a6687851af19f53ee80d3861cd6",
       "sources": {
-        "mods/remote_keypad/remote_keypad.c": "5b203915e0686bac492ff8f20faa5e7e23d2c7f786e0d06f78332587f006d8a9",
-        "mods/remote_keypad/build_v2_macos.sh": "5542eef29dfe74aee4ddf3efc2c43ab2bfdac2f1a80a2b5c55f794e84b9335f4",
-        "mods/remote_keypad/targets.json": "b02d6cc774cb52ae9ced2096e8ee963c4f0ef92b4d1266575523cf204cdca7b0",
+        "mods/remote_keypad/remote_keypad.c": "0f6087f5517ea7af533f7c4a476aba978ab3f62065767557bf73864f9ae15d6b",
+        "mods/remote_keypad/build_v2_macos.sh": "a692b6f054828ca01c6c8a5eba2a0393a32f4efed09fe1b1fff1dd6c74875e8a",
+        "mods/remote_keypad/targets.json": "4fd855feb078f1eeecac746f17512d555051f02ce7b0990044dc99c02e122a1e",
         "mods/remote_keypad/mrpw_c2k.S": "3a462debadce849a5c42bd3d4a1318ceb9e1f13059c63085bfe78f7e5986b3e2",
         "mods/remote_keypad/gen_patch_mrpw.py": "c40ddcf2a5f2937ca74ead64a6707542a1205e7e278da844f7cbd02754e0c9e3"
       },

@@ -7,7 +7,7 @@
 - **Artifacts:**
   - `mods/wifisync/WiFiSync.mod` (`209,592 B`, `code_bytes=208,976`, `bss=589,824`, `flags=0x24` `RELOC|SMNU`, 10 profiles, 20 `libmpr.so` relocation words, no hook record, `ALIGN(8)`, no TBB/TBH, no VFP/NEON, `AUTO_ON=0`, SHA-256 `151c13dfdbdbb3069514867b5206e2f85f5b81d357fcc903b7c75648e07914f9`)
   - `mods/lvq_plus/LVQPlus.mod` (`1,636 B`, `flags=0x0`, no empty `RLC1`, SHA-256 `3f292204138e01f535661fdb30255a289d0ba09a9e2ba1581d0b71443d9e8312`)
-  - `mods/remote_keypad/RemoteKeypad.mod` (`1,856 B`, `flags=0x80` `EXC1` group 2, no empty `RLC1`, SHA-256 `b340e4f01ecc1d2a6d98d14b70f5e5aa8c5292ece822de7b1dad04c48d71ab8f`)
+  - `mods/remote_keypad/RemoteKeypad.mod` (`1,856 B`, `flags=0x80` `EXC1` group 3, no empty `RLC1`, SHA-256 `8740f9f7dc9291835a98544f84c49d0ab58e9a6687851af19f53ee80d3861cd6`)
 
 ## 1. Summary
 
@@ -18,7 +18,7 @@ PR 3.1 graduates the `ILCE-7C` FW 2.03 (`39119` / `8.2.7.6` / `39119_08.20260131
 - **Shared `starred.bin`:** `/tmp_bt/wifisync/starred.bin` is read only by WiFiSync via `ws_platform.starred_read` and served by `GET /starred` (Basic auth) as `DIR/FILE\n` lines with `X-Starred-Count` and exact `Content-Length`. Schema: 16-byte header (`"WSS1"`, version 1, record size 20, reserved 0, count N, CRC-32 over N*20 bytes) + N 20-byte records (8-byte DCF folder, 12-byte DCF file), strictly ascending with no duplicates, exact length `16 + N*20`. `ws_starred_validate()` returns `0/-1/-2/-3/-4`; invalid images answer `503 bad_starred`, read errors `503 starred_unavailable`, no callback `503 no_starred`; a missing file is `200` empty. MenuTouchFull v3 Fast Playback Culling is the sole writer (PR 3.3 contract; default toggle Off, `.tmp` + `SYS_rename`).
 - **Event safety:** `KEY_REMOTE_FORMAT` (`0x1A00002E`) is always swallowed in `ws_ev_cb()` and never arms a teardown ([menu-touch-ui H01](../map/menu-touch-ui.md)). `KEY_USB_JACK` (`0x15040010`) uses the BUS1 v3 two-stage teardown: `ev_cb` swallows and sets `usb_pending`, the worker runs `presuspend()` (SIGKILL `wpa_supplicant`/`dhcpd`, `ap.sh suspend`, WL_REG_ON low), `ui_drain` replays the event through `bus->push_event`.
 - **Log caps:** `ap.log`/`wpa.log` emptied past `16 KiB` with one `[wifisync] log emptied at 16 KiB` line; `wifisync.log` stops just under `8 KiB` with one `log_full` line.
-- **LVQPlus / RemoteKeypad build fix:** `tools/research/pack_mod_v2.py` no longer emits an empty `RLC1` relocation table when a layout has zero relocated words (no `FLAG_RELOC`), which `parse_smod` rejects like the loader. Rebuilt both `.mod` files and synced hashes in their READMEs and `mods/freshness_manifest.json`.
+- **LVQPlus / RemoteKeypad build fix and EXC1 group:** `tools/research/pack_mod_v2.py` no longer emits an empty `RLC1` relocation table when a layout has zero relocated words (no `FLAG_RELOC`), which `parse_smod` rejects like the loader. Rebuilt both `.mod` files and synced hashes in their READMEs and `mods/freshness_manifest.json`. `RemoteKeypad.mod` packs as `EXC1` **group 3** (group 1 = `Arrivederci`/`S-Log3 Ext`, group 2 = `StillsIQ`/`Astro.mod`), so it no longer auto-disables `StillsIQ.mod`; `PrismLink.mod` still declares no EXC1 group, so the mutual exclusion with its shared `MrpwDeviceManager` hooks is one-way until `PrismLink` also declares group 3.
 - **Freshness manifest:** added the `mods/wifisync/WiFiSync.mod` entry (mod SHA-256 plus every source, generated header, PWA asset, camera profile and build script).
 
 ## 2. Offline verification

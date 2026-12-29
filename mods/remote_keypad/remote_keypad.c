@@ -6,7 +6,8 @@
  * The cave payload (mrpw_c2k.S) and patch generator (gen_patch_mrpw.py) are
  * the proven kpguard_mrpw tool's (E2600009); this mod is its dynamic loader:
  * no static hook records (libInfraRemote.so is only mapped in PC Remote USB
- * sessions), EXC1 group 2 (incompatible with PrismLink's Mrpw hooks).
+ * sessions), EXC1 group 3 (incompatible with PrismLink's Mrpw hooks; group 1 = Arrivederci/
+ * S-Log3 Ext, group 2 = StillsIQ (Astro.mod)).
  *
  * Mechanism: a worker polls /proc/self/maps ~1 Hz for libInfraRemote.so.
  * When it appears: verify the stock words at ControlDevice (0x691d8c) and

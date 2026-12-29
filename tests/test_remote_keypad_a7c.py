@@ -1,4 +1,4 @@
-"""Offline verification of mods/remote_keypad/RemoteKeypad.mod (SMOD v2, EXC1 group 2).
+"""Offline verification of mods/remote_keypad/RemoteKeypad.mod (SMOD v2, EXC1 group 3).
 
 Unicorn execution with svc-emulated /proc/self/maps + mprotect, stubbed
 libObj PLT worker primitives, fake libInfraRemote.so pages holding the stock
@@ -82,7 +82,7 @@ class TestRemoteKeypadA7CFormat(unittest.TestCase):
         exc = raw.rfind(b"EXC1")
         self.assertGreaterEqual(exc, 0)
         group, = struct.unpack_from("<I", raw, exc + 4)
-        self.assertEqual(group, 2)
+        self.assertEqual(group, 3)
         sha = hashlib.sha256(raw).hexdigest()
         m = re.search(r"SHA-256:\s*`([0-9a-f]{64})`", README_PATH.read_text(encoding="utf-8"))
         self.assertIsNotNone(m, "README.md missing SHA-256 line")

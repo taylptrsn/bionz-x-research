@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build RemoteKeypad.mod (SMOD v2 + EXC1 group 2, ILCE-7C FW 2.03) on macOS.
+# Build RemoteKeypad.mod (SMOD v2 + EXC1 group 3, ILCE-7C FW 2.03) on macOS.
 # Usage: bash mods/remote_keypad/build_v2_macos.sh [OUT_DIR]
 # Generates the cave payload (mrpw_c2k.S linked at 0x81ae68) and kp_mrpw_patch.h
 # with the proven kpguard_mrpw tooling, then packs the dynamic-loader mod.
@@ -63,14 +63,15 @@ if "$OBJDUMP" -d "$OUT/remote_keypad.elf" | grep -qE "\b(vmov|vldr|vstr|vadd|vsu
   exit 1
 fi
 
-# EXC1 group 2: mutually exclusive with PrismLink (shared MrpwDeviceManager hooks).
+# EXC1 group 3: mutually exclusive with PrismLink (shared MrpwDeviceManager hooks);
+# group 1 = Arrivederci/S-Log3 Ext, group 2 = StillsIQ (Astro.mod).
 "$PY" -m tools.research.pack_mod_v2 \
   --elf "$OUT/remote_keypad.elf" \
   --name "RemoteKeypad" \
   --on rk_on \
   --off rk_off \
   --bss 32 \
-  --excl-group 2 \
+  --excl-group 3 \
   --reloc-layout "tools/native_camera/mlv2/reference_layout_ilce7c_203.txt" \
   --out "$OUT/RemoteKeypad.mod"
 
