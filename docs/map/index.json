@@ -5972,7 +5972,8 @@
         "C2600050",
         "C2600051",
         "C2600052",
-        "C2600053"
+        "C2600053",
+        "C2600054"
       ],
       "inactive_claims": [
         "C18",
@@ -38292,6 +38293,15 @@
         "kind": "claim",
         "id": "C2600053",
         "file": "2600053-a7c-stillsiq-v36-bus1-gating-and-superres-burst.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600054": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600054",
+        "file": "2600054-a7c-astro-mod-v10-star-eater-thermal-and-excl2.md",
         "status": "verified-physical"
       }
     ],
@@ -70943,6 +70953,9 @@
       "mods"
     ],
     "2600053-a7c-stillsiq-v36-bus1-gating-and-superres-burst.md": [
+      "mods"
+    ],
+    "2600054-a7c-astro-mod-v10-star-eater-thermal-and-excl2.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

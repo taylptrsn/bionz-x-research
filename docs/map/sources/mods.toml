@@ -72,6 +72,7 @@ records = [
   "E2600051",
   "E2600052",
   "E2600053",
+  "E2600054",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1341,3 +1342,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Verified Look Lab real-world 8-frame Silent .ARW burst/superres (taylptrsn; ILCE-7C FW 2.03 only; DSC04557..64.ARW, ISO 6400, 1/320s): burst +8.48 dB flat SNR (8.22->16.70 dB), superres 1x (6000x4000, 144 MB TIFF, fallback 0.45%, sub-pixel shift [+0.542,-1.077] px PSR 6.13), superres 2x (12000x8000, 576 MB TIFF, fallback 23.59%). Added optional BUS1 Live-View/Menu/Playback (query_live_view/query_fn_menu) and passive S1 half-press (ev_subscribe) gating to mods/stills_iq/StillsIQ.mod v3.6 (8,336 B, code_bytes=7,560, bss=128, flags=0xa0, excl_group=2, AUTO_ON=0, sha256 3aa2cdf0..., Unicorn 23/23 PASS). Live ILCE-7C FW 2.03 verified Margin -1.0 EV, Soft 50%, Subtle 87.5%, Auto-ETTR 0.5% Sp (all sd=00000000 err=00000000), MENU OPEN froze eb=3/3 and cleared HUD (0 px), MENU CLOSED restored HUD (4,056 px) and resumed eb=5, clean OFF restore (b378/b379/b279, eb=0, pid=162, plu0_errs=0, cmd_drops=0), and bit-exact SD staging."
 evidence = ["E2600053"]
+
+[[claim]]
+id = "C2600054"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Built and live-verified mods/astro/Astro.mod v1.0 (taylptrsn; ILCE-7C FW 2.03 only; 6,552 B, code_bytes=5,776, bss=96, flags=0xa0 SMNU|EXC1, excl_group=2, AUTO_ON=0, sha256 7a39b6a3..., Unicorn 7/7 PASS): Star-Eater LongExpDefectCorr gate (PA 0x0390c9ea: 10d0->10e0), Astro Gain (Force HCG default) + Bulb 14-bit (PA 0x037b1e4e) on PA 0x037b1000, dark-red-only Night HUD (Red Pill + Dim Red Tint 0x3005) with BUS1 Menu gating, and live IMG:Env thermal logging (PA 0x04651a40/0x04651a3e) to /tmp_bt/mods/astro.log. Live ILCE-7C FW 2.03 verified StillsIQ->Astro excl_group=2 auto-disable handoff, se=10e0, s1/s2/s3=0123/0123/0122, ad=0222, 4,056 px pure-red pill (non_red_px=0), Menu gating clear/restore, byte-exact 5-site OFF restore (10d0/b378/b379/b279/b27a, hud_changed=0, pid=162, plu0_errs=0, cmd_drops=0, astro.log tn=37C te=37C err=0), and bit-exact SD staging. Phase-1 >=4 s star .ARW A/B and Bulb >30 s 14-bit A/B remain open."
+evidence = ["E2600054"]

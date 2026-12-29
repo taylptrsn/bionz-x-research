@@ -273,6 +273,15 @@
         "mods/stills_iq/build_v2_macos.sh": "af95dbad3b83034c55d134746eae7d84a8a551e48fadfbd15b87440cbd4be93e"
       },
       "rebuild_cmd": "bash mods/stills_iq/build_v2_macos.sh"
+    },
+    {
+      "mod_path": "mods/astro/Astro.mod",
+      "mod_sha256": "7a39b6a39c1d54342234254a8e7b3c4850df9894e2810ae2f926afa6356d364e",
+      "sources": {
+        "mods/astro/astro.c": "5dcbc156822b89d0e057ff773624a11659f35090137215e80dd0d4cce519d265",
+        "mods/astro/build_v2_macos.sh": "4a8806b014d394974ec38c709fc3827102c53f9c1dbd725c363eefa17e37567f"
+      },
+      "rebuild_cmd": "bash mods/astro/build_v2_macos.sh"
     }
   ]
 }
