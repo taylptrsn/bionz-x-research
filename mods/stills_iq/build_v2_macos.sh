@@ -48,7 +48,7 @@ fi
   --on siq_on \
   --off siq_off \
   --excl-group 2 \
-  --bss 112 \
+  --bss 128 \
   --submenu-bss-off 0 \
   --submenu-cfg siq_cfg_changed \
   --submenu-item 'DualGain:0:Auto (OPD)|Stock|Force HCG|Force LCG' \

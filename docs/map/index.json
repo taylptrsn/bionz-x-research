@@ -5971,7 +5971,8 @@
         "C2600049",
         "C2600050",
         "C2600051",
-        "C2600052"
+        "C2600052",
+        "C2600053"
       ],
       "inactive_claims": [
         "C18",
@@ -38282,6 +38283,15 @@
         "kind": "claim",
         "id": "C2600052",
         "file": "2600052-a7c-stillsiq-v34-review-closure-and-lcg-ettr-run.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600053": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600053",
+        "file": "2600053-a7c-stillsiq-v36-bus1-gating-and-superres-burst.md",
         "status": "verified-physical"
       }
     ],
@@ -70930,6 +70940,9 @@
       "mods"
     ],
     "2600052-a7c-stillsiq-v34-review-closure-and-lcg-ettr-run.md": [
+      "mods"
+    ],
+    "2600053-a7c-stillsiq-v36-bus1-gating-and-superres-burst.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

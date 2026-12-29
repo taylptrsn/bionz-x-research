@@ -267,10 +267,10 @@
     },
     {
       "mod_path": "mods/stills_iq/StillsIQ.mod",
-      "mod_sha256": "8dd0b735fd0206102212d10b645ebb19bf4fbc19ec1d4bc2d6a106695c890b3a",
+      "mod_sha256": "3aa2cdf072c64e3ca2f8433208a084948def7abea98ff966da1017fbb2b0199c",
       "sources": {
-        "mods/stills_iq/stills_iq.c": "f8f3e8f6e86431d3dae0320e11383dabb25e80e9ba0cd294017cb779b4741763",
-        "mods/stills_iq/build_v2_macos.sh": "ae81e3cee2f3052cff16407ee6a0e738601eca40f93f0177b5548b8006e47a01"
+        "mods/stills_iq/stills_iq.c": "f6c177fd410bcb33d67fc5a01d23cd73c8d546c7164d183eac180af0249dcbc2",
+        "mods/stills_iq/build_v2_macos.sh": "af95dbad3b83034c55d134746eae7d84a8a551e48fadfbd15b87440cbd4be93e"
       },
       "rebuild_cmd": "bash mods/stills_iq/build_v2_macos.sh"
     }

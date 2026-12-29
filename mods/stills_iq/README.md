@@ -23,9 +23,10 @@ Diagnostics log: `/tmp_bt/mods/stills_iq.log`.
 
 ## Artifact
 
-- File: `mods/stills_iq/StillsIQ.mod` (`7,656 B`, `code_bytes=6,880`, `bss=112`, `flags=0xa0`, `excl_group=2`)
+- File: `mods/stills_iq/StillsIQ.mod` (`8,336 B`, `code_bytes=7,560`, `bss=128`, `flags=0xa0`, `excl_group=2`)
 - SD filename: `STILLSIQ.MOD`
-- SHA-256: `8dd0b735fd0206102212d10b645ebb19bf4fbc19ec1d4bc2d6a106695c890b3a`
+- SHA-256: `3aa2cdf072c64e3ca2f8433208a084948def7abea98ff966da1017fbb2b0199c`
+- v3.6 adds optional `BUS1` Live-View / Menu / Playback (`query_live_view`, `query_fn_menu`) and passive `S1` half-press (`ev_subscribe`) gating: pauses `Auto-ETTR` steps and clears the HUD pill outside Live View, gracefully falling back when `BUS1` is absent.
 - v3.5 closes the final items from `REVIEW_v3_3.md`: stale `MS_BIND` one-shot `MNT_DETACH` + stock FNV re-verify on hot-reload (#5), literal `rw-s ` maps permission check (#10), and `mods/freshness_manifest.json` registration.
 
 ## Build & Offline Verification

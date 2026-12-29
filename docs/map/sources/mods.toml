@@ -71,6 +71,7 @@ records = [
   "E2600050",
   "E2600051",
   "E2600052",
+  "E2600053",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1333,3 +1334,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Closed the consolidated v3.3 review findings in mods/stills_iq/StillsIQ.mod v3.4 (taylptrsn; ILCE-7C FW 2.03 only; 7,584 B, code_bytes=6,808, bss=112, flags=0xa0 SMNU|EXC1, excl_group=2, AUTO_ON=0, sha256 e5685b46..., Unicorn 19/19 PASS): unified sw==1-guarded siq_restore_eb_mapped(), prev_dg rollback on any rc!=0 && imx_touched, 64-bit Ydet bin accumulation rejecting wrap attacks and suppressing upward EC on Ydet failure, menu DualGain ettr_cool, siq_start_worker() failure rolling back siq_on() to -1, EINTR-resuming siq_sleep_ms(), exact /dev/stream rw-s maps match, HUD independent of sd_rc, and E+-! saturation cue. Live A-mode ILCE-7C FW 2.03 verified Force LCG + Auto-ETTR holds eb=0 (34,415), Stock + Auto-ETTR ramps 34,931->60,688 (1.74x, ad=1..4, err=0), immediate Off restores eb=0, and byte-exact IMX410 restore (pid=162, plu0_errs=0, cmd_drops=0)."
 evidence = ["E2600052"]
+
+[[claim]]
+id = "C2600053"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Verified Look Lab real-world 8-frame Silent .ARW burst/superres (taylptrsn; ILCE-7C FW 2.03 only; DSC04557..64.ARW, ISO 6400, 1/320s): burst +8.48 dB flat SNR (8.22->16.70 dB), superres 1x (6000x4000, 144 MB TIFF, fallback 0.45%, sub-pixel shift [+0.542,-1.077] px PSR 6.13), superres 2x (12000x8000, 576 MB TIFF, fallback 23.59%). Added optional BUS1 Live-View/Menu/Playback (query_live_view/query_fn_menu) and passive S1 half-press (ev_subscribe) gating to mods/stills_iq/StillsIQ.mod v3.6 (8,336 B, code_bytes=7,560, bss=128, flags=0xa0, excl_group=2, AUTO_ON=0, sha256 3aa2cdf0..., Unicorn 23/23 PASS). Live ILCE-7C FW 2.03 verified Margin -1.0 EV, Soft 50%, Subtle 87.5%, Auto-ETTR 0.5% Sp (all sd=00000000 err=00000000), MENU OPEN froze eb=3/3 and cleared HUD (0 px), MENU CLOSED restored HUD (4,056 px) and resumed eb=5, clean OFF restore (b378/b379/b279, eb=0, pid=162, plu0_errs=0, cmd_drops=0), and bit-exact SD staging."
+evidence = ["E2600053"]

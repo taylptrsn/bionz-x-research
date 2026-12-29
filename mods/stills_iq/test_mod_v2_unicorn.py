@@ -94,7 +94,7 @@ class TestStillsIQFormat(unittest.TestCase):
         self.assertEqual(mod.name, "StillsIQ")
         self.assertEqual(mod.flags, SMOD_V2_FLAG_SUBMENU | 0x80)  # SMNU | EXCL_GROUP
         self.assertEqual(mod.flags & 4, 0)
-        self.assertEqual(mod.bss_size, 112)
+        self.assertEqual(mod.bss_size, 128)
         self.assertEqual(smnu[0], 5)
         self.assertEqual(smnu[1], 0)
         self.assertEqual(mod.excl_group, 2)
@@ -846,6 +846,158 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(call(on_off), 0)
         self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x40, 4))[0], 0)
         self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x44, 4))[0], 0x14000000)
+
+    def _setup_bus1(self, max_w2: int = 40000, lv_ret: int = 1):
+        """Extend _setup_ext with a fake /libtestcmd.so + ShimState + MlBusApi."""
+        uc, code, on_off, off_off, cfg_off, call, st = self._setup_ext(max_w2=max_w2)
+        tc_base = 0x05660000
+        shim_va = 0x05663000
+        bus_va = 0x05664000
+        stub_va = 0x05665000
+        uc.mem_map(tc_base, 0x8000)
+
+        # Tiny Thumb stubs (use data words so Unicorn TB caching never masks updates):
+        #   query_live_view @ stub_va + 0x00: ldr r0, [pc, #4]; bx lr; .word lv_ret
+        #   ev_subscribe    @ stub_va + 0x10: str r2, [r0]; ... simpler: ldr r0, =bus_info_va; str r2, [r0,#0]; str r3, [r0,#4]; movs r0, #7; bx lr
+        #   ev_unsubscribe  @ stub_va + 0x20: movs r0, #0; bx lr
+        #   query_fn_menu   @ stub_va + 0x30: ldr r0, [pc, #4]; bx lr; .word fn_ret
+        lv_data = stub_va + 0x08
+        fn_data = stub_va + 0x38
+        # Thumb: ldr r0, [pc, #4] -> 0x4801 (pc aligned down to 4 + 4 + 4 = +8), bx lr -> 0x4770
+        uc.mem_write(stub_va + 0x00, struct.pack("<HHI", 0x4801, 0x4770, 0) + struct.pack("<I", lv_ret))
+        uc.mem_write(stub_va + 0x30, struct.pack("<HHI", 0x4801, 0x4770, 0) + struct.pack("<I", 0))
+
+        def set_lv(val: int) -> None:
+            uc.mem_write(lv_data, struct.pack("<I", val))
+
+        def set_fn(val: int) -> None:
+            uc.mem_write(fn_data, struct.pack("<I", val))
+
+        # ev_subscribe(owner=r0, prio=r1, cb=r2, user=r3): store cb & user into cap_va, return 7
+        cap_va = stub_va + 0x40
+        # Thumb: ldr r0, [pc, #8] (0x4802); str r2, [r0, #0] (0x6002); str r3, [r0, #4] (0x6043); movs r0, #7 (0x2007); bx lr (0x4770); nop (0xBF00); .word cap_va
+        uc.mem_write(
+            stub_va + 0x10,
+            struct.pack("<HHHHHHI", 0x4802, 0x6002, 0x6043, 0x2007, 0x4770, 0xBF00, cap_va),
+        )
+        uc.mem_write(stub_va + 0x20, struct.pack("<HH", 0x2000, 0x4770))
+
+        class _BusInfo:
+            def __getitem__(self, key: str) -> int:
+                off = 0 if key == "cb" else 4
+                return struct.unpack("<I", uc.mem_read(cap_va + off, 4))[0]
+
+        bus_info = _BusInfo()
+
+        # Exact ARM32 offsets verified against tools/native_camera/mlv2/mlv2.h:
+        # ShimState: magic=+0x00 ("M2SH"), bus_api_magic=+0x34 ("BUS1"), bus_api=+0x38
+        # MlBusApi:  magic=+0x00, version=+0x04, ev_subscribe=+0x10, ev_unsubscribe=+0x14,
+        #            query_live_view=+0x3C, query_fn_menu=+0x90
+        uc.mem_write(tc_base + 0x2800, struct.pack("<I", shim_va))
+        shim_magic, bus_magic = 0x4853324D, 0x31535542
+        uc.mem_write(shim_va + 0x00, struct.pack("<I", shim_magic))
+        uc.mem_write(shim_va + 0x34, struct.pack("<I", bus_magic))
+        uc.mem_write(shim_va + 0x38, struct.pack("<I", bus_va))
+        uc.mem_write(bus_va + 0x00, struct.pack("<I", bus_magic))
+        uc.mem_write(bus_va + 0x04, struct.pack("<I", 3))
+        uc.mem_write(bus_va + 0x10, struct.pack("<I", (stub_va + 0x10) | 1))
+        uc.mem_write(bus_va + 0x14, struct.pack("<I", (stub_va + 0x20) | 1))
+        uc.mem_write(bus_va + 0x3C, struct.pack("<I", (stub_va + 0x00) | 1))
+        uc.mem_write(bus_va + 0x90, struct.pack("<I", (stub_va + 0x30) | 1))
+
+        # Advertise /libtestcmd.so + /dev/stream in /proc/self/maps
+        uc.mem_map(0x14000000, 0x96000)
+        st["maps"] = (
+            b"05660000-05668000 r-xp 00000000 00:05 1 /usr/lib/libtestcmd.so\n"
+            b"14000000-14096000 rw-s 22ab2000 00:05 2 /dev/stream\n"
+        )
+        return uc, code, on_off, off_off, cfg_off, call, st, bus_info, set_lv, set_fn
+
+    def test_bus1_menu_playback_gating_pauses_ettr_and_clears_hud(self):
+        uc, code, on_off, off_off, _, call, st, bus_info, set_lv, _ = self._setup_bus1(max_w2=40000, lv_ret=0)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 0, bytes([1]))  # DualGain = Stock
+        uc.mem_write(bss + 4, bytes([3]))  # Auto-ETTR = On (OPD)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 0))
+        self.assertEqual(call(on_off), 0)
+        self.assertNotEqual(struct.unpack("<I", uc.mem_read(bss + 0x70, 4))[0], 0)  # bus_api_va set
+        self.assertEqual(uc.mem_read(bss + 0x78, 1)[0], 1)  # ev_sub == 1
+        self.assertEqual(uc.mem_read(bss + 0x7A, 1)[0], 1)  # ui_paused == 1 (Menu/PB)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x48, 4))[0], 0)  # HUD NOT drawn in Menu
+
+        # Run 5 worker ticks in Menu/PB -> EB must stay 0, ui_paused stays 1
+        t = [0]
+        def on_sleep(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] == 5:
+                self.assertEqual(struct.unpack("<b", uc_.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+                set_lv(1)  # Exit Menu back to Live View!
+            if t[0] >= 10:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        self.assertEqual(uc.mem_read(bss + 0x7A, 1)[0], 0)  # ui_paused cleared
+        self.assertGreater(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)  # ETTR resumed
+        self.assertEqual(call(off_off), 0)
+        self.assertEqual(uc.mem_read(bss + 0x78, 1)[0], 0)  # ev_sub detached
+
+    def test_bus1_s1_half_press_pauses_ettr(self):
+        uc, code, on_off, off_off, _, call, st, bus_info, _, _ = self._setup_bus1(max_w2=40000, lv_ret=1)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 0, bytes([1]))  # DualGain = Stock
+        uc.mem_write(bss + 4, bytes([3]))  # Auto-ETTR = On (OPD)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 0))
+        self.assertEqual(call(on_off), 0)
+        cb = bus_info["cb"]
+        user = bus_info["user"]
+
+        def send_ev(ev_id: int) -> None:
+            uc.reg_write(UC_ARM_REG_R0, ev_id)
+            uc.reg_write(UC_ARM_REG_R1, 0)
+            uc.reg_write(UC_ARM_REG_R2, 0)
+            uc.reg_write(UC_ARM_REG_R3, 0)
+            uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+            uc.mem_write(STACK_TOP, struct.pack("<I", user))
+            uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+            uc.emu_start(cb | 1, STOP_ADDR)
+
+        send_ev(0x15010022)  # SIQ_KEY_S1_PRESS_A
+        self.assertEqual(uc.mem_read(bss + 0x79, 1)[0], 1)  # s1_held == 1
+
+        # Phase 1: 5 worker ticks with S1 held -> EB must stay 0 and ui_paused == 1
+        t = [0]
+        def on_sleep_held(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] >= 5:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep_held
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        self.assertEqual(uc.mem_read(bss + 0x7A, 1)[0], 1)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+
+        # Phase 2: release S1 via callback outside emu_start, then run 5 ticks -> ETTR resumes!
+        send_ev(0x15010021)  # SIQ_KEY_S1_REL_A
+        self.assertEqual(uc.mem_read(bss + 0x79, 1)[0], 0)  # s1_held == 0
+        uc.mem_write(bss + 8, struct.pack("<I", 1))
+        t[0] = 0
+        def on_sleep_rel(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] >= 5:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep_rel
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        self.assertEqual(uc.mem_read(bss + 0x7A, 1)[0], 0)  # ui_paused == 0
+        self.assertGreater(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+        self.assertEqual(call(off_off), 0)
 
 
 if __name__ == "__main__":

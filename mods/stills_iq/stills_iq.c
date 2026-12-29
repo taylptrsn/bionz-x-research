@@ -1,4 +1,4 @@
-/* StillsIQ v3.5: unified camera-side stills IQ mod (SMOD v2 + SMNU + EXC1, no RLC1)
+/* StillsIQ v3.6: unified camera-side stills IQ mod (SMOD v2 + SMNU + EXC1, no RLC1)
  *
  * Author / contributor: taylptrsn
  *
@@ -37,6 +37,15 @@
  * Diagnostics log: /tmp_bt/mods/stills_iq.log (<= 32 KiB cap)
  */
 #include <stdint.h>
+#include "../../tools/native_camera/mlv2/mlv2.h"
+
+/* Passive BUS1 S1 half-shutter event IDs (ILCE-7C FW 2.03 EventManager, mirrors CineHUD.mod). */
+#define SIQ_KEY_S1_PRESS_A  0x15010022u
+#define SIQ_KEY_S1_REL_A    0x15010021u
+#define SIQ_KEY_S1_PRESS_B  0x15010232u
+#define SIQ_KEY_S1_REL_B    0x15010231u
+#define SIQ_KEY_S1_PRESS_C  0x15010292u
+#define SIQ_KEY_S1_REL_C    0x15010291u
 
 /* ---- 9x11 linear AE OPD ring (physically verified E2600040) ---- */
 #define SIQ_IDX_PAGE_PA     0x0447c000u
@@ -232,9 +241,16 @@ struct stills_iq_state {
     uint32_t worker_tid;    /* +0x68: CLONE_CHILD_SETTID/CLEARTID exit marker */
     int8_t   ettr_dir;      /* +0x6c: last Auto-ETTR step direction (-1/0/+1) */
     uint8_t  _pad[3];       /* +0x6d..+0x6f */
+    uint32_t bus_api_va;    /* +0x70: optional BUS1 MlBusApi* VA (0 if absent) */
+    int32_t  ev_h;          /* +0x74: passive BUS1 EventManager subscription handle */
+    uint8_t  ev_sub;        /* +0x78: 1 if ev_h is subscribed */
+    uint8_t  s1_held;       /* +0x79: 1 while S1 half-shutter is held */
+    uint8_t  ui_paused;     /* +0x7a: 1 when Auto-ETTR is paused (Menu/PB/S1) */
+    uint8_t  _pad2;         /* +0x7b */
+    uint32_t _reserved;     /* +0x7c */
 };
 
-_Static_assert(sizeof(struct stills_iq_state) == 112u, "state size must match --bss 112");
+_Static_assert(sizeof(struct stills_iq_state) == 128u, "state size must match --bss 128");
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define SIQ_ST ((volatile struct stills_iq_state *)__smod_bss)
@@ -676,6 +692,113 @@ static uint32_t siq_parse_hex(const char *s, int *consumed) {
     return v;
 }
 
+static int siq_line_has_substr(const char *s, const char *needle) {
+    for (int i = 0; s[i]; i++) {
+        int j = 0;
+        while (needle[j] && s[i + j] == needle[j]) j++;
+        if (!needle[j]) return 1;
+    }
+    return 0;
+}
+
+static uint32_t siq_maps_find_lib(const char *needle) {
+    long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)"/proc/self/maps", SIQ_O_RDONLY, 0);
+    if (fd < 0) return 0u;
+    uint32_t base = 0u;
+    char rbuf[512];
+    char line[256];
+    int llen = 0;
+    for (;;) {
+        long r = siq_sc3(SIQ_SYS_READ, fd, (long)(uintptr_t)rbuf, (long)sizeof(rbuf));
+        if (r <= 0) break;
+        for (long i = 0; i < r; i++) {
+            char ch = rbuf[i];
+            if (ch != '\n') {
+                if (llen < (int)sizeof(line) - 1) line[llen++] = ch;
+                continue;
+            }
+            line[llen] = '\0';
+            llen = 0;
+            if (!siq_line_has_substr(line, needle)) continue;
+            int n1 = 0;
+            uint32_t lo = siq_parse_hex(line, &n1);
+            if (n1 > 0 && line[n1] == '-' && lo >= 0x00100000u) {
+                if (base == 0u || lo < base) base = lo;
+            }
+        }
+    }
+    (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+    return base;
+}
+
+static int siq_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
+    (void)mgr; (void)ev; (void)notify;
+    volatile struct stills_iq_state *st = (volatile struct stills_iq_state *)user;
+    if (event_id == MLV2_KEY_POWER_OFF) {
+        st->s1_held = 0u;
+        return MLV2_EVT_PASS;
+    }
+    if (event_id == SIQ_KEY_S1_PRESS_A || event_id == SIQ_KEY_S1_PRESS_B || event_id == SIQ_KEY_S1_PRESS_C) {
+        st->s1_held = 1u;
+    } else if (event_id == SIQ_KEY_S1_REL_A || event_id == SIQ_KEY_S1_REL_B || event_id == SIQ_KEY_S1_REL_C) {
+        st->s1_held = 0u;
+    }
+    return MLV2_EVT_PASS;
+}
+
+static void siq_bus_attach(volatile struct stills_iq_state *st) {
+    st->s1_held = 0u;
+    st->ui_paused = 0u;
+    uint32_t tc = siq_maps_find_lib("/libtestcmd.so");
+    if (!tc) {
+        st->bus_api_va = 0u;
+        return;
+    }
+    uint32_t slot = *(const volatile uint32_t *)(uintptr_t)(tc + 0x2800u);
+    if (slot < 0x00100000u || (slot & 3u) != 0u) {
+        st->bus_api_va = 0u;
+        return;
+    }
+    ShimState *s = (ShimState *)(uintptr_t)slot;
+    if (s->magic != MLV2_SHIM_MAGIC || s->bus_api_magic != MLV2_BUS_API_MAGIC) {
+        st->bus_api_va = 0u;
+        return;
+    }
+    MlBusApi *bus = s->bus_api;
+    st->bus_api_va = (uint32_t)(uintptr_t)bus;
+    if (bus && bus->query_live_view) {
+        /* Prime view_ids_ready on Sony's UI thread before the 5 Hz worker queries it. */
+        (void)bus->query_live_view();
+    }
+    if (bus && bus->ev_subscribe && !st->ev_sub) {
+        int h = bus->ev_subscribe((uint32_t)(uintptr_t)st, -120, siq_ev_cb, (void *)st);
+        if (h >= 0) {
+            st->ev_h = h;
+            st->ev_sub = 1u;
+        }
+    }
+}
+
+static void siq_bus_detach(volatile struct stills_iq_state *st) {
+    MlBusApi *bus = (MlBusApi *)(uintptr_t)st->bus_api_va;
+    if (st->ev_sub && bus && bus->ev_unsubscribe) {
+        (void)bus->ev_unsubscribe(st->ev_h);
+    }
+    st->ev_sub = 0u;
+    st->ev_h = 0;
+    st->s1_held = 0u;
+    st->ui_paused = 0u;
+    st->bus_api_va = 0u;
+}
+
+static int siq_is_live_view(volatile struct stills_iq_state *st) {
+    MlBusApi *bus = (MlBusApi *)(uintptr_t)st->bus_api_va;
+    if (!bus) return 1;
+    if (bus->query_live_view && bus->query_live_view() == 0) return 0;
+    if (bus->version >= 3u && bus->query_fn_menu && bus->query_fn_menu()) return 0;
+    return 1;
+}
+
 static int siq_line_has_dev_stream(const char *s) {
     static const char needle[] = "/dev/stream";
     for (int i = 0; s[i]; i++) {
@@ -915,9 +1038,11 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag, in
         eb_rc = siq_restore_eb_stock(st);
         if (eb_rc != 0 && st->last_err == 0u) st->last_err = (uint32_t)eb_rc;
     }
+    int lv_ok = siq_is_live_view(st);
+    st->ui_paused = (!lv_ok || st->s1_held) ? 1u : 0u;
     if (werr == 0) {
         if (st->cfg_hud == 0u || st->hud_drawn) siq_probe_osd_maps(st);
-        siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
+        siq_hud_render(st, (st->cfg_hud == 0u && lv_ok) ? 1 : 0);
     }
     siq_log(tag, max_w2, (uint32_t)ev10, want_dg, 0u, (uint32_t)sd_rc, (uint32_t)(werr ? werr : eb_rc));
     return (werr || sd_rc || eb_rc) ? -1 : 0;
@@ -1148,13 +1273,22 @@ static void siq_worker_thread(uint32_t my_gen) {
                 st->pend_cnt = 0u;
             }
 
-            siq_auto_ettr_step(st, p_eb, ev10, sp_trip, (st->cfg_ettr == SIQ_CFG_ETTR_OPD) ? 1 : ydet_ok);
+            int lv_ok = siq_is_live_view(st);
+            int ui_paused = (!lv_ok || st->s1_held) ? 1 : 0;
+            st->ui_paused = (uint8_t)ui_paused;
+            if (ui_paused) {
+                st->ettr_ticks = 0u;
+                st->ettr_dir = 0;
+            } else {
+                siq_auto_ettr_step(st, p_eb, ev10, sp_trip, (st->cfg_ettr == SIQ_CFG_ETTR_OPD) ? 1 : ydet_ok);
+            }
         } else if (st->cfg_ettr == SIQ_CFG_ETTR_OFF && st->eb_saved) {
             siq_auto_ettr_step(st, p_eb, 0, 0u, 1);
         }
 
         /* Rescan /proc/self/maps every tick when HUD is enabled to eliminate stale /dev/stream VMAs. */
-        if (st->cfg_hud == 0u) {
+        int hud_lv_ok = siq_is_live_view(st);
+        if (st->cfg_hud == 0u && hud_lv_ok) {
             siq_probe_osd_maps(st);
             siq_hud_render(st, 1);
         } else if (st->hud_drawn) {
@@ -1258,6 +1392,7 @@ int siq_on(void) {
     st->ettr_ticks = 0u;
     st->ettr_cool = 0u;
     st->ettr_dir = 0;
+    siq_bus_attach(st);
     siq_probe_osd_maps(st);
     int imx_touched = 0;
     int rc = siq_evaluate(st, "siq_on ", &imx_touched);
@@ -1266,6 +1401,7 @@ int siq_on(void) {
     }
     if (rc != 0) {
         st->enabled = 0u;
+        siq_bus_detach(st);
         siq_hud_render(st, 0);
         (void)siq_restore_eb_stock(st);
         if (imx_touched) siq_restore_imx_stock(st);
@@ -1311,6 +1447,7 @@ int siq_off(void) {
         siq_log("siq_off", st->last_max_w2, (uint32_t)st->last_ev10, 0u, st->sw_count, st->last_sd_rc, 13u);
         return -1;
     }
+    siq_bus_detach(st);
     siq_hud_render(st, 0);
     int eb_rc = siq_restore_eb_stock(st);
     siq_restore_imx_stock(st);
