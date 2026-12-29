@@ -298,6 +298,68 @@ pub struct BracketStats {
     pub all_clipped_frac: f32,
 }
 
+#[derive(Clone, Debug)]
+pub struct SuperResConfig {
+    /// Output resolution multiplier: `1` (native true-color, default) or `2` (4x pixel super-res).
+    pub scale: usize,
+    /// Tile size in full-resolution sensor pixels for local Lucas-Kanade refinement.
+    pub tile_size: usize,
+    /// Number of inverse-compositional Lucas-Kanade iterations per tile.
+    pub lk_iters: usize,
+    /// Gaussian splat kernel sigma in output pixels.
+    pub kernel_sigma: f32,
+    /// Motion/ghost rejection threshold in units of local/global noise sigma.
+    pub robustness_sigma: f32,
+    /// Minimum accumulated weight per output pixel/channel before blending reference demosaic.
+    pub min_weight: f32,
+    /// Minimum FFT phase-correlation PSR to accept a non-zero global shift.
+    pub min_shift_conf: f32,
+    /// Enable tile-wise Lucas-Kanade refinement after global sub-pixel FFT shift.
+    pub refine_lk: bool,
+    pub max_dark_ratio: f32,
+    pub force_dark: bool,
+}
+
+impl Default for SuperResConfig {
+    fn default() -> Self {
+        Self {
+            scale: 1,
+            tile_size: 64,
+            lk_iters: 3,
+            kernel_sigma: 0.55,
+            robustness_sigma: 3.0,
+            min_weight: 0.25,
+            min_shift_conf: 6.0,
+            refine_lk: true,
+            max_dark_ratio: 0.25,
+            force_dark: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SuperResStats {
+    pub n_frames: usize,
+    pub scale: usize,
+    pub out_width: usize,
+    pub out_height: usize,
+    pub kernel_sigma: f32,
+    pub robustness_sigma: f32,
+    pub min_weight: f32,
+    /// Global sub-pixel shifts in full-resolution sensor pixels `[dy_px, dx_px]`.
+    pub global_shifts_px: Vec<[f32; 2]>,
+    pub shift_confs_psr: Vec<f32>,
+    /// Mean absolute local LK residual adjustment (sensor pixels) per frame.
+    pub mean_lk_delta_px: Vec<f32>,
+    /// Fraction of pixels rejected (robustness weight < 0.05) per frame.
+    pub rejected_px_fracs: Vec<f32>,
+    pub mean_rejected_frac: f32,
+    /// Fraction of output RGB channel samples blended with reference demosaic fallback.
+    pub fallback_frac: f32,
+    pub pair_noise_sigmas: Vec<f32>,
+    pub dark_subtracted: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CfaMetrics {
     pub mean: f64,
@@ -520,13 +582,36 @@ fn extract_center_pow2(plane: &[f32], w: usize, h: usize, max_size: usize) -> (V
     (out, n)
 }
 
-/// Regularized 2D FFT phase correlation returning `(dy_bayer, dx_bayer, psr)`.
-pub fn estimate_shift_fft_with_conf(ref_y: &[f32], mov_y: &[f32], w: usize, h: usize, reg: f32) -> (i32, i32, f32) {
+fn parabolic_peak_offset(vm: f32, v0: f32, vp: f32) -> f32 {
+    let denom = vm - 2.0 * v0 + vp;
+    if denom.abs() < 1e-9 || denom >= 0.0 {
+        return 0.0;
+    }
+    (0.5 * (vm - vp) / denom).clamp(-0.5, 0.5)
+}
+
+fn fft_phase_corr_surface(ref_y: &[f32], mov_y: &[f32], w: usize, h: usize, reg: f32, hann: bool) -> (Vec<f32>, usize, i32, i32, f32) {
     let (mut ar, n) = extract_center_pow2(ref_y, w, h, 256);
     let (mut br, n2) = extract_center_pow2(mov_y, w, h, 256);
     debug_assert_eq!(n, n2);
     if n < 8 {
-        return (0, 0, 0.0);
+        return (Vec::new(), 0, 0, 0, 0.0);
+    }
+    if hann {
+        let denom = (n - 1).max(1) as f32;
+        let mut w1 = Vec::with_capacity(n);
+        for i in 0..n {
+            w1.push(0.5 * (1.0 - (2.0 * PI * i as f32 / denom).cos()));
+        }
+        for y in 0..n {
+            let wy = w1[y];
+            let row = y * n;
+            for x in 0..n {
+                let wt = wy * w1[x];
+                ar[row + x] *= wt;
+                br[row + x] *= wt;
+            }
+        }
     }
     let mut ai = vec![0.0f32; n * n];
     let mut bi = vec![0.0f32; n * n];
@@ -574,8 +659,17 @@ pub fn estimate_shift_fft_with_conf(ref_y: &[f32], mov_y: &[f32], w: usize, h: u
     let std = var.sqrt() as f32;
     let psr = if std > 1e-8 { (peak_val - mean as f32) / std } else { 0.0 };
 
-    let mut py = (peak_idx / n) as i32;
-    let mut px = (peak_idx % n) as i32;
+    let py = (peak_idx / n) as i32;
+    let px = (peak_idx % n) as i32;
+    (cr, n, py, px, psr)
+}
+
+/// Regularized 2D FFT phase correlation returning `(dy_bayer, dx_bayer, psr)`.
+pub fn estimate_shift_fft_with_conf(ref_y: &[f32], mov_y: &[f32], w: usize, h: usize, reg: f32) -> (i32, i32, f32) {
+    let (_, n, mut py, mut px, psr) = fft_phase_corr_surface(ref_y, mov_y, w, h, reg, false);
+    if n == 0 {
+        return (0, 0, 0.0);
+    }
     let half = (n / 2) as i32;
     if py > half {
         py -= n as i32;
@@ -584,6 +678,545 @@ pub fn estimate_shift_fft_with_conf(ref_y: &[f32], mov_y: &[f32], w: usize, h: u
         px -= n as i32;
     }
     (py, px, psr)
+}
+
+/// Fast full-resolution green-channel luma plane (preserves native G1/G2 sites and fills
+/// R/B sites with the average of their 4 cardinal green neighbors, then applies a mild
+/// separable [0.25, 0.5, 0.25] filter for registration-only parity invariance).
+/// Splatting always uses the raw, unblurred CFA samples.
+fn full_res_green_luma(cfa: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let mut g = vec![0.0f32; width * height];
+    for y in 0..height {
+        let row = y * width;
+        let ym = y.saturating_sub(1) * width;
+        let yp = (y + 1).min(height - 1) * width;
+        for x in 0..width {
+            let is_green = ((y ^ x) & 1) == 1;
+            if is_green {
+                g[row + x] = cfa[row + x];
+            } else {
+                let xm = x.saturating_sub(1);
+                let xp = (x + 1).min(width - 1);
+                g[row + x] = 0.25 * (cfa[ym + x] + cfa[yp + x] + cfa[row + xm] + cfa[row + xp]);
+            }
+        }
+    }
+    // Mild separable [0.25, 0.5, 0.25] blur removes Bayer checkerboard parity bias
+    // while keeping full sub-pixel gradient precision for FFT + LK alignment.
+    let mut tmp = vec![0.0f32; width * height];
+    for y in 0..height {
+        let row = y * width;
+        for x in 0..width {
+            let xm = x.saturating_sub(1);
+            let xp = (x + 1).min(width - 1);
+            tmp[row + x] = 0.25 * g[row + xm] + 0.5 * g[row + x] + 0.25 * g[row + xp];
+        }
+    }
+    for y in 0..height {
+        let row = y * width;
+        let ym = y.saturating_sub(1) * width;
+        let yp = (y + 1).min(height - 1) * width;
+        for x in 0..width {
+            g[row + x] = 0.25 * tmp[ym + x] + 0.5 * tmp[row + x] + 0.25 * tmp[yp + x];
+        }
+    }
+    g
+}
+
+/// Sub-pixel 2D FFT phase correlation with 3x3 parabolic peak refinement.
+///
+/// Returns `(dy_px, dx_px, psr)` in the input plane's pixel coordinates mapping
+/// moving-frame coordinates onto the reference frame (`ref[y, x] ≈ mov[y - dy_px, x - dx_px]`).
+pub fn estimate_subpixel_shift_fft(ref_y: &[f32], mov_y: &[f32], w: usize, h: usize, reg: f32) -> (f32, f32, f32) {
+    let (surf, n, py_raw, px_raw, psr) = fft_phase_corr_surface(ref_y, mov_y, w, h, reg, true);
+    if n == 0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let ni = n as i32;
+    let y0 = py_raw as usize;
+    let x0 = px_raw as usize;
+    let ym = ((py_raw - 1).rem_euclid(ni)) as usize;
+    let yp = ((py_raw + 1).rem_euclid(ni)) as usize;
+    let xm = ((px_raw - 1).rem_euclid(ni)) as usize;
+    let xp = ((px_raw + 1).rem_euclid(ni)) as usize;
+
+    let v0 = surf[y0 * n + x0];
+    let frac_y = parabolic_peak_offset(surf[ym * n + x0], v0, surf[yp * n + x0]);
+    let frac_x = parabolic_peak_offset(surf[y0 * n + xm], v0, surf[y0 * n + xp]);
+
+    let half = ni / 2;
+    let mut py = py_raw;
+    let mut px = px_raw;
+    if py > half {
+        py -= ni;
+    }
+    if px > half {
+        px -= ni;
+    }
+    (py as f32 + frac_y, px as f32 + frac_x, psr)
+}
+
+#[inline]
+fn sample_bilinear(plane: &[f32], w: usize, h: usize, y: f32, x: f32) -> f32 {
+    let y_c = y.clamp(0.0, (h - 1) as f32);
+    let x_c = x.clamp(0.0, (w - 1) as f32);
+    let y0 = y_c.floor() as usize;
+    let x0 = x_c.floor() as usize;
+    let y1 = (y0 + 1).min(h - 1);
+    let x1 = (x0 + 1).min(w - 1);
+    let fy = y_c - y0 as f32;
+    let fx = x_c - x0 as f32;
+    let top = plane[y0 * w + x0] * (1.0 - fx) + plane[y0 * w + x1] * fx;
+    let bot = plane[y1 * w + x0] * (1.0 - fx) + plane[y1 * w + x1] * fx;
+    top * (1.0 - fy) + bot * fy
+}
+
+/// Tile-wise inverse-compositional Lucas-Kanade sub-pixel refinement on full-res luma.
+///
+/// Returns `(tile_grid_y_px, tile_grid_x_px, grid_h, grid_w, mean_delta_px)` where each tile
+/// entry stores the displacement in full-resolution sensor pixels mapping `mov -> ref`.
+fn refine_tile_flow_lk(
+    ref_y: &[f32],
+    mov_y: &[f32],
+    w: usize,
+    h: usize,
+    init_dy_px: f32,
+    init_dx_px: f32,
+    tile_px: usize,
+    iters: usize,
+) -> (Vec<f32>, Vec<f32>, usize, usize, f32) {
+    let tc = tile_px.max(16);
+    let gh = (h + tc - 1) / tc;
+    let gw = (w + tc - 1) / tc;
+    let mut flow_y = vec![init_dy_px; gh * gw];
+    let mut flow_x = vec![init_dx_px; gh * gw];
+    if iters == 0 || w < 4 || h < 4 {
+        return (flow_y, flow_x, gh, gw, 0.0);
+    }
+
+    let mut gx_buf = vec![0.0f32; w * h];
+    let mut gy_buf = vec![0.0f32; w * h];
+    for y in 1..(h - 1) {
+        let row = y * w;
+        for x in 1..(w - 1) {
+            gx_buf[row + x] = 0.5 * (ref_y[row + x + 1] - ref_y[row + x - 1]);
+            gy_buf[row + x] = 0.5 * (ref_y[row + w + x] - ref_y[row - w + x]);
+        }
+    }
+
+    let mut delta_sum = 0.0f64;
+    let mut active_tiles = 0usize;
+
+    for gy_i in 0..gh {
+        let y0 = (gy_i * tc).max(1);
+        let y1 = ((gy_i + 1) * tc).min(h - 1);
+        for gx_i in 0..gw {
+            let x0 = (gx_i * tc).max(1);
+            let x1 = ((gx_i + 1) * tc).min(w - 1);
+            if y1 <= y0 || x1 <= x0 {
+                continue;
+            }
+            let mut h00 = 0.0f64;
+            let mut h01 = 0.0f64;
+            let mut h11 = 0.0f64;
+            for y in y0..y1 {
+                let row = y * w;
+                for x in x0..x1 {
+                    let g_x = gx_buf[row + x] as f64;
+                    let g_y = gy_buf[row + x] as f64;
+                    h00 += g_x * g_x;
+                    h01 += g_x * g_y;
+                    h11 += g_y * g_y;
+                }
+            }
+            let det = h00 * h11 - h01 * h01;
+            let trace = h00 + h11;
+            // Skip flat / strongly 1D-degenerate tiles so noise never blows up flow.
+            if det <= 1e-6 || trace <= 1e-4 || det < 0.01 * trace * trace {
+                continue;
+            }
+            let inv_det = 1.0 / det;
+            let mut uy = init_dy_px;
+            let mut ux = init_dx_px;
+            for _ in 0..iters {
+                let mut b0 = 0.0f64;
+                let mut b1 = 0.0f64;
+                for y in y0..y1 {
+                    let row = y * w;
+                    let sy = y as f32 - uy;
+                    if sy < 0.0 || sy > (h - 1) as f32 {
+                        continue;
+                    }
+                    for x in x0..x1 {
+                        let sx = x as f32 - ux;
+                        if sx < 0.0 || sx > (w - 1) as f32 {
+                            continue;
+                        }
+                        let err = (sample_bilinear(mov_y, w, h, sy, sx) - ref_y[row + x]) as f64;
+                        b0 += (gx_buf[row + x] as f64) * err;
+                        b1 += (gy_buf[row + x] as f64) * err;
+                    }
+                }
+                let du_x = ((h11 * b0 - h01 * b1) * inv_det) as f32;
+                let du_y = ((-h01 * b0 + h00 * b1) * inv_det) as f32;
+                if !du_x.is_finite() || !du_y.is_finite() {
+                    uy = init_dy_px;
+                    ux = init_dx_px;
+                    break;
+                }
+                ux += du_x.clamp(-1.0, 1.0);
+                uy += du_y.clamp(-1.0, 1.0);
+                if (ux - init_dx_px).abs() > 3.0 || (uy - init_dy_px).abs() > 3.0 {
+                    uy = init_dy_px;
+                    ux = init_dx_px;
+                    break;
+                }
+            }
+            let dy_adj = uy - init_dy_px;
+            let dx_adj = ux - init_dx_px;
+            flow_y[gy_i * gw + gx_i] = uy;
+            flow_x[gy_i * gw + gx_i] = ux;
+            delta_sum += (dy_adj * dy_adj + dx_adj * dx_adj).sqrt() as f64;
+            active_tiles += 1;
+        }
+    }
+    let mean_delta = if active_tiles > 0 {
+        (delta_sum / active_tiles as f64) as f32
+    } else {
+        0.0
+    };
+    (flow_y, flow_x, gh, gw, mean_delta)
+}
+
+#[inline]
+fn sample_tile_flow(flow_y: &[f32], flow_x: &[f32], gh: usize, gw: usize, tc_px: f32, y_px: f32, x_px: f32) -> (f32, f32) {
+    if gh == 1 && gw == 1 {
+        return (flow_y[0], flow_x[0]);
+    }
+    let fy = ((y_px / tc_px) - 0.5).clamp(0.0, (gh - 1) as f32);
+    let fx = ((x_px / tc_px) - 0.5).clamp(0.0, (gw - 1) as f32);
+    let y0 = fy.floor() as usize;
+    let x0 = fx.floor() as usize;
+    let y1 = (y0 + 1).min(gh - 1);
+    let x1 = (x0 + 1).min(gw - 1);
+    let wy = fy - y0 as f32;
+    let wx = fx - x0 as f32;
+    let i00 = y0 * gw + x0;
+    let i01 = y0 * gw + x1;
+    let i10 = y1 * gw + x0;
+    let i11 = y1 * gw + x1;
+    let dy = (flow_y[i00] * (1.0 - wx) + flow_y[i01] * wx) * (1.0 - wy)
+        + (flow_y[i10] * (1.0 - wx) + flow_y[i11] * wx) * wy;
+    let dx = (flow_x[i00] * (1.0 - wx) + flow_x[i01] * wx) * (1.0 - wy)
+        + (flow_x[i10] * (1.0 - wx) + flow_x[i11] * wx) * wy;
+    (dy, dx)
+}
+
+fn compute_local_3x3_std(plane: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; w * h];
+    for y in 0..h {
+        let y0 = y.saturating_sub(1);
+        let y1 = (y + 1).min(h - 1);
+        for x in 0..w {
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(w - 1);
+            let mut s = 0.0f32;
+            let mut s2 = 0.0f32;
+            let mut n = 0.0f32;
+            for ny in y0..=y1 {
+                let row = ny * w;
+                for nx in x0..=x1 {
+                    let v = plane[row + nx];
+                    s += v;
+                    s2 += v * v;
+                    n += 1.0;
+                }
+            }
+            let m = s / n;
+            out[y * w + x] = (s2 / n - m * m).max(0.0).sqrt();
+        }
+    }
+    out
+}
+
+/// Demosaic-free handheld multi-frame super-resolution via sub-pixel Bayer splatting.
+///
+/// Registers each frame onto frame 0 using FFT phase correlation with 3x3 parabolic peak
+/// interpolation followed by optional tile-wise inverse-compositional Lucas-Kanade refinement,
+/// computes smooth Tukey robustness weights to reject moving objects, and splats each native
+/// RGGB sample directly into its RGB output channel on a `scale*width × scale*height` grid.
+/// Any under-sampled output channels (`den < min_weight`) smoothly fall back to the
+/// reference frame's edge-directed demosaic so output is always hole-free.
+pub fn fuse_superres_rgb(
+    frames: &[&[f32]],
+    width: usize,
+    height: usize,
+    dark: Option<&[f32]>,
+    cfg: &SuperResConfig,
+) -> Result<(Vec<[f32; 3]>, usize, usize, SuperResStats), FusionError> {
+    if frames.is_empty() {
+        return Err(FusionError::EmptyInput);
+    }
+    if cfg.scale != 1 && cfg.scale != 2 {
+        return Err(FusionError::ShapeMismatch);
+    }
+    let expected = width * height;
+    for fr in frames {
+        if fr.len() != expected {
+            return Err(FusionError::ShapeMismatch);
+        }
+    }
+    if let Some(d) = dark {
+        if d.len() != expected {
+            return Err(FusionError::ShapeMismatch);
+        }
+        if !cfg.force_dark {
+            validate_dark_frame(d, frames[0], cfg.max_dark_ratio)?;
+        }
+    }
+
+    let sub = |fr: &[f32]| -> Vec<f32> {
+        if let Some(d) = dark {
+            fr.iter().zip(d.iter()).map(|(&a, &b)| a - b).collect()
+        } else {
+            fr.to_vec()
+        }
+    };
+
+    let ref_cfa = sub(frames[0]);
+    let ref_g = full_res_green_luma(&ref_cfa, width, height);
+    let ref_local_std = compute_local_3x3_std(&ref_g, width, height);
+
+    let scale = cfg.scale;
+    let out_w = width * scale;
+    let out_h = height * scale;
+    let out_len = out_w * out_h;
+    let mut num = vec![[0.0f32; 3]; out_len];
+    let mut den = vec![[0.0f32; 3]; out_len];
+
+    let sigma_k = cfg.kernel_sigma.max(0.25);
+    let inv_2k2 = 0.5 / (sigma_k * sigma_k);
+    let rad = (2.5 * sigma_k).ceil().clamp(1.0, 3.0) as isize;
+    let scale_f = scale as f32;
+    let offset_f = if scale == 2 { 0.5f32 } else { 0.0f32 };
+
+    // RGGB channel map: (y&1)*2 + (x&1) -> 0(R), 1(G), 1(G), 2(B)
+    const RGGB_TO_RGB: [usize; 4] = [0, 1, 1, 2];
+
+    let splat_sample = |ox: f32,
+                        oy: f32,
+                        c: usize,
+                        val: f32,
+                        rw: f32,
+                        num: &mut [[f32; 3]],
+                        den: &mut [[f32; 3]]| {
+        if rw <= 0.0 || !val.is_finite() {
+            return;
+        }
+        let cx = ox.round() as isize;
+        let cy = oy.round() as isize;
+        let ix0 = (cx - rad).max(0) as usize;
+        let ix1 = (cx + rad).min((out_w - 1) as isize) as usize;
+        let iy0 = (cy - rad).max(0) as usize;
+        let iy1 = (cy + rad).min((out_h - 1) as isize) as usize;
+        for iy in iy0..=iy1 {
+            let dy = iy as f32 - oy;
+            let dy2 = dy * dy;
+            let row = iy * out_w;
+            for ix in ix0..=ix1 {
+                let dx = ix as f32 - ox;
+                let w = rw * (-(dx * dx + dy2) * inv_2k2).exp();
+                let idx = row + ix;
+                num[idx][c] += val * w;
+                den[idx][c] += w;
+            }
+        }
+    };
+
+    // Frame 0 (reference): exact identity splat with weight 1.0.
+    for y in 0..height {
+        let oy = (y as f32 + offset_f) * scale_f - offset_f;
+        let y_bit = (y & 1) << 1;
+        let row = y * width;
+        for x in 0..width {
+            let ox = (x as f32 + offset_f) * scale_f - offset_f;
+            let c = RGGB_TO_RGB[y_bit | (x & 1)];
+            splat_sample(ox, oy, c, ref_cfa[row + x], 1.0, &mut num, &mut den);
+        }
+    }
+
+    let tile_px = cfg.tile_size.max(16);
+    let tc_px = tile_px as f32;
+    let mut global_shifts_px = vec![[0.0f32, 0.0f32]];
+    let mut shift_confs = vec![0.0f32];
+    let mut mean_lk_deltas = vec![0.0f32];
+    let mut rejected_fracs = vec![0.0f32];
+    let mut noise_sigmas = vec![0.0f32];
+
+    for fr in &frames[1..] {
+        let mov = sub(fr);
+        let mov_g = full_res_green_luma(&mov, width, height);
+        let (dy_g, dx_g, psr) = estimate_subpixel_shift_fft(&ref_g, &mov_g, width, height, 0.05);
+        let (dy_px, dx_px) = if psr >= cfg.min_shift_conf {
+            (dy_g, dx_g)
+        } else {
+            (0.0, 0.0)
+        };
+
+        let (flow_y, flow_x, gh, gw, mean_delta) = if cfg.refine_lk {
+            refine_tile_flow_lk(&ref_g, &mov_g, width, height, dy_px, dx_px, tile_px, cfg.lk_iters)
+        } else {
+            (vec![dy_px], vec![dx_px], 1, 1, 0.0)
+        };
+
+        // Estimate frame-pair noise floor via MAD of warped full-res green diffs.
+        let step = (expected / 16384).max(1);
+        let mut diffs = Vec::with_capacity((expected / step) + 1);
+        for i in (0..expected).step_by(step) {
+            let my = i / width;
+            let mx = i % width;
+            let rx = mx as f32 + dx_px;
+            let ry = my as f32 + dy_px;
+            if rx >= 0.0 && rx <= (width - 1) as f32 && ry >= 0.0 && ry <= (height - 1) as f32 {
+                diffs.push((mov_g[i] - sample_bilinear(&ref_g, width, height, ry, rx)).abs());
+            }
+        }
+        let med_abs = median_f32(&mut diffs);
+        let pair_sigma = (1.4826 * med_abs / std::f32::consts::SQRT_2).max(1e-5);
+
+        let mut rejected_px = 0usize;
+        let mut valid_px = 0usize;
+
+        for y in 0..height {
+            let y_bit = (y & 1) << 1;
+            let row = y * width;
+            for x in 0..width {
+                let (fdy, fdx) = sample_tile_flow(&flow_y, &flow_x, gh, gw, tc_px, y as f32, x as f32);
+                let rx_px = x as f32 + fdx;
+                let ry_px = y as f32 + fdy;
+                if rx_px < -1.0 || rx_px > width as f32 || ry_px < -1.0 || ry_px > height as f32 {
+                    continue;
+                }
+                let ref_luma = sample_bilinear(
+                    &ref_g,
+                    width,
+                    height,
+                    ry_px.clamp(0.0, (height - 1) as f32),
+                    rx_px.clamp(0.0, (width - 1) as f32),
+                );
+                let mov_luma = mov_g[row + x];
+                let local_s = ref_local_std[row + x];
+                let thresh = (cfg.robustness_sigma * pair_sigma.max(local_s * 0.35)).max(1e-4);
+                let diff = (mov_luma - ref_luma).abs();
+                let rw = if diff >= thresh {
+                    0.0
+                } else {
+                    let u = diff / thresh;
+                    let t = 1.0 - u * u;
+                    t * t
+                };
+                valid_px += 1;
+                if rw < 0.05 {
+                    rejected_px += 1;
+                    continue;
+                }
+                let ox = (rx_px + offset_f) * scale_f - offset_f;
+                let oy = (ry_px + offset_f) * scale_f - offset_f;
+                let c = RGGB_TO_RGB[y_bit | (x & 1)];
+                splat_sample(ox, oy, c, mov[row + x], rw, &mut num, &mut den);
+            }
+        }
+
+        let rej_frac = rejected_px as f32 / valid_px.max(1) as f32;
+        global_shifts_px.push([(dy_px * 1000.0).round() / 1000.0, (dx_px * 1000.0).round() / 1000.0]);
+        shift_confs.push((psr * 1000.0).round() / 1000.0);
+        mean_lk_deltas.push((mean_delta * 10000.0).round() / 10000.0);
+        rejected_fracs.push((rej_frac * 100000.0).round() / 100000.0);
+        noise_sigmas.push((pair_sigma * 1_000_000.0).round() / 1_000_000.0);
+    }
+
+    // Reference edge-directed demosaic for coverage fallback on under-sampled channels.
+    let ref_rgb_flat = crate::spatial::demosaic(
+        &ref_cfa,
+        width,
+        height,
+        [0, 1, 1, 2],
+        crate::spatial::DemosaicMode::Directional,
+    );
+    let sample_ref_rgb = |iy: usize, ix: usize, c: usize| -> f32 {
+        if scale == 1 {
+            ref_rgb_flat[(iy * width + ix) * 3 + c]
+        } else {
+            let fy = ((iy as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (height - 1) as f32);
+            let fx = ((ix as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (width - 1) as f32);
+            let y0 = fy.floor() as usize;
+            let x0 = fx.floor() as usize;
+            let y1 = (y0 + 1).min(height - 1);
+            let x1 = (x0 + 1).min(width - 1);
+            let wy = fy - y0 as f32;
+            let wx = fx - x0 as f32;
+            let p00 = ref_rgb_flat[(y0 * width + x0) * 3 + c];
+            let p01 = ref_rgb_flat[(y0 * width + x1) * 3 + c];
+            let p10 = ref_rgb_flat[(y1 * width + x0) * 3 + c];
+            let p11 = ref_rgb_flat[(y1 * width + x1) * 3 + c];
+            (p00 * (1.0 - wx) + p01 * wx) * (1.0 - wy) + (p10 * (1.0 - wx) + p11 * wx) * wy
+        }
+    };
+
+    let min_w = cfg.min_weight.max(1e-4);
+    let mut out = vec![[0.0f32; 3]; out_len];
+    let mut fallback_count = 0usize;
+    for iy in 0..out_h {
+        let row = iy * out_w;
+        for ix in 0..out_w {
+            let idx = row + ix;
+            for c in 0..3 {
+                let d = den[idx][c];
+                if d >= min_w {
+                    out[idx][c] = num[idx][c] / d;
+                } else {
+                    fallback_count += 1;
+                    let fb = sample_ref_rgb(iy, ix, c);
+                    if d <= 1e-6 {
+                        out[idx][c] = fb;
+                    } else {
+                        let a = (d / min_w).clamp(0.0, 1.0);
+                        out[idx][c] = a * (num[idx][c] / d) + (1.0 - a) * fb;
+                    }
+                }
+            }
+        }
+    }
+
+    let mean_rej = if frames.len() > 1 {
+        rejected_fracs[1..].iter().sum::<f32>() / (frames.len() - 1) as f32
+    } else {
+        0.0
+    };
+    let fallback_frac = fallback_count as f32 / (out_len * 3).max(1) as f32;
+
+    Ok((
+        out,
+        out_w,
+        out_h,
+        SuperResStats {
+            n_frames: frames.len(),
+            scale,
+            out_width: out_w,
+            out_height: out_h,
+            kernel_sigma: sigma_k,
+            robustness_sigma: cfg.robustness_sigma,
+            min_weight: min_w,
+            global_shifts_px,
+            shift_confs_psr: shift_confs,
+            mean_lk_delta_px: mean_lk_deltas,
+            rejected_px_fracs: rejected_fracs,
+            mean_rejected_frac: (mean_rej * 100000.0).round() / 100000.0,
+            fallback_frac: (fallback_frac * 100000.0).round() / 100000.0,
+            pair_noise_sigmas: noise_sigmas,
+            dark_subtracted: dark.is_some(),
+        },
+    ))
 }
 
 fn shift_cfa_bayer_cells(cfa: &[f32], width: usize, height: usize, dy_cells: i32, dx_cells: i32) -> Vec<f32> {
@@ -1104,5 +1737,160 @@ mod tests {
         dark[hot] = 20.0 * one_adu;
         let defects = detect_defect_pixels_from_dark(&dark, w, h, 8.0).unwrap();
         assert_eq!(defects, vec![hot]);
+    }
+
+    fn eval_neutral_zone_plate(y: f32, x: f32, w: usize, h: usize) -> f32 {
+        // Neutral achromatic multi-frequency target with strong near-Nyquist stripes
+        // (stresses Bayer color aliasing / false-color moire heavily).
+        let ny = y - (h as f32) * 0.5;
+        let nx = x - (w as f32) * 0.5;
+        let r2 = (nx * nx + ny * ny) / (w as f32 * 0.45);
+        let chirp = (0.28 * r2).cos();
+        let stripe = (x * 1.9 + y * 0.35).cos();
+        0.45 + 0.18 * chirp + 0.18 * stripe
+    }
+
+    fn sample_rggb_shifted(w: usize, h: usize, shift_y: f32, shift_x: f32, noise: f32, rng: &mut Lcg) -> Vec<f32> {
+        let mut cfa = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let v = eval_neutral_zone_plate(y as f32 + shift_y, x as f32 + shift_x, w, h);
+                cfa[y * w + x] = (v + rng.next_gauss(noise)).clamp(0.0, 1.0);
+            }
+        }
+        cfa
+    }
+
+    fn chroma_mse(rgb: &[[f32; 3]], w: usize, h: usize, margin: usize) -> f64 {
+        let mut sum = 0.0f64;
+        let mut cnt = 0usize;
+        for y in margin..(h - margin) {
+            for x in margin..(w - margin) {
+                let p = rgb[y * w + x];
+                let rg = (p[0] - p[1]) as f64;
+                let bg = (p[2] - p[1]) as f64;
+                sum += 0.5 * (rg * rg + bg * bg);
+                cnt += 1;
+            }
+        }
+        sum / cnt.max(1) as f64
+    }
+
+    #[test]
+    fn superres_suppresses_bayer_chroma_aliasing() {
+        let mut rng = Lcg(2026);
+        let (w, h) = (128usize, 128usize);
+        // 8 handheld-like shifts covering all 4 Bayer phases + half-pixel offsets.
+        let shifts: [(f32, f32); 8] = [
+            (0.0, 0.0),
+            (0.0, 1.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.5, 0.5),
+            (-0.5, 0.5),
+            (0.5, -0.5),
+            (-0.5, -0.5),
+        ];
+        let frames: Vec<Vec<f32>> = shifts
+            .iter()
+            .map(|&(sy, sx)| sample_rggb_shifted(w, h, sy, sx, 0.005, &mut rng))
+            .collect();
+        let refs: Vec<&[f32]> = frames.iter().map(|f| f.as_slice()).collect();
+
+        // Single-frame directional demosaic baseline.
+        let ref_rgb_flat = crate::spatial::demosaic(
+            &frames[0],
+            w,
+            h,
+            [0, 1, 1, 2],
+            crate::spatial::DemosaicMode::Directional,
+        );
+        let ref_rgb: Vec<[f32; 3]> = ref_rgb_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let base_cmse = chroma_mse(&ref_rgb, w, h, 8);
+
+        let cfg = SuperResConfig {
+            scale: 1,
+            kernel_sigma: 0.55,
+            robustness_sigma: 5.0,
+            min_shift_conf: 3.0,
+            refine_lk: true,
+            ..Default::default()
+        };
+        let (sr_rgb, out_w, out_h, stats) = fuse_superres_rgb(&refs, w, h, None, &cfg).unwrap();
+        assert_eq!((out_w, out_h), (w, h));
+        assert!(sr_rgb.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        let sr_cmse = chroma_mse(&sr_rgb, w, h, 8);
+        let gain_db = 10.0 * (base_cmse.max(1e-12) / sr_cmse.max(1e-12)).log10();
+        assert!(
+            gain_db >= 6.0,
+            "expected >= 6 dB chroma aliasing reduction, got {gain_db:.2} dB (base={base_cmse:.6}, sr={sr_cmse:.6}, shifts={:?})",
+            stats.global_shifts_px
+        );
+    }
+
+    #[test]
+    fn superres_zero_shift_tripod_control_has_no_holes() {
+        let mut rng = Lcg(314);
+        let (w, h) = (96usize, 96usize);
+        let frames: Vec<Vec<f32>> = (0..6)
+            .map(|_| sample_rggb_shifted(w, h, 0.0, 0.0, 0.008, &mut rng))
+            .collect();
+        let refs: Vec<&[f32]> = frames.iter().map(|f| f.as_slice()).collect();
+        let (rgb, ow, oh, stats) = fuse_superres_rgb(&refs, w, h, None, &SuperResConfig::default()).unwrap();
+        assert_eq!((ow, oh), (w, h));
+        assert!(rgb.iter().all(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0)));
+        assert!(stats.fallback_frac >= 0.0);
+    }
+
+    #[test]
+    fn superres_rejects_moving_object_ghost() {
+        let mut rng = Lcg(555);
+        let (w, h) = (96usize, 96usize);
+        let mut frames: Vec<Vec<f32>> = (0..6)
+            .map(|_| sample_rggb_shifted(w, h, 0.0, 0.0, 0.004, &mut rng))
+            .collect();
+        // Inject a bright moving square across frames 1..6.
+        for k in 1..6 {
+            let x0 = 16 + k * 8;
+            let y0 = 24;
+            for y in y0..(y0 + 10) {
+                for x in x0..(x0 + 10) {
+                    frames[k][y * w + x] = 0.98;
+                }
+            }
+        }
+        let refs: Vec<&[f32]> = frames.iter().map(|f| f.as_slice()).collect();
+        let cfg = SuperResConfig {
+            robustness_sigma: 3.0,
+            ..Default::default()
+        };
+        let (rgb, _, _, stats) = fuse_superres_rgb(&refs, w, h, None, &cfg).unwrap();
+        assert!(stats.mean_rejected_frac > 0.005, "expected rejected moving pixels, got {}", stats.mean_rejected_frac);
+        // Spot-check frame 3's square position against frame 0 neutral background.
+        let p = rgb[29 * w + (16 + 3 * 8 + 5)];
+        let ref_val = frames[0][29 * w + (16 + 3 * 8 + 5)];
+        assert!((p[1] - ref_val).abs() < 0.15, "ghost leaked: out={} ref={}", p[1], ref_val);
+    }
+
+    #[test]
+    fn superres_scale2_doubles_output_dimensions() {
+        let mut rng = Lcg(888);
+        let (w, h) = (64usize, 64usize);
+        let shifts: [(f32, f32); 4] = [(0.0, 0.0), (0.0, 0.5), (0.5, 0.0), (0.5, 0.5)];
+        let frames: Vec<Vec<f32>> = shifts
+            .iter()
+            .map(|&(sy, sx)| sample_rggb_shifted(w, h, sy, sx, 0.004, &mut rng))
+            .collect();
+        let refs: Vec<&[f32]> = frames.iter().map(|f| f.as_slice()).collect();
+        let cfg = SuperResConfig {
+            scale: 2,
+            kernel_sigma: 0.65,
+            min_shift_conf: 3.0,
+            ..Default::default()
+        };
+        let (rgb, ow, oh, stats) = fuse_superres_rgb(&refs, w, h, None, &cfg).unwrap();
+        assert_eq!((ow, oh), (w * 2, h * 2));
+        assert_eq!(stats.scale, 2);
+        assert!(rgb.iter().all(|p| p.iter().all(|v| v.is_finite())));
     }
 }

@@ -300,6 +300,78 @@ pub fn decode_raw_cfa_linear(path: &Path) -> Result<LinearCfaFrame, RawError> {
 
 /// Write an uncompressed 16-bit little-endian linear RGB baseline TIFF on the phase-exact
 /// half-resolution RGGB plane (`split_bayer_rggb`).
+fn write_rgb16_tiff_payload(
+    path: &Path,
+    width: usize,
+    height: usize,
+    payload: &[u8],
+) -> Result<(), RawError> {
+    let num_entries: u16 = 10;
+    let ifd_offset: u32 = 8;
+    let bps_offset: u32 = ifd_offset + 2 + (num_entries as u32) * 12 + 4;
+    let pixel_offset: u32 = bps_offset + 6;
+    let mut out = Vec::with_capacity(pixel_offset as usize + payload.len());
+    out.extend_from_slice(b"II");
+    out.extend_from_slice(&42u16.to_le_bytes());
+    out.extend_from_slice(&ifd_offset.to_le_bytes());
+    out.extend_from_slice(&num_entries.to_le_bytes());
+    for (tag, typ, cnt, val) in [
+        (256u16, 4u16, 1u32, width as u32),
+        (257, 4, 1, height as u32),
+        (258, 3, 3, bps_offset),
+        (259, 3, 1, 1),
+        (262, 3, 1, 2),
+        (273, 4, 1, pixel_offset),
+        (277, 3, 1, 3),
+        (278, 4, 1, height as u32),
+        (279, 4, 1, payload.len() as u32),
+        (284, 3, 1, 1),
+    ] {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&typ.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&val.to_le_bytes());
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for _ in 0..3 {
+        out.extend_from_slice(&16u16.to_le_bytes());
+    }
+    out.extend_from_slice(payload);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| RawError::Message(e.to_string()))?;
+        }
+    }
+    std::fs::write(path, out).map_err(|e| RawError::Message(e.to_string()))
+}
+
+/// Write an uncompressed 16-bit linear RGB TIFF directly from an `[f32; 3]` RGB buffer
+/// (used by sub-pixel Bayer splatting super-resolution output).
+pub fn write_linear_rgb16_tiff_from_rgb(
+    path: &Path,
+    rgb: &[[f32; 3]],
+    width: usize,
+    height: usize,
+    wb: [f32; 3],
+) -> Result<(), RawError> {
+    if rgb.len() != width * height {
+        return Err(RawError::Message(format!(
+            "rgb length {} does not match {}x{}",
+            rgb.len(),
+            width,
+            height
+        )));
+    }
+    let mut payload = Vec::with_capacity(width * height * 6);
+    for px in rgb {
+        for c in 0..3 {
+            let v = (px[c] * wb[c]).clamp(0.0, 1.0);
+            payload.extend_from_slice(&((v * 65535.0 + 0.5) as u16).to_le_bytes());
+        }
+    }
+    write_rgb16_tiff_payload(path, width, height, &payload)
+}
+
 pub fn write_linear_rgb16_tiff(
     path: &Path,
     cfa: &[f32],
@@ -323,43 +395,7 @@ pub fn write_linear_rgb16_tiff(
             payload.extend_from_slice(&((b * 65535.0 + 0.5) as u16).to_le_bytes());
         }
     }
-    let num_entries: u16 = 10;
-    let ifd_offset: u32 = 8;
-    let bps_offset: u32 = ifd_offset + 2 + (num_entries as u32) * 12 + 4;
-    let pixel_offset: u32 = bps_offset + 6;
-    let mut out = Vec::with_capacity(pixel_offset as usize + payload.len());
-    out.extend_from_slice(b"II");
-    out.extend_from_slice(&42u16.to_le_bytes());
-    out.extend_from_slice(&ifd_offset.to_le_bytes());
-    out.extend_from_slice(&num_entries.to_le_bytes());
-    for (tag, typ, cnt, val) in [
-        (256u16, 4u16, 1u32, hw as u32),
-        (257, 4, 1, hh as u32),
-        (258, 3, 3, bps_offset),
-        (259, 3, 1, 1),
-        (262, 3, 1, 2),
-        (273, 4, 1, pixel_offset),
-        (277, 3, 1, 3),
-        (278, 4, 1, hh as u32),
-        (279, 4, 1, payload.len() as u32),
-        (284, 3, 1, 1),
-    ] {
-        out.extend_from_slice(&tag.to_le_bytes());
-        out.extend_from_slice(&typ.to_le_bytes());
-        out.extend_from_slice(&cnt.to_le_bytes());
-        out.extend_from_slice(&val.to_le_bytes());
-    }
-    out.extend_from_slice(&0u32.to_le_bytes());
-    for _ in 0..3 {
-        out.extend_from_slice(&16u16.to_le_bytes());
-    }
-    out.extend_from_slice(&payload);
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| RawError::Message(e.to_string()))?;
-        }
-    }
-    std::fs::write(path, out).map_err(|e| RawError::Message(e.to_string()))
+    write_rgb16_tiff_payload(path, hw, hh, &payload)
 }
 
 /// Spatial tables for `develop_frame`: Bayer DCV coefficients, a 9x9 DCV with the frame width it

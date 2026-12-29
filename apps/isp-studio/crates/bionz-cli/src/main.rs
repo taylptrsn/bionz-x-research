@@ -78,11 +78,20 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Multi-frame linear-Bayer RAW burst or ±EV exposure-bracket fusion.
+    /// Multi-frame linear-Bayer RAW burst, ±EV bracket, or handheld sub-pixel super-res fusion.
     Fuse {
-        /// Mode: burst, static, or bracket.
+        /// Mode: burst, static, bracket, or superres.
         #[arg(long, default_value = "burst")]
         mode: String,
+        /// Super-res output scale factor (1 = native true-color, 2 = 4x pixel super-res).
+        #[arg(long, default_value_t = 1)]
+        scale: usize,
+        /// Gaussian splat kernel sigma in output pixels (superres mode).
+        #[arg(long, default_value_t = 0.55)]
+        kernel_sigma: f32,
+        /// Motion/ghost rejection threshold in units of noise sigma (superres mode).
+        #[arg(long, default_value_t = 3.0)]
+        robustness: f32,
         /// Optional optical dark frame .ARW.
         #[arg(long)]
         dark: Option<PathBuf>,
@@ -761,6 +770,9 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Fuse {
             mode,
+            scale,
+            kernel_sigma,
+            robustness,
             dark,
             flat,
             defect_sigma,
@@ -773,8 +785,8 @@ fn main() -> anyhow::Result<()> {
         } => {
             use bionz_core::fusion::{
                 apply_flat_field_cfa, detect_defect_pixels_from_dark, evaluate_cfa_metrics,
-                fuse_bracket_cfa, fuse_burst_cfa, normalize_flat_field_cfa,
-                repair_defect_pixels_cfa, BurstConfig, CalibrationStats,
+                fuse_bracket_cfa, fuse_burst_cfa, fuse_superres_rgb, normalize_flat_field_cfa,
+                repair_defect_pixels_cfa, BurstConfig, CalibrationStats, SuperResConfig,
             };
             let mut frames = inputs
                 .iter()
@@ -822,6 +834,10 @@ fn main() -> anyhow::Result<()> {
                     f.cfa = apply_flat_field_cfa(&f.cfa, fg)?;
                 }
             }
+            enum FuseOutput {
+                Cfa(Vec<f32>),
+                Rgb(Vec<[f32; 3]>, usize, usize),
+            }
             let (merged, report) = match mode.as_str() {
                 "bracket" => {
                     let mut exps = Vec::with_capacity(frames.len());
@@ -855,7 +871,29 @@ fn main() -> anyhow::Result<()> {
                         "stats": stats,
                         "metrics": metrics,
                     });
-                    (m, rep)
+                    (FuseOutput::Cfa(m), rep)
+                }
+                "superres" => {
+                    let refs: Vec<&[f32]> = frames.iter().map(|f| f.cfa.as_slice()).collect();
+                    let cfg = SuperResConfig {
+                        scale,
+                        kernel_sigma,
+                        robustness_sigma: robustness,
+                        min_shift_conf,
+                        force_dark,
+                        ..Default::default()
+                    };
+                    let (rgb, out_w, out_h, stats) = fuse_superres_rgb(&refs, w, h, dark_slice, &cfg)?;
+                    let rep = serde_json::json!({
+                        "mode": "superres",
+                        "input_shape": [h, w],
+                        "output_shape": [out_h, out_w],
+                        "iso": frames[0].iso,
+                        "exposure_sec": frames[0].exposure_sec,
+                        "calibration": calib_stats,
+                        "stats": stats,
+                    });
+                    (FuseOutput::Rgb(rgb, out_w, out_h), rep)
                 }
                 "burst" | "static" => {
                     let refs: Vec<&[f32]> = frames.iter().map(|f| f.cfa.as_slice()).collect();
@@ -878,12 +916,17 @@ fn main() -> anyhow::Result<()> {
                         "stats": stats,
                         "metrics": metrics,
                     });
-                    (m, rep)
+                    (FuseOutput::Cfa(m), rep)
                 }
-                other => anyhow::bail!("unknown --mode {other} (expected burst, static, or bracket)"),
+                other => anyhow::bail!("unknown --mode {other} (expected burst, static, bracket, or superres)"),
             };
             if let Some(out_tiff) = &export_tiff {
-                bionz_raw::write_linear_rgb16_tiff(out_tiff, &merged, w, h, wb)?;
+                match &merged {
+                    FuseOutput::Cfa(cfa) => bionz_raw::write_linear_rgb16_tiff(out_tiff, cfa, w, h, wb)?,
+                    FuseOutput::Rgb(rgb, ow, oh) => {
+                        bionz_raw::write_linear_rgb16_tiff_from_rgb(out_tiff, rgb, *ow, *oh, wb)?
+                    }
+                }
             }
             let text = serde_json::to_string_pretty(&report)?;
             if let Some(out_json) = &report_json {
