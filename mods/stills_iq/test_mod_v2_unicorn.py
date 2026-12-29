@@ -376,7 +376,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         tick = [0]
         def on_sleep(uc_: Uc) -> None:
             tick[0] += 1
-            if tick[0] >= 5:  # 2 ticks -> step -1, 4 ticks -> step -2
+            if tick[0] >= 7:  # 3 ticks -> step -1, 6 ticks -> step -2
                 uc_.mem_write(bss_base + 8, struct.pack("<I", 0))
         sleep_hook.append(on_sleep)
         uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
@@ -395,6 +395,65 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(call(off_off), 0)
         eb_restored = struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0]
         self.assertEqual(eb_restored, 1)
+
+    def test_auto_ettr_blocks_opd_up_in_hcg_and_restores_immediately_on_cfg_off(self):
+        uc, code, on_off, _, cfg_off, call, _, _, clone_info, sleep_hook, _, _, _, _ = self._setup(max_w2=80000)
+        bss_base = CODE_BASE + len(code)
+        # DualGain=Auto (HCG since max_w2=80000 < 115684), Auto-ETTR=On (OPD) (cfg_ettr=3)
+        uc.mem_write(bss_base + 4, bytes([3]))
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 0))
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x0C, 4))[0], 1)  # cur_dg == HCG
+        tick = [0]
+        def on_sleep(uc_: Uc) -> None:
+            tick[0] += 1
+            if tick[0] >= 8:
+                uc_.mem_write(bss_base + 8, struct.pack("<I", 0))
+        sleep_hook.append(on_sleep)
+        uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(clone_info["fn"] | 1, STOP_ADDR)
+        # Must NOT have pushed EC upward while cur_dg == HCG!
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+
+        # Now pretend EC was shifted to +2 and switch Auto-ETTR -> Off via siq_cfg_changed()
+        sleep_hook.clear()
+        uc.mem_write(bss_base + 8, struct.pack("<I", 1))  # enabled = 1
+        uc.mem_write(bss_base + 4, bytes([0]))  # cfg_ettr = Off
+        uc.mem_write(bss_base + 5, struct.pack("<b", 0))  # orig_eb = 0
+        uc.mem_write(bss_base + 6, struct.pack("<b", 2))  # cur_eb = 2
+        uc.mem_write(bss_base + 7, bytes([1]))  # eb_saved = 1
+        uc.mem_write(bss_base + 0x5C, struct.pack("<I", 1))  # sp_trip = 1
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 2))
+        self.assertEqual(call(cfg_off), 0)
+        # Immediate restore inside siq_cfg_changed() (without waiting for worker tick)!
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x5C, 4))[0], 0)
+
+    def test_ydet_rejects_corrupt_oversized_total(self):
+        uc, code, on_off, _, _, call, _, _, clone_info, sleep_hook, _, _, _, _ = self._setup(max_w2=80000)
+        bss_base = CODE_BASE + len(code)
+        uc.mem_write(bss_base + 4, bytes([1]))  # Auto-ETTR = On (0.2% Sp)
+        # Corrupt Ydet bank: bin 31 = 5,000,000 (> SIQ_YDET_MAX_TOTAL = 1,000,000)
+        uc.mem_write(YDET_PAGE_PA + YDET_IDX_OFF, struct.pack("<I", 0))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 0))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + YDET_CLIP_BIN * 4, struct.pack("<I", 5000000))
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 0))
+        self.assertEqual(call(on_off), 0)
+        tick = [0]
+        def on_sleep(uc_: Uc) -> None:
+            tick[0] += 1
+            if tick[0] >= 5:
+                uc_.mem_write(bss_base + 8, struct.pack("<I", 0))
+        sleep_hook.append(on_sleep)
+        uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(clone_info["fn"] | 1, STOP_ADDR)
+        # Sanity guard rejected corrupt total -> no sp_trip, no EC change
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x5C, 4))[0], 0)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
 
     def test_fails_closed_on_foreign_imx_bytes(self):
         uc, _, on_off, _, _, call, _, _, clone_info, _, _, _, _, _ = self._setup(max_w2=40000)

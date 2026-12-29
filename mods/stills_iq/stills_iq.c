@@ -184,8 +184,9 @@
 #define SIQ_EB_MIN_STEP     (-9)        /* -3.0 EV */
 #define SIQ_EB_MAX_STEP     (6)         /* +2.0 EV */
 #define SIQ_ETTR_COOLDOWN   3u          /* 3 x 200 ms = 600 ms after DualGain switch */
-#define SIQ_ETTR_SLEW_TICKS 2u          /* max +-1/3 EV per 400 ms */
+#define SIQ_ETTR_SLEW_TICKS 3u          /* require 3 ticks (600 ms) consistent dir before +-1/3 EV */
 #define SIQ_ETTR_DEADBAND   3           /* +-0.3 EV deadband (1 step = 1/3 EV) */
+#define SIQ_YDET_MAX_TOTAL  1000000u    /* sanity bound (ILCE-7C sum == 50,274 px) */
 
 #define SIQ_CFG_ETTR_OFF    0u
 #define SIQ_CFG_ETTR_SP02   1u          /* 0.2% Ydet bin-31 specular guard */
@@ -692,7 +693,7 @@ static void siq_probe_osd_maps(volatile struct stills_iq_state *st) {
 }
 
 static uint8_t siq_glyph_row(char c, uint32_t row) {
-    static const uint8_t glyphs[24][8] = {
+    static const uint8_t glyphs[25][8] = {
         { '0', 0x0E,0x11,0x13,0x15,0x19,0x11,0x0E },
         { '1', 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E },
         { '2', 0x0E,0x11,0x01,0x06,0x08,0x10,0x1F },
@@ -709,6 +710,7 @@ static uint8_t siq_glyph_row(char c, uint32_t row) {
         { '!', 0x04,0x04,0x04,0x04,0x04,0x00,0x04 },
         { ' ', 0x00,0x00,0x00,0x00,0x00,0x00,0x00 },
         { 'C', 0x0E,0x11,0x10,0x10,0x10,0x11,0x0E },
+        { 'E', 0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F },
         { 'G', 0x0E,0x11,0x10,0x17,0x11,0x11,0x0F },
         { 'H', 0x11,0x11,0x11,0x1F,0x11,0x11,0x11 },
         { 'I', 0x0E,0x04,0x04,0x04,0x04,0x04,0x0E },
@@ -719,7 +721,7 @@ static uint8_t siq_glyph_row(char c, uint32_t row) {
         { 'T', 0x1F,0x04,0x04,0x04,0x04,0x04,0x04 },
     };
     if (row >= 7u) return 0u;
-    for (uint32_t i = 0u; i < 24u; i++) {
+    for (uint32_t i = 0u; i < 25u; i++) {
         if (glyphs[i][0] == (uint8_t)c) return glyphs[i][1u + row];
     }
     return 0u;
@@ -802,7 +804,14 @@ static void siq_hud_render(volatile struct stills_iq_state *st, int show) {
         *p++ = (v >= 5u) ? '5' : '0';
         *p++ = ' ';
     }
-    if (dg == SIQ_M_HCG) p = put_str(p, "HCG");
+    if (st->cfg_ettr != SIQ_CFG_ETTR_OFF && st->cur_eb != 0) {
+        int32_t eb = (int32_t)st->cur_eb;
+        *p++ = 'E';
+        *p++ = (eb >= 0) ? '+' : '-';
+        uint32_t ab = (uint32_t)((eb >= 0) ? eb : -eb);
+        if (ab > 9u) ab = 9u;
+        *p++ = (char)('0' + ab);
+    } else if (dg == SIQ_M_HCG) p = put_str(p, "HCG");
     else if (dg == SIQ_M_LCG) p = put_str(p, "LCG");
     else p = put_str(p, "STK");
     *p = '\0';
@@ -821,6 +830,8 @@ static void siq_hud_render(volatile struct stills_iq_state *st, int show) {
     if (va_b) siq_hud_draw_fb((volatile uint16_t *)(uintptr_t)va_b, text, len, bg, br, fg);
     st->hud_drawn = 1u;
 }
+
+static int siq_restore_eb_stock(volatile struct stills_iq_state *st);
 
 static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag) {
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
@@ -851,12 +862,17 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag) {
 
     int sd_rc = siq_sd_apply(st, st->cfg_detail);
     st->last_sd_rc = (uint32_t)sd_rc;
+    int eb_rc = 0;
+    if (st->cfg_ettr == SIQ_CFG_ETTR_OFF) {
+        eb_rc = siq_restore_eb_stock(st);
+        if (eb_rc != 0 && st->last_err == 0u) st->last_err = (uint32_t)eb_rc;
+    }
     if (werr == 0 && sd_rc == 0) {
         if (!st->osd_a && !st->osd_b) siq_probe_osd_maps(st);
         siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
     }
-    siq_log(tag, max_w2, (uint32_t)ev10, want_dg, 0u, (uint32_t)sd_rc, (uint32_t)werr);
-    return (werr || sd_rc) ? -1 : 0;
+    siq_log(tag, max_w2, (uint32_t)ev10, want_dg, 0u, (uint32_t)sd_rc, (uint32_t)(werr ? werr : eb_rc));
+    return (werr || sd_rc || eb_rc) ? -1 : 0;
 }
 
 static int siq_read_ydet_mapped(volatile uint8_t *p_ydet, uint32_t *out_total, uint32_t *out_clip) {
@@ -882,32 +898,35 @@ static int siq_read_ydet_mapped(volatile uint8_t *p_ydet, uint32_t *out_total, u
 }
 
 static uint32_t siq_ydet_specular_trip(uint8_t cfg_ettr, uint32_t total, uint32_t clip) {
-    if (total == 0u) return 0u;
+    if (total == 0u || total > SIQ_YDET_MAX_TOTAL || clip > total) return 0u;
     if (cfg_ettr == SIQ_CFG_ETTR_SP02) {
-        return (clip * 1000u > total * 2u) ? 1u : 0u;
+        return ((uint64_t)clip * 1000u > (uint64_t)total * 2u) ? 1u : 0u;
     }
     if (cfg_ettr == SIQ_CFG_ETTR_SP05) {
-        return (clip * 1000u > total * 5u) ? 1u : 0u;
+        return ((uint64_t)clip * 1000u > (uint64_t)total * 5u) ? 1u : 0u;
     }
     return 0u;
 }
 
-static void siq_restore_eb_stock(volatile struct stills_iq_state *st) {
-    if (!st->eb_saved) return;
-    long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
-    if (fd >= 0) {
-        long m_eb = siq_sc6(SIQ_SYS_MMAP2, 0, 4096, SIQ_PROT_RW, SIQ_MAP_SHARED, fd, (long)(SIQ_EB_PAGE_PA >> 12));
-        if (!(m_eb < 0 && m_eb >= -4095)) {
-            volatile uint8_t *p_eb = (volatile uint8_t *)(uintptr_t)m_eb;
-            *(volatile int8_t *)(p_eb + SIQ_EB_VAL_OFF) = st->orig_eb;
-            __asm__ volatile("dsb sy" ::: "memory");
-            (void)siq_sc3(SIQ_SYS_MUNMAP, m_eb, 4096, 0);
-        }
-        (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
-    }
-    st->cur_eb = st->orig_eb;
+static int siq_restore_eb_stock(volatile struct stills_iq_state *st) {
     st->sp_trip = 0u;
+    st->ettr_ticks = 0u;
+    if (!st->eb_saved) return 0;
+    long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
+    if (fd < 0) return 11;
+    long m_eb = siq_sc6(SIQ_SYS_MMAP2, 0, 4096, SIQ_PROT_RW, SIQ_MAP_SHARED, fd, (long)(SIQ_EB_PAGE_PA >> 12));
+    if (m_eb < 0 && m_eb >= -4095) {
+        (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+        return 12;
+    }
+    volatile uint8_t *p_eb = (volatile uint8_t *)(uintptr_t)m_eb;
+    *(volatile int8_t *)(p_eb + SIQ_EB_VAL_OFF) = st->orig_eb;
+    __asm__ volatile("dsb sy" ::: "memory");
+    (void)siq_sc3(SIQ_SYS_MUNMAP, m_eb, 4096, 0);
+    (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+    st->cur_eb = st->orig_eb;
     st->eb_saved = 0u;
+    return 0;
 }
 
 static void siq_auto_ettr_step(volatile struct stills_iq_state *st,
@@ -922,6 +941,7 @@ static void siq_auto_ettr_step(volatile struct stills_iq_state *st,
             st->eb_saved = 0u;
         }
         st->sp_trip = 0u;
+        st->ettr_ticks = 0u;
         return;
     }
     if (!st->eb_saved) {
@@ -933,20 +953,30 @@ static void siq_auto_ettr_step(volatile struct stills_iq_state *st,
     st->sp_trip = sp_trip;
     if (st->ettr_cool > 0u) {
         st->ettr_cool--;
+        st->ettr_ticks = 0u;
+        return;
+    }
+    /* Compute desired direction:
+     *   - Specular guard (Ydet bin 31) always pulls down regardless of DualGain mode.
+     *   - OPD ev10 steps are only safe when cur_dg == STOCK because HCG/LCG shift
+     *     live OPD by ~5.3x-5.9x (E2600046/E2600050), which would otherwise push EC
+     *     upward artificially after HCG->LCG transitions. */
+    int32_t dir = 0;
+    if (sp_trip) {
+        dir = -1;
+    } else if (st->cur_dg == SIQ_M_STOCK) {
+        if (ev10 < -SIQ_ETTR_DEADBAND) dir = -1;
+        else if (ev10 > SIQ_ETTR_DEADBAND) dir = 1;
+    }
+    if (dir == 0) {
+        st->ettr_ticks = 0u;
         return;
     }
     st->ettr_ticks++;
     if (st->ettr_ticks < SIQ_ETTR_SLEW_TICKS) return;
     st->ettr_ticks = 0u;
 
-    int32_t next_eb = (int32_t)st->cur_eb;
-    if (sp_trip || ev10 < -SIQ_ETTR_DEADBAND) {
-        next_eb -= 1;
-    } else if (ev10 > SIQ_ETTR_DEADBAND) {
-        next_eb += 1;
-    } else {
-        return;
-    }
+    int32_t next_eb = (int32_t)st->cur_eb + dir;
     if (next_eb < SIQ_EB_MIN_STEP) next_eb = SIQ_EB_MIN_STEP;
     if (next_eb > SIQ_EB_MAX_STEP) next_eb = SIQ_EB_MAX_STEP;
     if (next_eb != (int32_t)st->cur_eb) {
@@ -1042,6 +1072,8 @@ static void siq_worker_thread(uint32_t my_gen) {
             }
 
             siq_auto_ettr_step(st, p_eb, ev10, sp_trip);
+        } else if (st->cfg_ettr == SIQ_CFG_ETTR_OFF && st->eb_saved) {
+            siq_auto_ettr_step(st, p_eb, 0, 0u);
         }
 
         /* Rescan /proc/self/maps every tick when HUD is enabled to eliminate stale /dev/stream VMAs. */
@@ -1183,9 +1215,13 @@ int siq_off(void) {
     siq_stop_worker(st);
     int locked = siq_lock(st);
     siq_hud_render(st, 0);
-    siq_restore_eb_stock(st);
+    int eb_rc = siq_restore_eb_stock(st);
     siq_restore_imx_stock(st);
     int werr = (int)st->last_err;
+    if (werr == 0 && eb_rc != 0) {
+        werr = eb_rc;
+        st->last_err = (uint32_t)eb_rc;
+    }
     int sd_rc = siq_sd_detach(st);
     if (locked) siq_unlock(st);
     siq_log("siq_off", st->last_max_w2, (uint32_t)st->last_ev10, 0u, st->sw_count, (uint32_t)sd_rc, (uint32_t)werr);
