@@ -210,7 +210,7 @@ class FocusZoomHarness:
 
     def set_cfg(self, idx: int, val: int):
         self.m.mem_write(self.bss + 4 + idx, bytes([val]))
-        self.call(self.base + self.syms["fz_cfg"], idx)
+        self.call(self.base + self.syms["fz_cfg"], 2)
 
     def ev(self, event_id: int) -> int:
         assert self.ev_subs, "not subscribed to ev"

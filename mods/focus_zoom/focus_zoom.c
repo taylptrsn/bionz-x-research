@@ -422,14 +422,15 @@ static int fz_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, voi
 }
 
 __attribute__((visibility("default")))
-void fz_cfg(int idx) {
+void fz_cfg(int reason) {
+    (void)reason; /* core.c always passes 2 (not sub_idx) */
     FocusZoomState *st = fz_bss();
-    if (idx == 0 && st->cfg[0] >= 3u) {
+    if (st->cfg[0] >= 3u) {
         fz_reset_state(st);
     }
-    if (idx >= 0 && idx < 8) {
-        fz_log("fz_cfg", ((uint32_t)idx << 8) | st->cfg[idx]);
-    }
+    fz_log("fz_cfg",
+           ((uint32_t)st->cfg[0] << 24) | ((uint32_t)st->cfg[1] << 16) |
+               ((uint32_t)st->cfg[2] << 8) | st->cfg[3]);
 }
 
 __attribute__((visibility("default")))

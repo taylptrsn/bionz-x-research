@@ -296,7 +296,7 @@ class TestCameraQoLUnicorn(unittest.TestCase):
         # 4. IsoMinSS: untouched when cfg[4]=0; live 1/25600 s when cfg[4]=5
         self.assertEqual(struct.unpack_from("<III", h.ae_page, PA_AE & 0xFFF), (2, 500, 0xCAFE0001))
         h.mu.mem_write(h.bss + 4, bytes([5]))
-        h.call(MOD_BASE + (h.syms["qol_cfg_changed"] & ~1), 4)
+        h.call(MOD_BASE + (h.syms["qol_cfg_changed"] & ~1), 2)
         self.assertEqual(struct.unpack_from("<III", h.ae_page, PA_AE & 0xFFF), (0, 25600, 0xCAFE0001))
         self.assertEqual(struct.unpack_from("<III", h.liro_page, PA_LIRO & 0xFFF), (0, 25600, 0xFACE0001))
         # 5. SilentShutterUnlock: DefInh bit cleared, strobe gate patched, ExcMgr bypassed

@@ -537,6 +537,7 @@ static void lb_apply(volatile struct camera_qol_state *st, int restore) {
         st->lb_patched = 1u;
     }
     uint16_t want = (st->cfg[2] == 0u) ? 0x2b0fu : (st->cfg[2] == 1u ? 0x2b17u : 0x2b07u);
+    if (want == st->lb_cur_half) return;
     lb_write_half(addr, want);
     st->lb_cur_half = want;
 }
@@ -546,7 +547,7 @@ static void lcd60_apply(volatile struct camera_qol_state *st, int enable) {
     MlBusApi *bus = (MlBusApi *)(uintptr_t)st->bus_api_va;
     if (!bus || bus->version < 3u || !(bus->caps & MLV2_BUS_CAP_BKUP_OVR)) return;
     if (enable && st->cfg[3] == 0u) {
-        if (bus->bkup_ovr_set) {
+        if (!st->lcd60_active && bus->bkup_ovr_set) {
             uint8_t v = 0x01u;
             if (bus->bkup_ovr_set(st->self_base, BK4_LCD_EE_FPS, &v, 1u, 0u) >= 0) {
                 st->lcd60_active = 1u;
@@ -792,23 +793,21 @@ int qol_on(void) {
 }
 
 __attribute__((visibility("default")))
-int qol_cfg_changed(int idx) {
+int qol_cfg_changed(int reason) {
+    (void)reason; /* core.c always passes 2 (not sub_idx); reconcile all subsystems idempotently */
     volatile struct camera_qol_state *st = QOL_STATE;
     pf_resolve(st);
     if (!st->enabled) return 0;
-    if (idx == 0 || idx == 1) {
-        pf_apply_ws(st, 0);
-        pf_apply_got(st, (st->cfg[0] != 3u && st->cfg[1] == 0u));
-    } else if (idx == 2) {
-        lb_apply(st, 0);
-    } else if (idx == 3) {
-        lcd60_apply(st, 1);
-    } else if (idx == 4) {
-        ms_apply(st, 0);
-    } else if (idx == 5) {
-        su_apply(st, 1);
-    }
-    q_log("qol_cfg", (uint32_t)idx, st->cfg[idx & 7]);
+    pf_apply_ws(st, 0);
+    pf_apply_got(st, (st->cfg[0] != 3u && st->cfg[1] == 0u));
+    lb_apply(st, 0);
+    lcd60_apply(st, 1);
+    ms_apply(st, 0);
+    su_apply(st, 1);
+    q_log("qol_cfg",
+          ((uint32_t)st->cfg[0] << 24) | ((uint32_t)st->cfg[1] << 16) |
+              ((uint32_t)st->cfg[2] << 8) | st->cfg[3],
+          ((uint32_t)st->cfg[4] << 8) | st->cfg[5]);
     return 0;
 }
 
