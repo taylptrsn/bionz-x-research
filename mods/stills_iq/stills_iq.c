@@ -156,11 +156,23 @@
 #define SIQ_LOG_PATH        "/tmp_bt/mods/stills_iq.log"
 #define SIQ_DEVMEM_PATH     "/dev/mem"
 
+/* ---- Verified ILCE-7C FW 2.03 /dev/stream RGBA4444 OSD (same as EShutterSpeed) ---- */
+#define SIQ_OSD_A_PA        0x22AB2000u
+#define SIQ_OSD_B_PA        0x22B48000u
+#define SIQ_OSD_W           640u
+#define SIQ_OSD_H           480u
+#define SIQ_OSD_MIN_BYTES   (SIQ_OSD_W * SIQ_OSD_H * 2u)
+#define SIQ_HUD_X           472u
+#define SIQ_HUD_Y           10u
+#define SIQ_HUD_W           156u
+#define SIQ_HUD_H           26u
+#define SIQ_HUD_RESCAN_TICKS 25u        /* 25 x 200 ms = 5 s */
+
 struct stills_iq_state {
     uint8_t  cfg_dg;        /* +0x00: item 0 */
     uint8_t  cfg_margin;    /* +0x01: item 1 */
     uint8_t  cfg_detail;    /* +0x02: item 2 */
-    uint8_t  pad;
+    uint8_t  cfg_hud;       /* +0x03: item 3 (0=On, 1=Off) */
     uint32_t enabled;       /* +0x04 */
     uint32_t cur_dg;        /* +0x08: 0=stock, 1=HCG, 2=LCG */
     uint32_t sd_mounted;    /* +0x0c */
@@ -175,9 +187,13 @@ struct stills_iq_state {
     uint32_t pend_dg;       /* +0x30 */
     uint32_t pend_cnt;      /* +0x34 */
     uint32_t sw_count;      /* +0x38 */
+    uint32_t osd_a;         /* +0x3c */
+    uint32_t osd_b;         /* +0x40 */
+    uint32_t hud_drawn;     /* +0x44 */
+    uint32_t hud_scan_ticks;/* +0x48 */
 };
 
-_Static_assert(sizeof(struct stills_iq_state) == 60u, "state size must match --bss 60");
+_Static_assert(sizeof(struct stills_iq_state) == 76u, "state size must match --bss 76");
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define SIQ_ST ((volatile struct stills_iq_state *)__smod_bss)
@@ -539,6 +555,190 @@ static int siq_sd_apply(volatile struct stills_iq_state *st, uint8_t cfg_sd) {
     return (int)mnt;
 }
 
+static uint32_t siq_parse_hex(const char *s, int *consumed) {
+    uint32_t v = 0u;
+    int n = 0;
+    for (;;) {
+        char c = s[n];
+        uint32_t d;
+        if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+        n++;
+    }
+    *consumed = n;
+    return v;
+}
+
+static void siq_probe_osd_maps(volatile struct stills_iq_state *st) {
+    st->osd_a = 0u;
+    st->osd_b = 0u;
+    long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)"/proc/self/maps", SIQ_O_RDONLY, 0);
+    if (fd < 0) return;
+
+    char rbuf[512];
+    char line[192];
+    int llen = 0;
+    for (;;) {
+        long r = siq_sc3(SIQ_SYS_READ, fd, (long)(uintptr_t)rbuf, (long)sizeof(rbuf));
+        if (r <= 0) break;
+        for (long i = 0; i < r; i++) {
+            char ch = rbuf[i];
+            if (ch != '\n') {
+                if (llen < (int)sizeof(line) - 1) line[llen++] = ch;
+                continue;
+            }
+            line[llen] = '\0';
+            llen = 0;
+            int n1 = 0, n2 = 0, n3 = 0;
+            uint32_t lo = siq_parse_hex(line, &n1);
+            if (n1 <= 0 || line[n1] != '-') continue;
+            uint32_t hi = siq_parse_hex(line + n1 + 1, &n2);
+            if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
+            int p = n1 + 1 + n2;
+            while (line[p] == ' ') p++;
+            int perm_w = (line[p] && line[p + 1] == 'w') ? 1 : 0;
+            while (line[p] && line[p] != ' ') p++;
+            while (line[p] == ' ') p++;
+            uint32_t pgoff = siq_parse_hex(line + p, &n3);
+            if (n3 <= 0 || !perm_w || lo < 0x01000000u || lo >= 0xF0000000u || hi <= lo) continue;
+            if ((hi - lo) < SIQ_OSD_MIN_BYTES) continue;
+            if (pgoff == SIQ_OSD_A_PA) st->osd_a = lo;
+            else if (pgoff == SIQ_OSD_B_PA) st->osd_b = lo;
+        }
+    }
+    (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+}
+
+static uint8_t siq_glyph_row(char c, uint32_t row) {
+    static const uint8_t glyphs[23][8] = {
+        { '0', 0x0E,0x11,0x13,0x15,0x19,0x11,0x0E },
+        { '1', 0x04,0x0C,0x04,0x04,0x04,0x04,0x0E },
+        { '2', 0x0E,0x11,0x01,0x06,0x08,0x10,0x1F },
+        { '3', 0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E },
+        { '4', 0x02,0x06,0x0A,0x12,0x1F,0x02,0x02 },
+        { '5', 0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E },
+        { '6', 0x06,0x08,0x10,0x1E,0x11,0x11,0x0E },
+        { '7', 0x1F,0x01,0x02,0x04,0x08,0x08,0x08 },
+        { '8', 0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E },
+        { '9', 0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C },
+        { '+', 0x00,0x04,0x04,0x1F,0x04,0x04,0x00 },
+        { '-', 0x00,0x00,0x00,0x1F,0x00,0x00,0x00 },
+        { '.', 0x00,0x00,0x00,0x00,0x00,0x0C,0x0C },
+        { ' ', 0x00,0x00,0x00,0x00,0x00,0x00,0x00 },
+        { 'C', 0x0E,0x11,0x10,0x10,0x10,0x11,0x0E },
+        { 'G', 0x0E,0x11,0x10,0x17,0x11,0x11,0x0F },
+        { 'H', 0x11,0x11,0x11,0x1F,0x11,0x11,0x11 },
+        { 'I', 0x0E,0x04,0x04,0x04,0x04,0x04,0x0E },
+        { 'K', 0x11,0x12,0x14,0x18,0x14,0x12,0x11 },
+        { 'L', 0x10,0x10,0x10,0x10,0x10,0x10,0x1F },
+        { 'P', 0x1E,0x11,0x11,0x1E,0x10,0x10,0x10 },
+        { 'S', 0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E },
+        { 'T', 0x1F,0x04,0x04,0x04,0x04,0x04,0x04 },
+    };
+    if (row >= 7u) return 0u;
+    for (uint32_t i = 0u; i < 23u; i++) {
+        if (glyphs[i][0] == (uint8_t)c) return glyphs[i][1u + row];
+    }
+    return 0u;
+}
+
+static void siq_hud_fill(volatile uint16_t *fb, uint16_t col) {
+    for (uint32_t y = SIQ_HUD_Y; y < SIQ_HUD_Y + SIQ_HUD_H; y++) {
+        volatile uint16_t *row = fb + y * SIQ_OSD_W;
+        for (uint32_t x = SIQ_HUD_X; x < SIQ_HUD_X + SIQ_HUD_W; x++) {
+            row[x] = col;
+        }
+    }
+}
+
+static void siq_hud_draw_fb(volatile uint16_t *fb, const char *text, uint32_t len,
+                            uint16_t bg, uint16_t br, uint16_t fg) {
+    for (uint32_t ry = 0u; ry < SIQ_HUD_H; ry++) {
+        volatile uint16_t *row = fb + (SIQ_HUD_Y + ry) * SIQ_OSD_W + SIQ_HUD_X;
+        int is_border_y = (ry == 0u || ry == SIQ_HUD_H - 1u);
+        for (uint32_t rx = 0u; rx < SIQ_HUD_W; rx++) {
+            int is_border = is_border_y || (rx == 0u || rx == SIQ_HUD_W - 1u);
+            row[rx] = is_border ? br : bg;
+        }
+    }
+    /* 2x scaled 5x7 glyphs: 10 px wide, 2 px gap => 12 px/char, 14 px tall */
+    uint32_t total_w = (len > 0u) ? (len * 12u - 2u) : 0u;
+    uint32_t x0 = (total_w < SIQ_HUD_W) ? ((SIQ_HUD_W - total_w) >> 1) : 2u;
+    uint32_t y0 = (SIQ_HUD_H - 14u) >> 1;
+    for (uint32_t ci = 0u; ci < len; ci++) {
+        char ch = text[ci];
+        uint32_t cx = SIQ_HUD_X + x0 + ci * 12u;
+        for (uint32_t gr = 0u; gr < 7u; gr++) {
+            uint8_t bits = siq_glyph_row(ch, gr);
+            if (!bits) continue;
+            volatile uint16_t *r0 = fb + (SIQ_HUD_Y + y0 + gr * 2u) * SIQ_OSD_W + cx;
+            volatile uint16_t *r1 = r0 + SIQ_OSD_W;
+            for (uint32_t gc = 0u; gc < 5u; gc++) {
+                if (bits & (uint8_t)(0x10u >> gc)) {
+                    uint32_t px = gc * 2u;
+                    r0[px] = fg; r0[px + 1u] = fg;
+                    r1[px] = fg; r1[px + 1u] = fg;
+                }
+            }
+        }
+    }
+}
+
+static void siq_hud_render(volatile struct stills_iq_state *st, int show) {
+    uint32_t va_a = st->osd_a;
+    uint32_t va_b = st->osd_b;
+    if (!show) {
+        if (st->hud_drawn) {
+            if (va_a) siq_hud_fill((volatile uint16_t *)(uintptr_t)va_a, 0x0000u);
+            if (va_b) siq_hud_fill((volatile uint16_t *)(uintptr_t)va_b, 0x0000u);
+            st->hud_drawn = 0u;
+        }
+        return;
+    }
+    if (!va_a && !va_b) return;
+
+    int32_t ev10 = st->last_ev10;
+    uint32_t dg = st->cur_dg;
+    char text[12];
+    char *p = text;
+    if (ev10 < 0) {
+        p = put_str(p, "CLIP ");
+    } else {
+        uint32_t v = (uint32_t)ev10;
+        uint32_t whole = 0u;
+        while (v >= 10u && whole < 9u) {
+            v -= 10u;
+            whole++;
+        }
+        *p++ = '+';
+        *p++ = (char)('0' + whole);
+        *p++ = '.';
+        *p++ = (v >= 5u) ? '5' : '0';
+        *p++ = ' ';
+    }
+    if (dg == SIQ_M_HCG) p = put_str(p, "HCG");
+    else if (dg == SIQ_M_LCG) p = put_str(p, "LCG");
+    else p = put_str(p, "STK");
+    *p = '\0';
+    uint32_t len = (uint32_t)(p - text);
+
+    uint16_t bg, br;
+    uint16_t fg = 0xFFFFu;
+    if (ev10 < 0) {
+        bg = 0x811Fu; br = 0xF33Fu;   /* red clip warning */
+    } else if (ev10 < 10) {
+        bg = 0x640Fu; br = 0xFC0Fu;   /* amber approaching margin */
+    } else {
+        bg = 0x142Fu; br = 0x4F6Fu;   /* green safe headroom */
+    }
+    if (va_a) siq_hud_draw_fb((volatile uint16_t *)(uintptr_t)va_a, text, len, bg, br, fg);
+    if (va_b) siq_hud_draw_fb((volatile uint16_t *)(uintptr_t)va_b, text, len, bg, br, fg);
+    st->hud_drawn = 1u;
+}
+
 static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag) {
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
     if (fd < 0) {
@@ -568,6 +768,10 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag) {
 
     int sd_rc = siq_sd_apply(st, st->cfg_detail);
     st->last_sd_rc = (uint32_t)sd_rc;
+    if (werr == 0 && sd_rc == 0) {
+        if (!st->osd_a && !st->osd_b) siq_probe_osd_maps(st);
+        siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
+    }
     siq_log(tag, max_w2, (uint32_t)ev10, want_dg, 0u, (uint32_t)sd_rc, (uint32_t)werr);
     return (werr || sd_rc) ? -1 : 0;
 }
@@ -628,6 +832,12 @@ static void siq_worker_thread(uint32_t my_gen) {
             st->pend_dg = 0u;
             st->pend_cnt = 0u;
         }
+
+        if (++st->hud_scan_ticks >= SIQ_HUD_RESCAN_TICKS || (!st->osd_a && !st->osd_b)) {
+            st->hud_scan_ticks = 0u;
+            siq_probe_osd_maps(st);
+        }
+        siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
     }
 
     (void)siq_sc3(SIQ_SYS_MUNMAP, m_imx, 4096, 0);
@@ -699,6 +909,8 @@ int siq_on(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
     st->enabled = 1u;
     st->sw_count = 0u;
+    st->hud_scan_ticks = 0u;
+    siq_probe_osd_maps(st);
     int rc = siq_evaluate(st, "siq_on ");
     if (rc == 0) {
         siq_start_worker(st);
@@ -720,6 +932,7 @@ int siq_off(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
     st->enabled = 0u;
     siq_stop_worker(st);
+    siq_hud_render(st, 0);
     int werr = 0;
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
     if (fd < 0) {

@@ -66,6 +66,7 @@ records = [
   "E2600045",
   "E2600046",
   "E2600047",
+  "E2600048",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1293,3 +1294,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Audited ILCE-7C FW 2.03 ETTR calibration with a 10-frame hands-free Silent .ARW saturation ramp (taylptrsn; ILCE-6400/other bodies untested; PA 0x044B641C==1; DSC02521..27.ARW + DSC01496..98.ARW). Proved true hard-clip 9x11 AE OPD ceiling is w2_max=462,735 / w1_max=65,520 (DSC01496.ARW 55.80% clipped, 1.98x higher than E2600044's 233,408 placeholder), w2/w1=9.416-9.417 constant, r(w2,Y)=0.962-0.970, w0 uncorrelated, and clean 1/8000 s dark floor (w2 min=0, mean=121.82). Observed Force HCG/LCG shifts OPD/RAW scale ~5x higher than Stock and 9x11 averaging clips small highlights (0.02% at 1/100 s, w2=124,815). Recalibrated mods/stills_iq/StillsIQ.mod v2.1 (3,876 B, code_bytes=3,384, bss=60, flags=0x20 AUTO_ON=0, sha256 30cc5e5f..., Unicorn 4/4 PASS) to SIQ_CEIL_00_EV=462735, M05=327203, M10=231368, HCG<115684, LCG>231368, return<32000; live 5 Hz sweep verified zero oscillation (sw_count=2, err=0, clean 3-site stock restore)."
 evidence = ["E2600047"]
+
+[[claim]]
+id = "C2600048"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Added live 5 Hz on-screen ETTR + Gain HUD pill (Option 1A, submenu item 3 ETTR HUD: On|Off) to mods/stills_iq/StillsIQ.mod v2.2 (taylptrsn; ILCE-7C FW 2.03 only; 5,492 B, code_bytes=4,864, bss=76, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 7773c855..., Unicorn 5/5 PASS). Draws compact color-coded RGBA4444 pill (+X.Y HCG/LCG/STK or CLIP) strictly inside (472, 10, 156, 26) on /dev/stream 0x22AB2000/0x22B48000 with 5 s /proc/self/maps rescan. Live shot --buf pixel diff verified 0->4,056 opaque px (changed_in=4,056, changed_out=0, bbox=[472,10,627,35]) -> 0 on ETTR HUD=Off -> 0 on StillsIQ OFF (pid=162, plu0_errs=0, cmd_drops=0, err=0)."
+evidence = ["E2600048"]

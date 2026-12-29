@@ -7,13 +7,14 @@ Author / contributor: `taylptrsn`
 
 Fail-closed `SMOD v2` (`SMNU`, no `RLC1`, `ALIGN(8)`, `AUTO_ON=0`, zero embedded table) performing a **single 4 KiB `/dev/mem` `mmap` of `PA 0x037b1000`**, a **single `dsb sy`**, and **one clean `OFF` restore** across the 3 verified `IMX410` `Mconv` sites plus optional `MNT_DETACH` on `/usr/sabin/dcv_psf_table_still.bin`.
 
-## Submenu (`SMNU`, 3 Verified Items)
+## Submenu (`SMNU`, 4 Verified Items)
 
 | # | Item | Options | Target / Calibration |
 | :-: | :--- | :--- | :--- |
 | **0** | `DualGain` | `Auto (OPD)` \| `Stock` \| `Force HCG` \| `Force LCG` | `PA 0x037b12b6`, `0x037b1d60`, `0x037b1e46` (pixel-verified `E2600037`; live 5 Hz OPD watcher with 3-tick `600 ms` debounce + gain-compensated hysteresis: `> 231,368` → LCG, `< 32,000` from LCG / `< 115,684` from Stock → HCG) |
 | **1** | `ETTR Margin` | `-0.5 EV` \| `-1.0 EV` \| `0.0 EV` | `9×11` linear AE OPD ring (`PA 0x0447cb38` + `0x04494e04`/`0x04495668`), VD-atomic double-read, `√2 = 1.4140625×`. **Physically calibrated against hard-clipped ARW2 (`DSC01496.ARW`, `55.80%` clipped): `w2_max = 462,735`, `w1_max = 65,520`, `w2/w1 = 9.416`** (`E2600047`). |
 | **2** | `Still Detail` | `Stock` \| `Natural 75%` \| `Soft 50%` \| `Subtle 87.5%` | `MS_BIND` `/usr/sabin/dcv_psf_table_still.bin` (`57,848 B`, `IMX157`, `5×4`, `11×7`, stride `1600`, stock FNV `0x550a9864`, `E2600042`). |
+| **3** | `ETTR HUD` | `On` \| `Off` | Live 5 Hz top-right RGBA4444 OSD pill (`(472, 10, 156, 26)` on `/dev/stream` `0x22AB2000`/`0x22B48000`) showing headroom vs `ETTR Margin` + active gain (`+X.Y HCG`/`LCG`/`STK` or `CLIP`), color-coded green/amber/red; erases cleanly on `Off`/`OFF` (`E2600048`). |
 
 > **`Readout` (`ADnum`, `PA 0x037b1e4e`) intentionally pruned:** Silent-shutter `cRAW` A/B (`E2600044`: `DSC04242`/`43`/`44`) showed identical `mod 4` LSB distribution (`[~54.3%, 0%, ~45.7%, 0%]`) and noise floor across `Stock`, `Force 1H2H`, and `Force 1H1H`.
 
@@ -21,9 +22,9 @@ Diagnostics log: `/tmp_bt/mods/stills_iq.log`.
 
 ## Artifact
 
-- File: `mods/stills_iq/StillsIQ.mod` (`3,876 B`, `code_bytes=3,384`, `bss=60`, `flags=0x20`)
+- File: `mods/stills_iq/StillsIQ.mod` (`5,492 B`, `code_bytes=4,864`, `bss=76`, `flags=0x20`)
 - SD filename: `STILLSIQ.MOD`
-- SHA-256: `30cc5e5ffb6fd377600138fd7e316971da6ff76f07f35a970e4ca76afb0f1211`
+- SHA-256: `7773c8551ab9e5d36bba563b4c8d6c0201c6d42f2d86848b54644b9a0dd77ded`
 
 ## Build & Offline Verification
 
