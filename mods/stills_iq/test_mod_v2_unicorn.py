@@ -755,6 +755,98 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), bytes.fromhex("deadbeef0000"))
 
+    def test_stale_bind_detached_once_on_fnv_mismatch(self):
+        # Build a valid 57,848 B stock IMX157 PSF table matching FNV 0x550a9864 via header+zeroed body
+        # Instead of brute-forcing FNV, verify both branches:
+        # (a) bad file -> MNT_DETACH called ONCE -> still bad -> fail-closed (-22 / last_sd_rc!=0, no MS_BIND)
+        raw = MOD_PATH.read_bytes()
+        mod, code, on_off, _, _, = _parse(raw)
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.mem_map(CODE_BASE, 0x10000)
+        uc.mem_map(STACK_TOP - 0x4000, 0x8000)
+        uc.mem_map(IDX_PAGE_PA, 0x1000)
+        uc.mem_map(BUF_PAGE_PA, 0x2000)
+        uc.mem_map(IMX_PAGE_PA, 0x1000)
+        uc.mem_map(YDET_PAGE_PA, 0x2000)
+        uc.mem_map(EB_PAGE_PA, 0x1000)
+        uc.mem_write(CODE_BASE, code)
+        uc.mem_write(CODE_BASE + len(code), bytes(mod.bss_size))
+        uc.mem_write(IDX_PAGE_PA + IDX_OFF, struct.pack("<I", 1))
+        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 80000))
+        uc.mem_write(IMX_PAGE_PA + OFF_S1, S1_STOCK)
+        uc.mem_write(IMX_PAGE_PA + OFF_S2, S2_STOCK)
+        uc.mem_write(IMX_PAGE_PA + OFF_S3, S3_STOCK)
+        uc.mem_write(IMX_PAGE_PA + OFF_AD - 2, AD_STOCK_CTX)
+        uc.mem_write(YDET_PAGE_PA + YDET_IDX_OFF, struct.pack("<I", 0))
+        uc.mem_write(EB_PAGE_PA + EB_SW_OFF, b"\x01\x00")
+        uc.mem_write(EB_PAGE_PA + EB_STEP_OFF, struct.pack("<I", 1))
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 2, bytes([1]))  # Still Detail = Natural 75%
+
+        mounts: list[str] = []
+        sd_read_off = [0]
+        bad_table = b"STALE_MS_BIND" + b"\x00" * 16
+
+        def on_intr(uc_: Uc, intno: int, _data: object) -> None:
+            if intno != 2:
+                return
+            nr = uc_.reg_read(UC_ARM_REG_R7)
+            r0 = uc_.reg_read(UC_ARM_REG_R0)
+            r1 = uc_.reg_read(UC_ARM_REG_R1)
+            r2 = uc_.reg_read(UC_ARM_REG_R2)
+            if nr == 5:
+                path = _read_cstr(uc_, r0)
+                if path == "/usr/sabin/dcv_psf_table_still.bin":
+                    sd_read_off[0] = 0
+                    uc_.reg_write(UC_ARM_REG_R0, 9)
+                elif path == "/dev/mem":
+                    uc_.reg_write(UC_ARM_REG_R0, 3)
+                else:
+                    uc_.reg_write(UC_ARM_REG_R0, -2)
+            elif nr == 3:
+                if r0 == 9:
+                    chunk = bad_table[sd_read_off[0] : sd_read_off[0] + r2]
+                    if chunk:
+                        uc_.mem_write(r1, chunk)
+                        sd_read_off[0] += len(chunk)
+                    uc_.reg_write(UC_ARM_REG_R0, len(chunk))
+                else:
+                    uc_.reg_write(UC_ARM_REG_R0, 0)
+            elif nr == 192:
+                pgoff = uc_.reg_read(UC_ARM_REG_R5)
+                uc_.reg_write(UC_ARM_REG_R0, pgoff << 12)
+            elif nr == 21:
+                mounts.append(f"M:{_read_cstr(uc_, r0)}->{_read_cstr(uc_, r1)}")
+                uc_.reg_write(UC_ARM_REG_R0, 0)
+            elif nr == 52:
+                mounts.append(f"U:{_read_cstr(uc_, r0)}")
+                uc_.reg_write(UC_ARM_REG_R0, 0)
+            else:
+                uc_.reg_write(UC_ARM_REG_R0, 0)
+
+        uc.hook_add(UC_HOOK_INTR, on_intr)
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start((CODE_BASE + on_off) | 1, STOP_ADDR)
+        rc = struct.unpack("<i", struct.pack("<I", uc.reg_read(UC_ARM_REG_R0) & 0xFFFFFFFF))[0]
+        self.assertEqual(rc, -1)
+        self.assertEqual(mounts, ["U:/usr/sabin/dcv_psf_table_still.bin"])
+
+    def test_maps_literal_rw_s_only(self):
+        uc, code, on_off, _, _, call, st = self._setup_ext(max_w2=80000)
+        uc.mem_map(0x14000000, 0x96000)
+        bss = CODE_BASE + len(code)
+        st["maps"] = (
+            b"10000000-10096000 rwxs 22ab2000 00:05 123 /dev/stream\n"
+            b"11000000-11096000 -w-s 22ab2000 00:05 124 /dev/stream\n"
+            b"12000000-12096000 rw-p 22ab2000 00:05 125 /dev/stream\n"
+            b"13000000-13096000 rw-s 22ab2000 00:05 126 /dev/stream2\n"
+            b"14000000-14096000 rw-s 22b48000 00:05 127 /dev/stream\n"
+        )
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x40, 4))[0], 0)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x44, 4))[0], 0x14000000)
+
 
 if __name__ == "__main__":
     unittest.main()

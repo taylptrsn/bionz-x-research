@@ -264,6 +264,15 @@
         "mods/capture_tools/targets.json": "c873098048b65f8fc7a8a0c85860dbdae5aed615952fafb2265ccb5603ec53b3"
       },
       "rebuild_cmd": "bash mods/capture_tools/build_v2_macos.sh /tmp/capturetools-build"
+    },
+    {
+      "mod_path": "mods/stills_iq/StillsIQ.mod",
+      "mod_sha256": "8dd0b735fd0206102212d10b645ebb19bf4fbc19ec1d4bc2d6a106695c890b3a",
+      "sources": {
+        "mods/stills_iq/stills_iq.c": "f8f3e8f6e86431d3dae0320e11383dabb25e80e9ba0cd294017cb779b4741763",
+        "mods/stills_iq/build_v2_macos.sh": "ae81e3cee2f3052cff16407ee6a0e738601eca40f93f0177b5548b8006e47a01"
+      },
+      "rebuild_cmd": "bash mods/stills_iq/build_v2_macos.sh"
     }
   ]
 }

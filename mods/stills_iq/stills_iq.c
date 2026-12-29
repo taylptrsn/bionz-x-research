@@ -1,4 +1,4 @@
-/* StillsIQ v3.4: unified camera-side stills IQ mod (SMOD v2 + SMNU + EXC1, no RLC1)
+/* StillsIQ v3.5: unified camera-side stills IQ mod (SMOD v2 + SMNU + EXC1, no RLC1)
  *
  * Author / contributor: taylptrsn
  *
@@ -557,6 +557,21 @@ static int siq_sd_detach(volatile struct stills_iq_state *st) {
     return (int)um;
 }
 
+static int siq_sd_verify_stock(uint8_t *chunk) {
+    long rfd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_SD_DST_PATH, SIQ_O_RDONLY, 0);
+    if (rfd < 0) return (int)rfd;
+    uint32_t total = 0u, sfnv = 0x811c9dc5u;
+    for (;;) {
+        long r = siq_sc3(SIQ_SYS_READ, rfd, (long)(uintptr_t)chunk, (long)SIQ_SD_CHUNK_SZ);
+        if (r < 0) { (void)siq_sc3(SIQ_SYS_CLOSE, rfd, 0, 0); return (int)r; }
+        if (r == 0) break;
+        total += (uint32_t)r;
+        sfnv = fnv1a_step(sfnv, chunk, (uint32_t)r);
+    }
+    (void)siq_sc3(SIQ_SYS_CLOSE, rfd, 0, 0);
+    return (total == SIQ_SD_EXPECTED_LEN && sfnv == SIQ_SD_STOCK_FNV) ? 0 : -22;
+}
+
 static int siq_sd_apply(volatile struct stills_iq_state *st, uint8_t cfg_sd) {
     uint32_t want_mounted = (cfg_sd != SIQ_CFG_SD_STOCK) ? 1u : 0u;
     if (st->cur_sd == (uint32_t)cfg_sd && st->sd_mounted == want_mounted) {
@@ -576,25 +591,21 @@ static int siq_sd_apply(volatile struct stills_iq_state *st, uint8_t cfg_sd) {
     uint32_t shift = (cfg_sd == SIQ_CFG_SD_SOFT50) ? 1u
                    : (cfg_sd == SIQ_CFG_SD_SUB875) ? 3u : 2u;
 
-    /* Pass 1: verify exact stock size (57,848 B) and FNV-1a 32 (0x550a9864). */
-    long rfd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_SD_DST_PATH, SIQ_O_RDONLY, 0);
-    if (rfd < 0) return (int)rfd;
+    /* Pass 1: verify exact stock size (57,848 B) and FNV-1a 32 (0x550a9864).
+     * On hot-reload with zeroed BSS, an inherited MS_BIND fails FNV; attempt
+     * one MNT_DETACH and re-verify before failing closed with -22. */
     uint8_t chunk[SIQ_SD_CHUNK_SZ];
-    uint32_t total = 0u, sfnv = 0x811c9dc5u;
-    for (;;) {
-        long r = siq_sc3(SIQ_SYS_READ, rfd, (long)(uintptr_t)chunk, (long)SIQ_SD_CHUNK_SZ);
-        if (r < 0) { (void)siq_sc3(SIQ_SYS_CLOSE, rfd, 0, 0); return (int)r; }
-        if (r == 0) break;
-        total += (uint32_t)r;
-        sfnv = fnv1a_step(sfnv, chunk, (uint32_t)r);
+    int vrc = siq_sd_verify_stock(chunk);
+    if (vrc == -22) {
+        long um = siq_sc3(SIQ_SYS_UMOUNT2, (long)(uintptr_t)SIQ_SD_DST_PATH, (long)SIQ_MNT_DETACH, 0);
+        if (um == 0) vrc = siq_sd_verify_stock(chunk);
     }
-    (void)siq_sc3(SIQ_SYS_CLOSE, rfd, 0, 0);
-    if (total != SIQ_SD_EXPECTED_LEN || sfnv != SIQ_SD_STOCK_FNV) return -22;
+    if (vrc != 0) return vrc;
 
     /* Pass 2: verify header geometry and write scaled table to tmpfs. */
     (void)siq_sc3(SIQ_SYS_MKDIR, (long)(uintptr_t)SIQ_DIR_MODS, 0755, 0);
     (void)siq_sc3(SIQ_SYS_MKDIR, (long)(uintptr_t)SIQ_DIR_STAGE, 0755, 0);
-    rfd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_SD_DST_PATH, SIQ_O_RDONLY, 0);
+    long rfd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_SD_DST_PATH, SIQ_O_RDONLY, 0);
     if (rfd < 0) return (int)rfd;
     if (read_exact(rfd, chunk, SIQ_SD_DATA_OFF) != (int)SIQ_SD_DATA_OFF) {
         (void)siq_sc3(SIQ_SYS_CLOSE, rfd, 0, 0);
@@ -702,7 +713,7 @@ static void siq_probe_osd_maps(volatile struct stills_iq_state *st) {
                 if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
                 int p = n1 + 1 + n2;
                 while (line[p] == ' ') p++;
-                int perm_ws = (line[p] && line[p + 1] == 'w' && line[p + 2] && line[p + 3] == 's') ? 1 : 0;
+                int perm_ws = (line[p] == 'r' && line[p + 1] == 'w' && line[p + 2] == '-' && line[p + 3] == 's' && line[p + 4] == ' ') ? 1 : 0;
                 while (line[p] && line[p] != ' ') p++;
                 while (line[p] == ' ') p++;
                 uint32_t pgoff = siq_parse_hex(line + p, &n3);

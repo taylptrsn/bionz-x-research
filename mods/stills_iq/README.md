@@ -23,9 +23,10 @@ Diagnostics log: `/tmp_bt/mods/stills_iq.log`.
 
 ## Artifact
 
-- File: `mods/stills_iq/StillsIQ.mod` (`7,584 B`, `code_bytes=6,808`, `bss=112`, `flags=0xa0`, `excl_group=2`)
+- File: `mods/stills_iq/StillsIQ.mod` (`7,656 B`, `code_bytes=6,880`, `bss=112`, `flags=0xa0`, `excl_group=2`)
 - SD filename: `STILLSIQ.MOD`
-- SHA-256: `e5685b46f26cade911276f79c4e2e480ac2e32414533cc3472542c01abacaf1b`
+- SHA-256: `8dd0b735fd0206102212d10b645ebb19bf4fbc19ec1d4bc2d6a106695c890b3a`
+- v3.5 closes the final items from `REVIEW_v3_3.md`: stale `MS_BIND` one-shot `MNT_DETACH` + stock FNV re-verify on hot-reload (#5), literal `rw-s ` maps permission check (#10), and `mods/freshness_manifest.json` registration.
 
 ## Build & Offline Verification
 

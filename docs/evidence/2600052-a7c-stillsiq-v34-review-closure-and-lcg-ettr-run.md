@@ -19,7 +19,15 @@ Closed the consolidated v3.3 review findings (2 HIGH, 6 MED, 3 LOW) in **`mods/s
 - **MED #8 (`nanosleep` short sleep / `EINTR`):** `siq_sleep_ms()` resumes remaining `rem` timespec (bounded 4 retries).
 - **LOW #9–#11 & hygiene:** HUD renders whenever `werr == 0` (not gated on `sd_rc == 0`); exact `' '/'\0'`-bounded `/dev/stream` + `rw-s` check in `siq_probe_osd_maps()`; `E+!`/`E-!` saturation cue beyond `±9`; top header bumped to `v3.4`.
 
-*(Note: stale `MS_BIND` across a zeroed-BSS hot-reload remains a known reload limitation; full-system QEMU does not emulate `ILCE-7C` FW 2.03.)*
+*(Note: full-system QEMU does not emulate `ILCE-7C` FW 2.03.)*
+
+## 3. v3.5 Follow-up Closure (`REVIEW_v3_3.md` Final Items)
+
+Closed the last 3 remaining items from `REVIEW_v3_3.md` in **`mods/stills_iq/stills_iq.c` v3.5** (`7,656 B`, `code_bytes=6,880`, `bss=112`, `flags=0xa0`, `excl_group=2`, `AUTO_ON=0`, SHA-256 `8dd0b735fd0206102212d10b645ebb19bf4fbc19ec1d4bc2d6a106695c890b3a`, Unicorn `21/21 PASS`):
+
+- **MED #5 (stale `MS_BIND` on hot-reload):** Extracted `siq_sd_verify_stock()`; on `-22` (size or FNV mismatch), `siq_sd_apply()` attempts one `umount2(SIQ_SD_DST_PATH, MNT_DETACH)` and re-verifies stock FNV before failing closed with `-22`.
+- **LOW #10 (literal `rw-s` maps permission check):** Tightened `siq_probe_osd_maps()` to require exact `line[p..p+4] == "rw-s "` alongside `' '/'\0'`-bounded `/dev/stream`.
+- **Hygiene (`mods/freshness_manifest.json`):** Added `mods/stills_iq/StillsIQ.mod` entry (`test_mod_integrity_ci.py` `9/9 PASS`).
 
 ## 2. Verification
 
