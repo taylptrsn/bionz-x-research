@@ -42,6 +42,8 @@ common=(-mthumb -mcpu=cortex-a5 -mno-unaligned-access -mfpu=vfpv3-d16 -mfloat-ab
 python3 -m tools.research.wifisync_embed --out "$OUT/wifisync_ap_script.h"
 # The camera profile table must match mods/wifisync/camera_profiles/ (docs/WIFISYNC_PORTING.md).
 python3 -m tools.research.wifisync_camera_header --check
+# The phone PWA assets (pwa/) are compiled into wifisync_pwa.h; check it is current.
+python3 mods/wifisync/gen_pwa_header.py --check
 
 arm-linux-gnueabi-gcc "${common[@]}" -I"$MD" -I"$OUT" -c "$MD/wifisync_core.c" -o "$OUT/wifisync_core.o"
 arm-linux-gnueabi-gcc "${common[@]}" -I"$MD" -I"$OUT" -c "$MD/wifisync_mod.c"  -o "$OUT/wifisync_mod.o"
@@ -113,6 +115,7 @@ python3 -m tools.research.pack_mod_v2 \
   --submenu-cfg ws_cfg \
   --reloc-layout tools/native_camera/mlv2/reference_layout_ilce6400.txt \
   --data-symbol ws_ap_script \
+  --data-symbol ws_pwa_gz --data-symbol ws_pwa_manifest --data-symbol ws_pwa_icon \
   --submenu-item "Standby Mode:0:Low-Power Wi-Fi|Deep Sleep (BLE)" \
   --submenu-item "AP Width:0:80 MHz|40 MHz|20 MHz" \
   --submenu-item "AP Channel:0:Ch 36|Ch 40|Ch 44|Ch 48" \

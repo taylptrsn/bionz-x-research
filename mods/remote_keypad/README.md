@@ -196,7 +196,7 @@ Author / contributor: `taylptrsn`
 > PrismLink: shared `MrpwDeviceManager` hooks; PrismLink should also declare
 > group 2 in its pack step for the exclusion to bite both ways).
 
-SHA-256: `a28029e5a12effb4c6f0ba233ccee630e3493694ffd6b344fb7c1cc6914eb940`
+SHA-256: `b340e4f01ecc1d2a6d98d14b70f5e5aa8c5292ece822de7b1dad04c48d71ab8f`
 
 Dynamic wrap of `kpguard_mrpw` above: no static hook records (the library is
 only mapped inside PC Remote USB sessions). A 1 Hz worker polls

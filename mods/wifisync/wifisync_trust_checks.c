@@ -59,7 +59,7 @@ static void run_table_checks(void) {
     uint32_t i, code = 0, ok_shape = 1, ok_names = 1, ok_unique = 1, ok_fallback = 1;
     const char *build = 0, *sysver = 0;
 
-    chk("table_seven_rows", ws_trust_rows() == 7u);
+    chk("table_eight_rows", ws_trust_rows() == 8u);
     chk("table_6400_8257_camera", ws_trust_lookup(38111u, "8.2.5.7") == WS_TRUST_CAMERA);
     chk("table_6400_8260_offline", ws_trust_lookup(38111u, "8.2.6.0") == WS_TRUST_OFFLINE);
     chk("table_6100_8260_offline", ws_trust_lookup(38115u, "8.2.6.0") == WS_TRUST_OFFLINE);
@@ -67,12 +67,13 @@ static void run_table_checks(void) {
     chk("table_7rm3a_8260_offline", ws_trust_lookup(37161u, "8.2.6.0") == WS_TRUST_OFFLINE);
     chk("table_6600_8260_offline", ws_trust_lookup(38114u, "8.2.6.0") == WS_TRUST_OFFLINE);
     chk("table_7m3_8276_offline", ws_trust_lookup(37114u, "8.2.7.6") == WS_TRUST_OFFLINE);
+    chk("table_7c_8276_offline", ws_trust_lookup(39119u, "8.2.7.6") == WS_TRUST_OFFLINE);
     chk("table_only_one_camera_pair",
         ws_trust_row(0, 0, 0, 0) == WS_TRUST_CAMERA && ws_trust_row(1, 0, 0, 0) == WS_TRUST_OFFLINE &&
         ws_trust_row(2, 0, 0, 0) == WS_TRUST_OFFLINE && ws_trust_row(3, 0, 0, 0) == WS_TRUST_OFFLINE &&
         ws_trust_row(4, 0, 0, 0) == WS_TRUST_OFFLINE && ws_trust_row(5, 0, 0, 0) == WS_TRUST_OFFLINE &&
-        ws_trust_row(6, 0, 0, 0) == WS_TRUST_OFFLINE);
-    chk("table_row_past_end", ws_trust_row(7, &code, &build, &sysver) == 0u);
+        ws_trust_row(6, 0, 0, 0) == WS_TRUST_OFFLINE && ws_trust_row(7, 0, 0, 0) == WS_TRUST_OFFLINE);
+    chk("table_row_past_end", ws_trust_row(8, &code, &build, &sysver) == 0u);
 
     /* Unlisted pairs: other bodies, other builds, crossed pairs, near misses. */
     chk("table_7c_unknown", ws_trust_lookup(39119u, "8.2.6.0") == WS_TRUST_UNKNOWN);
@@ -376,6 +377,14 @@ static void run_decision_checks(void) {
     chk("decide_id_7c_dry_run", d.trust == WS_TRUST_UNKNOWN && d.mode == WS_MODE_DRY_RUN);
     ws_trust_decide(&d, &g_id, 1u, ALL);
     chk("decide_id_7c_allowed_watcher", d.mode == WS_MODE_WATCHER && !d.capture_hook && !d.suspend_hook);
+    parse("39119_08.2026013101", BANNER_8276);
+    ws_trust_decide(&d, &g_id, 0, ALL);
+    chk("decide_id_7c_203_hooks", d.trust == WS_TRUST_OFFLINE && d.mode == WS_MODE_HOOKS &&
+                                  d.on_allowed && d.capture_hook && d.suspend_hook && !d.card_watcher &&
+                                  ws_streq(g_id.name, "ILCE-7C"));
+    ws_trust_decide(&d, &g_id, 0, WS_RES_NEEDED);
+    chk("decide_id_7c_203_needed_watcher", d.trust == WS_TRUST_OFFLINE && d.mode == WS_MODE_WATCHER &&
+                                           d.on_allowed && !d.capture_hook && !d.suspend_hook && d.card_watcher);
     parse(0, BANNER_8257);
     ws_trust_decide(&d, &g_id, 0, ALL);
     chk("decide_id_no_version_txt_dry_run", d.trust == WS_TRUST_UNKNOWN && d.mode == WS_MODE_DRY_RUN);
@@ -613,6 +622,15 @@ static void run_status_checks(void) {
     ws_trust_status_fill(&g_srv.ident, &g_id, &d, 2u);
     chk("status_dry_run_reason", serve_status() == 0 &&
         contains(g_conn.resp, "\"mode\":\"dry_run\",\"mode_reason\":\"dry_run\",\"allow_untested\":0,"));
+
+    parse("39119_08.2026013101", BANNER_8276);
+    ws_trust_decide(&d, &g_id, 0, ALL);
+    ws_trust_status_fill(&g_srv.ident, &g_id, &d, 0);
+    chk("status_7c_203_offline_hooks", serve_status() == 0 &&
+        contains(g_conn.resp, "\"body_code\":39119,\"body_name\":\"ILCE-7C\","
+                              "\"system_version\":\"39119_08.2026013101\",\"os_build\":\"8.2.7.6\","
+                              "\"trust\":\"offline\",\"mode\":\"hooks\",\"mode_reason\":\"\","
+                              "\"allow_untested\":0,"));
 
     parse("38111_03\"},\"x\":\"", "(Sony CE Linux 8.2.5.7)");
     ws_trust_decide(&d, &g_id, 0, ALL);

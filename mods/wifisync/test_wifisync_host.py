@@ -21,6 +21,9 @@ embeds, then runs the real protocol matrix over TCP:
   * GET /preview/<seq> on synthetic ARW-like TIFFs: valid, JPG, truncated,
     offset past EOF, IFD loop, no preview, not a TIFF, fallback under the cap
   * the shipped wifisync.cfg and a hostile one parse and the server starts
+  * the PWA page/manifest/icon and GET /starred: HTTP Basic auth with the
+    configured AP passphrase, gzip header, starred.bin schema validation
+    (fixed header, sorted (dir, file) records, CRC) and atomic rewrite
 
 Receipts: artifacts/tests/wifisync-host-matrix/receipt.json (+ server.log).
 Run from the repository root:
@@ -29,7 +32,9 @@ Run from the repository root:
 """
 from __future__ import annotations
 
+import base64
 import calendar
+import gzip
 import hashlib
 import http.client
 import json
@@ -346,6 +351,7 @@ def main() -> int:
         run_cfg_values(server_exe)
         run_catalog(server_exe)
         run_catalog_guards(server_exe)
+        run_pwa_starred(server_exe)
         run_watcher(server_exe)
         run_adapter_shim()
         _write_receipt(tmp, port, proc, state)
@@ -1222,14 +1228,14 @@ def run_adapter_shim() -> None:
           f"exit {r.returncode}, last line {last!r}, {seen} PASS/FAIL lines")
 
 
-def _get(port: int, path: str, method: str = "GET") -> tuple[int, dict, bytes]:
+def _get(port: int, path: str, method: str = "GET", headers: dict | None = None) -> tuple[int, dict, bytes]:
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    c.request(method, path)
+    c.request(method, path, headers=headers or {})
     r = c.getresponse()
     body = r.read()
-    headers = {k.lower(): v for k, v in r.getheaders()}
+    headers_out = {k.lower(): v for k, v in r.getheaders()}
     c.close()
-    return r.status, headers, body
+    return r.status, headers_out, body
 
 
 def run_preview(server_exe: Path) -> None:
@@ -1606,6 +1612,136 @@ def run_catalog_guards(server_exe: Path) -> None:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        log.close()
+
+
+def _starred_image(records: list[tuple[str, str]]) -> bytes:
+    for d, f in records:
+        assert len(d) == 8 and len(f) == 12, (d, f)
+    body = b"".join(d.encode("ascii") + f.encode("ascii") for d, f in records)
+    return struct.pack("<4sBBHII", b"WSS1", 1, 20, 0, len(records), zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
+def _basic(psk: str) -> dict:
+    return {"Authorization": "Basic " + base64.b64encode(f"wifisync:{psk}".encode()).decode()}
+
+
+def run_pwa_starred(server_exe: Path) -> None:
+    """PWA assets, HTTP Basic auth and the shared starred.bin contract over TCP."""
+    tmp = Path(tempfile.mkdtemp(prefix="wifisync-pwa-"))
+    card = tmp / "card"
+    card.mkdir()
+    make_photo(card, 1, "JPG", 6000)
+    state_dir = tmp / "state"
+    state_dir.mkdir()
+    cfg = tmp / "pwa.cfg"
+    psk = "my-pwa-passphrase"
+    cfg.write_bytes(f"psk={psk}\n".encode())
+    log = open(tmp / "server.log", "a", encoding="utf-8")
+    port = free_port()
+    proc = subprocess.Popen([str(server_exe), "--root", str(card), "--state-dir", str(state_dir),
+                             "--cfg", str(cfg), "--port", str(port), "--duration", "60"],
+                            stdout=log, stderr=subprocess.STDOUT)
+    try:
+        check("pwa_server_up", bool(wait_until(lambda: _probe(port), timeout=10)))
+        st = json.loads(_get(port, "/status")[2])
+        check("pwa_server_strong_psk", st.get("weak_passphrase") == 0, repr(st.get("weak_passphrase")))
+
+        # Missing or wrong auth: 401 with the Basic realm, never an asset.
+        for slug, path in (("root", "/"), ("index", "/index.html"), ("manifest", "/app.webmanifest"),
+                           ("icon", "/icon.svg"), ("starred", "/starred")):
+            status, hdr, body = _get(port, path)
+            check(f"pwa_{slug}_401_without_auth",
+                  status == 401 and hdr.get("www-authenticate", "").startswith('Basic realm="WiFiSync"') and
+                  body == b'{"error":"auth"}', f"{status} {body[:80]!r}")
+        status, _, _ = _get(port, "/", headers=_basic("wrong-passphrase"))
+        check("pwa_401_wrong_passphrase", status == 401, str(status))
+        status, _, _ = _get(port, "/", headers={"Authorization": "Bearer abc"})
+        check("pwa_401_wrong_scheme", status == 401, str(status))
+        status, _, _ = _get(port, "/", method="POST", headers=_basic(psk))
+        check("pwa_post_root_405", status == 405, str(status))
+
+        # Authenticated PWA page: gzip HTML with the expected links and fields.
+        auth = _basic(psk)
+        status, hdr, body = _get(port, "/", headers=auth)
+        html = gzip.decompress(body) if status == 200 and hdr.get("content-encoding") == "gzip" else b""
+        check("pwa_root_200_gzip", status == 200 and hdr.get("content-encoding") == "gzip" and
+              hdr.get("content-type", "").startswith("text/html") and
+              int(hdr.get("content-length", "0")) == len(body) and len(body) <= 20 * 1024, f"{status} {hdr}")
+        check("pwa_html_links_and_fields",
+              b"<title>WiFiSync</title>" in html and b"/starred" in html and b"/app.webmanifest" in html and
+              b"queue_ready" in html and b"weak_passphrase" in html and b"bytes_pending" in html,
+              repr(html[:120]))
+        status, hdr2, body2 = _get(port, "/index.html", headers=auth)
+        check("pwa_index_same_gzip", status == 200 and hdr2.get("content-encoding") == "gzip" and body2 == body)
+        status, hdr, body = _get(port, "/app.webmanifest", headers=auth)
+        manifest = json.loads(body) if status == 200 else {}
+        check("pwa_manifest_200", status == 200 and
+              hdr.get("content-type", "").startswith("application/manifest+json") and
+              manifest.get("name") == "WiFiSync" and manifest.get("display") == "standalone" and
+              any(i.get("src") == "/icon.svg" and i.get("type") == "image/svg+xml"
+                  for i in manifest.get("icons", [])), f"{status} {manifest!r}")
+        status, hdr, body = _get(port, "/icon.svg", headers=auth)
+        check("pwa_icon_200", status == 200 and hdr.get("content-type", "").startswith("image/svg+xml") and
+              body.startswith(b"<svg "), f"{status} {body[:40]!r}")
+
+        # /starred: missing file is an empty list; a valid image is one DIR/FILE line per record.
+        status, hdr, body = _get(port, "/starred", headers=auth)
+        check("starred_missing_empty", status == 200 and body == b"" and
+              hdr.get("x-starred-count") == "0" and hdr.get("content-type", "").startswith("text/plain"),
+              f"{status} {hdr} {body!r}")
+        records = [("100MSDCF", "DSC00001.JPG"), ("100MSDCF", "DSC00002.ARW"),
+                   ("101MSDCF", "DSC00003.JPG")]
+        star = state_dir / "starred.bin"
+        tmp_file = state_dir / "starred.bin.tmp"
+        tmp_file.write_bytes(_starred_image(records))
+        os.replace(tmp_file, star)
+        status, hdr, body = _get(port, "/starred", headers=auth)
+        want = b"".join(f"{d}/{f}\n".encode() for d, f in records)
+        check("starred_valid_lines", status == 200 and body == want and
+              hdr.get("x-starred-count") == "3" and int(hdr.get("content-length", "0")) == len(want),
+              f"{status} {body!r}")
+        status, _, _ = _get(port, "/starred")
+        check("starred_401_without_auth_when_present", status == 401, str(status))
+
+        # Atomic rewrite while the server runs: the next request sees the whole new list.
+        one = [("101MSDCF", "DSC00009.ARW")]
+        tmp_file.write_bytes(_starred_image(one))
+        os.replace(tmp_file, star)
+        status, hdr, body = _get(port, "/starred", headers=auth)
+        check("starred_atomic_rewrite", status == 200 and body == b"101MSDCF/DSC00009.ARW\n" and
+              hdr.get("x-starred-count") == "1", f"{status} {body!r}")
+
+        # Corrupt or unsorted images fail closed (503 bad_starred), never a partial list.
+        good = _starred_image(records)
+        bad_crc = bytearray(good)
+        bad_crc[12] ^= 1
+        cases = {
+            "bad_crc": bytes(bad_crc),
+            "bad_magic": b"XSS1" + good[4:],
+            "truncated": good[:-1],
+            "trailing": good + b"\0",
+            "unsorted": _starred_image(list(reversed(records))),
+            "duplicate": _starred_image([records[0], records[0]]),
+            "bad_name": _starred_image([("100MSDCF", "DSC00000.JPG")]),
+            "bad_folder": _starred_image([("000MSDCF", "DSC00001.JPG")]),
+        }
+        for slug, data in cases.items():
+            tmp_file.write_bytes(data)
+            os.replace(tmp_file, star)
+            status, _, body = _get(port, "/starred", headers=auth)
+            check(f"starred_{slug}_503", status == 503 and body == b'{"error":"bad_starred"}',
+                  f"{status} {body[:80]!r}")
+        star.unlink()
+        status, hdr, body = _get(port, "/starred", headers=auth)
+        check("starred_empty_again_after_remove", status == 200 and body == b"" and
+              hdr.get("x-starred-count") == "0", f"{status} {body!r}")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
         log.close()
 
 

@@ -50,6 +50,7 @@ common=(
 
 "$PY" -m tools.research.wifisync_embed --out "$OUT/wifisync_ap_script.h"
 "$PY" -m tools.research.wifisync_camera_header --check
+"$PY" mods/wifisync/gen_pwa_header.py --check
 
 "$CC" "${common[@]}" -I"$MD" -I"$OUT" -c "$MD/wifisync_core.c" -o "$OUT/wifisync_core.o"
 "$CC" "${common[@]}" -I"$MD" -I"$OUT" -c "$MD/wifisync_mod.c"  -o "$OUT/wifisync_mod.o"
@@ -111,6 +112,7 @@ echo "bss=$BSS aligned=$BSS_ALIGNED"
   --submenu-cfg ws_cfg \
   --reloc-layout tools/native_camera/mlv2/reference_layout_ilce6400.txt \
   --data-symbol ws_ap_script \
+  --data-symbol ws_pwa_gz --data-symbol ws_pwa_manifest --data-symbol ws_pwa_icon \
   --submenu-item "Standby Mode:0:Low-Power Wi-Fi|Deep Sleep (BLE)" \
   --submenu-item "AP Width:0:80 MHz|40 MHz|20 MHz" \
   --submenu-item "AP Channel:0:Ch 36|Ch 40|Ch 44|Ch 48" \

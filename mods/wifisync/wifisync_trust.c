@@ -28,7 +28,14 @@ static const ws_trust_row_t ws_trust_table[] = {
     { 37161u, WS_TRUST_OFFLINE, "8.2.6.0", "37161_01.2021032401" },   /* ILCE-7RM3A */
     { 38114u, WS_TRUST_OFFLINE, "8.2.6.0", "38114_02.2020071501" },   /* ILCE-6600 1.10 */
     { 37114u, WS_TRUST_OFFLINE, "8.2.7.6", "37114_13.2026020901" },   /* ILCE-7M3 4.04 */
-    /* Not listed, so unknown: the ILCE-7C and the ZV-E10 (Fsys family B,
+    /* ILCE-7C 2.03: profile ilce7c-fw203-8276.json verified offline against
+     * E0841's files (Fsys family B, /sys/power/state hook 0x00009548,
+     * ConPutWriteStill +0x0089D668); resolver shadow_same 0 and the 5 GHz AP,
+     * catalog and clean OFF ran physically with allow_untested=1
+     * (E2600016, E2600017). Still offline-level: capture/suspend hooks not
+     * live-tested on a 7C. */
+    { 39119u, WS_TRUST_OFFLINE, "8.2.7.6", "39119_08.2026013101" },
+    /* Not listed, so unknown: ILCE-7C 2.00 and the ZV-E10 (Fsys family B,
      * proven offline only; the 7C's WL_REG_ON from factory presets, the
      * ZV-E10's not known). */
 };

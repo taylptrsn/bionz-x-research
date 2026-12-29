@@ -8,7 +8,7 @@ Author / contributor: `taylptrsn`
 > the FW 2.03 object address/vtable are from `lvq_targets.h` (E0839).
 > `ILCE-7C` FW 2.03 only (untested on other bodies).
 
-SHA-256: `b62b49cf5a22e78339db46875bce6f949c95b4ca3339af597d9486ddb9c5b729`
+SHA-256: `3f292204138e01f535661fdb30255a289d0ba09a9e2ba1581d0b71443d9e8312`
 
 Raises PC Remote live-view JPEG quality at its stock 1024×680 size: the
 av-cam rate controller's ratio 5 → 6 and quality-index cap 40 → 80 (framed

@@ -186,7 +186,7 @@ down() {
   return 0
 }
 # /tmp_bt is a 1 MiB tmpfs: each `up` starts a new ap.log and wpa.log and
-# keeps the previous one (the mod also empties them past 32 KiB).
+# keeps the previous one (the mod also empties them past 16 KiB).
 rotate() { [ -f "$1" ] && mv -f "$1" "$1.1"; return 0; }
 up() {
   rotate "$LOG"

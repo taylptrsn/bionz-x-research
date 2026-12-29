@@ -359,7 +359,7 @@
     },
     {
       "mod_path": "mods/lvq_plus/LVQPlus.mod",
-      "mod_sha256": "b62b49cf5a22e78339db46875bce6f949c95b4ca3339af597d9486ddb9c5b729",
+      "mod_sha256": "3f292204138e01f535661fdb30255a289d0ba09a9e2ba1581d0b71443d9e8312",
       "sources": {
         "mods/lvq_plus/lvq_plus.c": "fcfff3825e64f80fd668c5d735b9da09f97655ca805d31d177dd440ac12054b2",
         "mods/lvq_plus/build_v2_macos.sh": "7b3653114c9ac10c408ae0ca00bb58a4a11f70a7cf22df45cab74cfbd701c4c1",
@@ -369,7 +369,7 @@
     },
     {
       "mod_path": "mods/remote_keypad/RemoteKeypad.mod",
-      "mod_sha256": "a28029e5a12effb4c6f0ba233ccee630e3493694ffd6b344fb7c1cc6914eb940",
+      "mod_sha256": "b340e4f01ecc1d2a6d98d14b70f5e5aa8c5292ece822de7b1dad04c48d71ab8f",
       "sources": {
         "mods/remote_keypad/remote_keypad.c": "5b203915e0686bac492ff8f20faa5e7e23d2c7f786e0d06f78332587f006d8a9",
         "mods/remote_keypad/build_v2_macos.sh": "5542eef29dfe74aee4ddf3efc2c43ab2bfdac2f1a80a2b5c55f794e84b9335f4",
@@ -378,6 +378,50 @@
         "mods/remote_keypad/gen_patch_mrpw.py": "c40ddcf2a5f2937ca74ead64a6707542a1205e7e278da844f7cbd02754e0c9e3"
       },
       "rebuild_cmd": "bash mods/remote_keypad/build_v2_macos.sh /tmp/remotekeypad-build"
+    },
+    {
+      "mod_path": "mods/wifisync/WiFiSync.mod",
+      "mod_sha256": "151c13dfdbdbb3069514867b5206e2f85f5b81d357fcc903b7c75648e07914f9",
+      "sources": {
+        "mods/wifisync/wifisync_core.c": "36da93d5eb7a55451bd5f50868716a895b78a6a5e5451b072d568c3b1e3760be",
+        "mods/wifisync/wifisync_core.h": "1de0b5d1304abb04bf565ffcfd24d7d8c52b2a98f76172d2c68dae5d82147d54",
+        "mods/wifisync/wifisync_mod.c": "f4f2898c1314cc74bb0ba0f54467f37403edce2d4d5b542e30765271b2c1d620",
+        "mods/wifisync/wifisync_pwa.h": "eb5310fc5fdcf6728d45dbc4e389560270ddef436ca25b9546e817bfa4acb96e",
+        "mods/wifisync/pwa/index.html": "7c818f5d661ee30993dff91f752b03dee99ca9a07bd200475b823a8b4d07d44e",
+        "mods/wifisync/pwa/app.webmanifest": "b42a9132d6f8237e4132cf23950880e30755ac5479006847ce0126c729622472",
+        "mods/wifisync/pwa/icon.svg": "226e0c46c8e42a72d3fb955f1c2210d0da0f1686921ecd60b2b567e05b507add",
+        "mods/wifisync/gen_pwa_header.py": "fcec33c81d9764b617aba789665e1fdf566f4e95d3e279eb25dc1c120bf1453b",
+        "mods/wifisync/wifisync_camera_profiles.h": "232f8eed4318a01dd776e3e5147ac9dd83acef52caa7e990802994bdf28ce583",
+        "mods/wifisync/wifisync_trust.c": "b1fafad519dec91d369c4d9b9ca8ecb85c7f9217d900c55d5fcceef6ac6dec8d",
+        "mods/wifisync/wifisync_trust.h": "116bf56989a74918c04a1d3e6302460a81080e04ca86e69eaa54bc1599ad28b8",
+        "mods/wifisync/wifisync_pin.c": "54ae11800a83715a77053fd13c5b63c393fcd8a25a2e0d91d4bbf53d85bef75f",
+        "mods/wifisync/wifisync_pin.h": "459d8496159a7fa4c4104bdfd99e507b2cfded48ccd17b07542d923153218ca5",
+        "mods/wifisync/wifisync_pin_rs.c": "f1a616f2320b6deaabc2f053c6e2472f6c88880d7dd110b9d3c5cb7c22592ec4",
+        "mods/wifisync/wifisync_pin_rs.h": "16f8d161ff6217f0d00ccf3da2c2d077f51bf0be7bf69e2559d3e52496cf44a2",
+        "mods/wifisync/wifisync_resolver.c": "7aa6a63817679e4b30cb2ba8a082d8be03b345f8c8af56581a1e1cded0be48e4",
+        "mods/wifisync/wifisync_resolver.h": "c71ec1d9842fca0beadb33de0262695d108b3f3b658757387c7bb979f3e53aae",
+        "mods/wifisync/wifisync_resolver_sigs.h": "940cd9e3468c40fa435b38fde1b28c712e1bd3a53b44ce73235ef55ab62b8e1a",
+        "mods/wifisync/wifisync_trampoline.c": "c542b8311f596fd54f87cfd4efc5c942f9c0f00353510320c1d94880cbf22ad6",
+        "mods/wifisync/wifisync_trampoline.h": "73214203c6e3ac25f1bc18006d0d1601f311b5fe6c79879cdf19d4f2dc95b60c",
+        "mods/wifisync/wifisync_hook.S": "96334cef1601d0b00eb331ece0ba6afc5f93ce9ba2a1de5ebe952d1fc03a4ffb",
+        "mods/wifisync/wifisync_ap.sh": "5b748c3222688e6b63d4b53f4d3bb8ba039e461d2d8cdc4257f44f70375388f6",
+        "mods/wifisync/wifisync.cfg": "081b51759a65bafd7b21f48d03c20d84743b56c997d45a3a1d0f8d012de5d57a",
+        "mods/wifisync/build_macos.sh": "2e5de948bf2702ef920082ffe282bf8163c405e2ba03ab1ec82032b37367f21a",
+        "mods/wifisync/build_wsl.sh": "276189cae368fb4a7f64ca5968cc3131fc511a17e765a171ccf1b053eba6c711",
+        "tools/research/wifisync_embed.py": "bdd37c96fed19192f4a1d79f30361896e7589e2beff83cf70d3e2498a985dfe7",
+        "tools/research/wifisync_camera_header.py": "340792e7f15850ea88e50ff934304bd905039a3580a1f43cf31d494f145872a1",
+        "mods/wifisync/camera_profiles/ilce6100-fwunk-8260.json": "473f837979d4a4348278c566ab80da4e1467e99cdce637f36c7f1c6a5ddca2a9",
+        "mods/wifisync/camera_profiles/ilce6400-fw200-8257.json": "533d6f25a736085b2bc8605206dbbaf93ca2089108ab62b8d81b5c6c57938937",
+        "mods/wifisync/camera_profiles/ilce6400-fw200-8260.json": "fae1ef95d52df3ffad1e7eaedb1a53b9c77773cf793622e0bca2fde741129b6d",
+        "mods/wifisync/camera_profiles/ilce6400a-fw101-8276.json": "10360aad29fc5b9bf5dbad6c8795504e9583b92e73ba602e1bef0fcab56cc58c",
+        "mods/wifisync/camera_profiles/ilce6600-fw110-8260.json": "ab768a24340bcdcc91a9f3616af676e3879a13e9cb955af0b8c19eeaa79c5322",
+        "mods/wifisync/camera_profiles/ilce7c-fw200-8260.json": "d431b1377fbdcdee683bd5f3a5e89d33c3128d4da1c542215e23d782e9b79503",
+        "mods/wifisync/camera_profiles/ilce7c-fw203-8276.json": "b3ac5aaed6696bc345fd716c58cde0c55c5f1d6fa5fb801887a4b7f79dc24377",
+        "mods/wifisync/camera_profiles/ilce7m3-fw404-8276.json": "91f40284dec8f20199385c84df884543d063709d704d528200e45b7b68e021a7",
+        "mods/wifisync/camera_profiles/ilce7rm3a-fwunk-8260.json": "c3bef328120161281170ad55a55441a08cb43c9dabbc8e047a42122e420ac113",
+        "mods/wifisync/camera_profiles/zve10-fw202-8276.json": "bcf506f29ed09254a82281011c77e26d479974d1a0bcd71da14b0e66616967f3"
+      },
+      "rebuild_cmd": "bash mods/wifisync/build_macos.sh artifacts/tests/wifisync-build"
     }
   ]
 }

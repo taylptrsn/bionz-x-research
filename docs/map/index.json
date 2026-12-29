@@ -6059,7 +6059,8 @@
         "C0896W",
         "C15",
         "C24",
-        "C0894W"
+        "C0894W",
+        "C2600059"
       ],
       "inactive_claims": []
     },
@@ -6145,7 +6146,8 @@
       "anchor": "mods.md#mod-remote-keypad",
       "active_claims": [
         "C942",
-        "C943"
+        "C943",
+        "C2600059"
       ],
       "inactive_claims": []
     },
@@ -6163,7 +6165,8 @@
       ],
       "anchor": "mods.md#mod-liveview-quality",
       "active_claims": [
-        "C944"
+        "C944",
+        "C2600059"
       ],
       "inactive_claims": []
     },
@@ -38342,6 +38345,15 @@
         "kind": "claim",
         "id": "C2600058",
         "file": "2600058-ilce-7c-203-cine-hud-phase2.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E2600059": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600059",
+        "file": "2600059-a7c-203-pr31-wifisync-pwa-starred-trust-and-mod-fixes.md",
         "status": "verified-offline"
       }
     ],
@@ -71008,6 +71020,9 @@
       "mods"
     ],
     "2600058-ilce-7c-203-cine-hud-phase2.md": [
+      "mods"
+    ],
+    "2600059-a7c-203-pr31-wifisync-pwa-starred-trust-and-mod-fixes.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

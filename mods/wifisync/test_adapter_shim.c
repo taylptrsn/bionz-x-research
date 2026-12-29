@@ -1755,6 +1755,20 @@ static void t_ap_logs_capped(void) {
                                    shim_file_get("/tmp_bt/wifisync/wpa.log")->len == 6u);
 }
 
+/* ---- the shared starred.bin reader (MenuTouchFull v3 writes it) -------- */
+static void t_starred_read(void) {
+    static uint8_t buf[64];
+    uint32_t len = 99;
+    shim_file_put("/tmp_bt/wifisync/starred.bin", "");
+    chk("starred_missing_is_empty", platform_starred_read(0, buf, sizeof(buf), &len) == 0 && len == 0u);
+    shim_file_put("/tmp_bt/wifisync/starred.bin", "WSS1-test-image");
+    len = 0;
+    chk("starred_read_valid", platform_starred_read(0, buf, sizeof(buf), &len) == 0 && len == 15u &&
+                              memcmp(buf, "WSS1-test-image", 15u) == 0);
+    len = 99;
+    chk("starred_too_big_is_error", platform_starred_read(0, buf, 8u, &len) == -1 && len == 0u);
+}
+
 /* ---- the cfg ap.sh reads is replaced whole, never rewritten in place ---- */
 static void t_cfg_written_whole(void) {
     shim_file *f;
@@ -3286,6 +3300,14 @@ static void t_usb_jack(void) {
     chk("usb_jack_swallowed", ws_ev_cb(WS_KEY_USB_JACK, 0, 0, 0, 0) == 1 && WS_STATE->usb_pending == 1u);
     chk("usb_jack_second_press_swallowed", ws_ev_cb(WS_KEY_USB_JACK, 0, 0, 0, 0) == 1 && WS_STATE->usb_pending == 1u);
     chk("usb_other_event_passes", ws_ev_cb(0x15010030u, 0, 0, 0, 0) == 0);
+    /* KEY_REMOTE_FORMAT (0x1A00002E) is always swallowed and never arms the
+     * USB teardown, in either state (H01). */
+    WS_STATE->usb_pending = 0u;
+    chk("usb_remote_format_swallowed_ready", ws_ev_cb(WS_KEY_REMOTE_FORMAT, 0, 0, 0, 0) == 1 &&
+                                             WS_STATE->usb_pending == 0u);
+    WS_STATE->ready = 0;
+    chk("usb_remote_format_swallowed_not_ready", ws_ev_cb(WS_KEY_REMOTE_FORMAT, 0, 0, 0, 0) == 1 &&
+                                                 WS_STATE->usb_pending == 0u);
     WS_STATE->ready = 0;
     WS_STATE->usb_pending = 0u;
     chk("usb_jack_passes_when_not_ready", ws_ev_cb(WS_KEY_USB_JACK, 0, 0, 0, 0) == 0 && WS_STATE->usb_pending == 0u);
@@ -3443,6 +3465,7 @@ int shim_run_all(void) {
     t_isp_writes();
     t_sd_drive();
     t_usb_jack();
+    t_starred_read();
     t_sd_no_profile();
     printf("checks=%d failures=%d\n", g_checks, g_fail);
     return g_fail;

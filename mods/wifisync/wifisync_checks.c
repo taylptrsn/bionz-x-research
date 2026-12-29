@@ -18,7 +18,7 @@ typedef struct ws_check_result {
     uint32_t pass;
 } ws_check_result;
 
-#define WS_MAX_CHECKS 640u
+#define WS_MAX_CHECKS 720u
 
 ws_check_result g_checks[WS_MAX_CHECKS];
 uint32_t g_check_count;
@@ -73,6 +73,19 @@ static void fake_yield(void *ctx) { (void)ctx; g_fs.yields++; }
 static uint32_t g_read_chunk, g_read_fail_at, g_read_eof_at;
 static uint8_t g_io[4096];
 static ws_server g_srv;
+
+/* Fake starred.bin callback for GET /starred tests. */
+static uint8_t g_starred_img[512];
+static uint32_t g_starred_len;
+static int g_starred_rc;
+static int fake_starred_read(void *ctx, uint8_t *buf, uint32_t cap, uint32_t *len) {
+    (void)ctx;
+    if (g_starred_rc) return g_starred_rc;
+    if (g_starred_len > cap) return -1;
+    if (g_starred_len) ws_memcpy(buf, g_starred_img, g_starred_len);
+    *len = g_starred_len;
+    return 0;
+}
 
 static const uint8_t *base_name_of(const char *path) {
     const char *p = path, *b = path;
@@ -449,6 +462,8 @@ static void reset_all(void) {
     ws_memset(&g_fs, 0, sizeof(g_fs));
     ws_memset(&g_burst, 0, sizeof(g_burst));
     g_range_folder = 0;
+    g_starred_len = 0;
+    g_starred_rc = 0;
     ws_memset(&cfg, 0, sizeof(cfg));
     /* deterministic defaults */
     cfg.ssid[0] = 'A'; cfg.ssid[1] = '6'; cfg.ssid[2] = '4';   /* "A64" */
@@ -475,6 +490,7 @@ static void reset_all(void) {
     ws_memset(&plat, 0, sizeof(plat));
     plat.ctx = &g_fs; plat.now_ms = now_ms; plat.log = plog; plat.set_power = set_power;
     plat.should_stop = fake_should_stop;
+    plat.starred_read = fake_starred_read;
     g_stop_at_read = 0;
     g_rewrite_at_read = 0;
     g_cat_entries = 0;
@@ -4235,6 +4251,183 @@ static void run_isp_checks(void) {
     chk("cfg_isp_write_last_wins", c.isp_write == 0u);
 }
 
+/* ---- PWA routes, HTTP Basic auth and the shared starred.bin contract ---- */
+
+static uint32_t starred_build(uint8_t *buf, uint32_t cap, const char *const *recs, uint32_t n) {
+    uint32_t i, crc, len = WS_STARRED_HDR + n * WS_STARRED_REC;
+    if (len > cap) return 0;
+    buf[0] = 'W'; buf[1] = 'S'; buf[2] = 'S'; buf[3] = '1';
+    buf[4] = 1; buf[5] = WS_STARRED_REC; buf[6] = 0; buf[7] = 0;
+    buf[8] = (uint8_t)n; buf[9] = (uint8_t)(n >> 8); buf[10] = 0; buf[11] = 0;
+    for (i = 0; i < n; i++) ws_memcpy(buf + WS_STARRED_HDR + i * WS_STARRED_REC, recs[i], WS_STARRED_REC);
+    crc = ws_crc32(&g_srv, buf + WS_STARRED_HDR, n * WS_STARRED_REC);
+    buf[12] = (uint8_t)crc; buf[13] = (uint8_t)(crc >> 8);
+    buf[14] = (uint8_t)(crc >> 16); buf[15] = (uint8_t)(crc >> 24);
+    return len;
+}
+
+static void starred_recrc(uint8_t *buf, uint32_t n) {
+    uint32_t crc = ws_crc32(&g_srv, buf + WS_STARRED_HDR, n * WS_STARRED_REC);
+    buf[12] = (uint8_t)crc; buf[13] = (uint8_t)(crc >> 8);
+    buf[14] = (uint8_t)(crc >> 16); buf[15] = (uint8_t)(crc >> 24);
+}
+
+static void pwa_req(const char *req) {
+    ws_conn k;
+    conn_init(&g_conn, &g_srv, req);
+    k = conn_ops(&g_conn);
+    (void)ws_http_serve(&g_srv, &k);
+}
+
+static void run_pwa_starred_checks(void) {
+    static const char *recs3[] = { "100MSDCF" "DSC00001.JPG", "100MSDCF" "DSC00002.ARW",
+                                   "101MSDCF" "DSC00003.JPG" };
+    uint8_t img[512], tmp[512];
+    uint32_t rlen, cnt = 0;
+    const char *body;
+
+    reset_all();
+    /* The PWA page, manifest, icon and /starred all require Basic auth with the
+     * configured AP passphrase; a 401 names the realm and serves no asset. */
+    pwa_req("GET / HTTP/1.1\r\n\r\n");
+    chk("pwa_root_401_without_auth", contains(g_conn.resp, "HTTP/1.1 401 Unauthorized") &&
+        contains(g_conn.resp, "WWW-Authenticate: Basic realm=\"WiFiSync\"") &&
+        contains(g_conn.resp, "{\"error\":\"auth\"}") && !contains(g_conn.resp, "<!doctype"));
+    pwa_req("GET / HTTP/1.1\r\nAuthorization: Basic d2lmaXN5bmM6eQ==\r\n\r\n");  /* wifisync:y */
+    chk("pwa_root_401_wrong_pass", contains(g_conn.resp, "HTTP/1.1 401 "));
+    pwa_req("GET / HTTP/1.1\r\nAuthorization: Bearer d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("pwa_root_401_wrong_scheme", contains(g_conn.resp, "HTTP/1.1 401 "));
+    pwa_req("GET / HTTP/1.1\r\nAuthorization: Basic !!!!\r\n\r\n");
+    chk("pwa_root_401_bad_base64", contains(g_conn.resp, "HTTP/1.1 401 "));
+    pwa_req("GET /starred HTTP/1.1\r\n\r\n");
+    chk("starred_401_without_auth", contains(g_conn.resp, "HTTP/1.1 401 ")); 
+    pwa_req("POST / HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("pwa_post_405", contains(g_conn.resp, "HTTP/1.1 405 "));
+    pwa_req("POST /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("starred_post_405", contains(g_conn.resp, "HTTP/1.1 405 "));
+
+    pwa_req("GET / HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    body = resp_body(g_conn.resp);
+    chk("pwa_root_200_gzip", contains(g_conn.resp, "HTTP/1.1 200 OK") &&
+        contains(g_conn.resp, "Content-Type: text/html; charset=utf-8") &&
+        contains(g_conn.resp, "Content-Encoding: gzip") &&
+        body && g_conn.resp_len - (uint32_t)(body - g_conn.resp) > 200u &&
+        (uint8_t)body[0] == 0x1f && (uint8_t)body[1] == 0x8b && (uint8_t)body[2] == 8);
+    pwa_req("GET /index.html HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("pwa_index_200_gzip", contains(g_conn.resp, "HTTP/1.1 200 OK") &&
+        contains(g_conn.resp, "Content-Encoding: gzip"));
+    pwa_req("GET /app.webmanifest HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("pwa_manifest_200", contains(g_conn.resp, "HTTP/1.1 200 OK") &&
+        contains(g_conn.resp, "Content-Type: application/manifest+json") &&
+        contains(resp_body(g_conn.resp), "\"name\": \"WiFiSync\"") &&
+        contains(resp_body(g_conn.resp), "\"/icon.svg\""));
+    pwa_req("GET /icon.svg HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("pwa_icon_200", contains(g_conn.resp, "HTTP/1.1 200 OK") &&
+        contains(g_conn.resp, "Content-Type: image/svg+xml") &&
+        contains(resp_body(g_conn.resp), "<svg "));
+
+    /* Another passphrase in the server's cfg is the one Basic auth accepts. */
+    ws_memcpy(g_srv.cfg.psk, "a6400-wifisync", 15u);
+    pwa_req("GET / HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6YTY0MDAtd2lmaXN5bmM=\r\n\r\n");
+    chk("pwa_auth_uses_configured_psk", contains(g_conn.resp, "HTTP/1.1 200 OK"));
+    pwa_req("GET / HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n" "\r\n");
+    chk("pwa_auth_old_psk_rejected", contains(g_conn.resp, "HTTP/1.1 401 "));
+    ws_memset(g_srv.cfg.psk, 0, sizeof(g_srv.cfg.psk));
+    g_srv.cfg.psk[0] = 'x';
+
+    /* Missing starred file: an empty valid list, not an error. */
+    pwa_req("GET /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n" "\r\n");
+    chk("starred_empty_200", contains(g_conn.resp, "HTTP/1.1 200 OK") &&
+        contains(g_conn.resp, "Content-Type: text/plain") &&
+        contains(g_conn.resp, "X-Starred-Count: 0") &&
+        contains(g_conn.resp, "Content-Length: 0") &&
+        resp_body(g_conn.resp) && resp_body(g_conn.resp)[0] == 0);
+
+    /* Valid header-only image and the three sorted records. */
+    rlen = starred_build(img, sizeof(img), recs3, 0);
+    g_starred_len = rlen;
+    ws_memcpy(g_starred_img, img, rlen);
+    cnt = 99;
+    chk("starred_validate_empty_image", ws_starred_validate(&g_srv, img, rlen, &cnt) == 0 && cnt == 0u);
+    rlen = starred_build(img, sizeof(img), recs3, 3);
+    cnt = 99;
+    chk("starred_validate_three_records", ws_starred_validate(&g_srv, img, rlen, &cnt) == 0 && cnt == 3u);
+    g_starred_len = rlen;
+    ws_memcpy(g_starred_img, img, rlen);
+    pwa_req("GET /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n" "\r\n");
+    chk("starred_served_sorted_lines", contains(g_conn.resp, "HTTP/1.1 200 OK") &&
+        contains(g_conn.resp, "X-Starred-Count: 3") &&
+        contains(g_conn.resp, "Content-Length: 66") &&
+        contains(resp_body(g_conn.resp),
+                 "100MSDCF/DSC00001.JPG\n100MSDCF/DSC00002.ARW\n101MSDCF/DSC00003.JPG\n"));
+
+    /* Validation failures: each class has its own code, and a corrupt image is
+     * never served (503 bad_starred), all-or-nothing. */
+    cnt = 99;
+    chk("starred_validate_short_image", ws_starred_validate(&g_srv, img, rlen - 1u, &cnt) == -1);
+    ws_memcpy(tmp, img, rlen);
+    tmp[0] = 'X';
+    chk("starred_validate_bad_magic", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -1);
+    ws_memcpy(tmp, img, rlen);
+    tmp[4] = 2;
+    chk("starred_validate_bad_version", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -1);
+    ws_memcpy(tmp, img, rlen);
+    tmp[5] = 19;
+    chk("starred_validate_bad_recsize", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -1);
+    ws_memcpy(tmp, img, rlen);
+    tmp[6] = 1;
+    chk("starred_validate_bad_reserved", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -1);
+    ws_memcpy(tmp, img, rlen);
+    tmp[12] ^= 1;
+    chk("starred_validate_bad_crc", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -2);
+    ws_memcpy(tmp, img, rlen);
+    tmp[WS_STARRED_HDR] = '0';      /* folder must start 1..9 */
+    starred_recrc(tmp, 3);
+    chk("starred_validate_bad_folder", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -3);
+    ws_memcpy(tmp, img, rlen);
+    tmp[WS_STARRED_HDR + 8u + 7u] = '0';   /* DSC00000.JPG: number 0 */
+    starred_recrc(tmp, 3);
+    chk("starred_validate_bad_name", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -3);
+    ws_memcpy(tmp, img, rlen);
+    { uint8_t one[WS_STARRED_REC]; ws_memcpy(one, tmp + WS_STARRED_HDR, WS_STARRED_REC);
+      ws_memcpy(tmp + WS_STARRED_HDR, tmp + WS_STARRED_HDR + WS_STARRED_REC, WS_STARRED_REC);
+      ws_memcpy(tmp + WS_STARRED_HDR + WS_STARRED_REC, one, WS_STARRED_REC); }
+    starred_recrc(tmp, 3);
+    chk("starred_validate_unsorted", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -4);
+    ws_memcpy(tmp, img, rlen);
+    ws_memcpy(tmp + WS_STARRED_HDR + WS_STARRED_REC, tmp + WS_STARRED_HDR, WS_STARRED_REC);
+    starred_recrc(tmp, 3);
+    chk("starred_validate_duplicate", ws_starred_validate(&g_srv, tmp, rlen, &cnt) == -4);
+
+    ws_memcpy(tmp, img, rlen);
+    tmp[12] ^= 1;
+    g_starred_len = rlen;
+    ws_memcpy(g_starred_img, tmp, rlen);
+    pwa_req("GET /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n" "\r\n");
+    chk("starred_bad_crc_503", contains(g_conn.resp, "HTTP/1.1 503 Service Unavailable") &&
+        contains(g_conn.resp, "bad_starred"));
+    g_starred_len = rlen;
+    ws_memcpy(g_starred_img, img, rlen);
+
+    /* Callback failures and a server with no callback at all. */
+    g_starred_rc = -1;
+    pwa_req("GET /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n" "\r\n");
+    chk("starred_read_error_503", contains(g_conn.resp, "HTTP/1.1 503 ") &&
+        contains(g_conn.resp, "starred_unavailable"));
+    g_starred_rc = 0;
+    g_srv.plat.starred_read = 0;
+    pwa_req("GET /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n" "\r\n");
+    chk("starred_no_callback_503", contains(g_conn.resp, "HTTP/1.1 503 ") &&
+        contains(g_conn.resp, "no_starred"));
+    g_srv.plat.starred_read = fake_starred_read;
+
+    /* Request log route names for the new surface. */
+    g_cap_n = 0;
+    pwa_req("GET / HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    pwa_req("GET /starred HTTP/1.1\r\n" "Authorization: Basic d2lmaXN5bmM6eA==\r\n\r\n");
+    chk("req_log_pwa_starred_routes", logged("req pwa 0", 0) && logged("req starred 0", 0));
+}
+
 int ws_run_checks(void);
 
 int ws_run_checks(void) {
@@ -4401,6 +4594,7 @@ int ws_run_checks(void) {
     chk("http_setup_one_pending", ws_queue_pending(&g_srv) == 1u);
     run_protocol_checks();
     run_isp_checks();
+    run_pwa_starred_checks();
 
     /* ---- power machine ---- */
     reset_all();

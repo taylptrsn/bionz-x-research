@@ -176,6 +176,12 @@ typedef struct ws_platform {
     int (*isp_status)(void *ctx, char *json_out, uint32_t cap);
     int (*isp_apply)(void *ctx, const char *body, uint32_t len);
     int (*isp_reset)(void *ctx);
+    /* Optional: read the shared starred list (/tmp_bt/wifisync/starred.bin)
+     * into buf. 0 on success with *len set (0 when the file does not exist
+     * yet), negative on a read error or when the image is larger than cap.
+     * The core validates magic, version, CRC-32, DCF names and sort order
+     * (ws_starred_validate) before serving GET /starred. */
+    int (*starred_read)(void *ctx, uint8_t *buf, uint32_t cap, uint32_t *len);
 } ws_platform;
 
 struct ws_config {
@@ -282,6 +288,34 @@ typedef struct ws_cat_ops {
 int ws_cat_folder_ok(const char *s);
 /* "XXXXNNNN.JPG" or ".ARW": four of A-Z, 0-9, '_', a number 0001..9999. */
 int ws_cat_name_ok(const char *s);
+
+/* Shared starred list, /tmp_bt/wifisync/starred.bin (volatile RAM tmpfs).
+ * One writer at a time (MenuTouchFull Fast Playback Culling in PR 3.3; the
+ * schema is shared with WiFiSync): writes starred.bin.tmp then SYS_rename()
+ * over starred.bin, so readers see the old or the new image, never a torn
+ * one. Little-endian, fixed sizes, no padding:
+ *
+ *   header, 16 bytes
+ *     0..3   magic "WSS1" (WS_STARRED_MAGIC, little-endian 0x31535357)
+ *     4      version = 1
+ *     5      record size = 20
+ *     6..7   reserved = 0
+ *     8..11  count N (records)
+ *     12..15 CRC-32 (IEEE, init/final 0xFFFFFFFF as ws_crc32) of the N*20
+ *            record bytes that follow the header
+ *   record i, 20 bytes
+ *     0..7   DCF folder (8 ASCII characters, ws_cat_folder_ok after copying)
+ *     8..19  DCF file name (12 ASCII characters, ws_cat_name_ok after copying)
+ *
+ * Records are sorted strictly ascending by the 20-byte record bytes (folder,
+ * then file: plain byte order). Duplicates are invalid. A valid file is
+ * exactly 16 + N*20 bytes; the host/mod read buffer bounds N (13,106 records
+ * in the core's 256 KiB buffer). No other header field or trailer exists. */
+#define WS_STARRED_MAGIC   0x31535357u
+#define WS_STARRED_HDR     16u
+#define WS_STARRED_REC     20u
+#define WS_STARRED_FOLDER  8u
+#define WS_STARRED_NAME    12u
 /* FAT date and time as "YYYY-MM-DDTHH:MM:SS" (camera local time, no zone)
  * into out (20 bytes). 0, or -1 for a value that is not a valid date. */
 int ws_fat_datetime(uint16_t fat_date, uint16_t fat_time, char out[20]);
@@ -516,6 +550,11 @@ void ws_crc_init(ws_server *s);
 /* ---- CRC-32 (IEEE 802.3, reflected, init/final 0xFFFFFFFF) -------------- */
 uint32_t ws_crc32(const ws_server *s, const void *buf, uint32_t len);
 uint32_t ws_crc32_update(const ws_server *s, uint32_t crc, const void *buf, uint32_t len);
+
+/* Validate a starred.bin image (schema above). 0 valid with *count set;
+ * -1 bad size or header, -2 bad CRC-32, -3 bad record, -4 records not
+ * strictly ascending (unsorted or duplicated). */
+int ws_starred_validate(const ws_server *s, const uint8_t *buf, uint32_t len, uint32_t *count);
 
 /* ---- queue ------------------------------------------------------------- */
 void ws_queue_reset(ws_server *s);

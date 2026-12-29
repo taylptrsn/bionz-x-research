@@ -275,14 +275,40 @@ static uint32_t file_len(const char *path) {
     return r < 0 ? 0u : (uint32_t)r;
 }
 
+/* Shared starred list (MenuTouchFull v3 writes it atomically from its own
+ * mod; WiFiSync only reads it): /tmp_bt/wifisync/starred.bin, schema in
+ * wifisync_core.h. A missing file is an empty list; a read error or an
+ * image larger than the core's buffer is an error (GET /starred answers
+ * 503 and never serves records that were not validated whole). */
+static int platform_starred_read(void *ctx, uint8_t *buf, uint32_t cap, uint32_t *out_len) {
+    const char *path = "/tmp_bt/wifisync/starred.bin";
+    int fd, size, n;
+    uint32_t len = 0;
+    (void)ctx;
+    *out_len = 0;
+    fd = ml_open(path, O_RDONLY);
+    if (fd < 0) return fd == -2 ? 0 : -1;      /* -2 = ENOENT: no list yet */
+    size = sc3(SYS_lseek, fd, 0, 2 /* SEEK_END */);
+    if (size < 0 || (uint32_t)size > cap) { ml_close(fd); return -1; }
+    if (sc3(SYS_lseek, fd, 0, 0 /* SEEK_SET */) < 0) { ml_close(fd); return -1; }
+    while (len < (uint32_t)size) {
+        n = ml_read(fd, buf + len, (uint32_t)size - len);
+        if (n <= 0) { ml_close(fd); return -1; }
+        len += (uint32_t)n;
+    }
+    ml_close(fd);
+    *out_len = len;
+    return 0;
+}
+
 /* /tmp_bt is a 1 MiB tmpfs shared with Sony: the logs the AP writes there
- * (ap.sh's ap.log, wpa_supplicant's wpa.log) are emptied once past 32 KiB.
+ * (ap.sh's ap.log, wpa_supplicant's wpa.log) are emptied once past 16 KiB.
  * Their writers append (O_APPEND), so they go on at the new end. No fork. */
 #ifndef WS_AP_LOG_MAX                      /* the host shim's files are small */
-#define WS_AP_LOG_MAX 32768u
+#define WS_AP_LOG_MAX 16384u
 #endif
 static void ap_log_cap(const char *path) {
-    static const char note[] = "[wifisync] log emptied at 32 KiB\n";
+    static const char note[] = "[wifisync] log emptied at 16 KiB\n";
     if (file_len(path) > WS_AP_LOG_MAX) {
         int fd = ml_open(path, O_WR_TRUNC);
         if (fd >= 0) {
@@ -357,9 +383,9 @@ static uint32_t platform_now_cb(void *ctx) { (void)ctx; return platform_now(); }
 
 static void log_ring_push(const char *msg, uint32_t value);   /* after WS_STATE below */
 
-/* wifisync.log (tmpfs) stops growing near 64 KiB: one "log_full" line, then
+/* wifisync.log (tmpfs) stops growing near 8 KiB: one "log_full" line, then
  * nothing more until the file is removed. The RAM ring (/log) keeps going. */
-#define WS_LOG_FILE_MAX  65536u
+#define WS_LOG_FILE_MAX  8192u
 #define WS_LOG_FILE_STOP (WS_LOG_FILE_MAX - 128u)
 static uint32_t *log_full_said(void);   /* in the mod state, defined below it */
 
@@ -4267,6 +4293,7 @@ static void suspend_hook_remove(void) {
  * suspend hook still covers power-save sleeps. ---- */
 #define WS_BUS_OWNER            0x32534657u /* unique per-mod BUS1 owner token */
 #define WS_KEY_USB_JACK         0x15040010u
+#define WS_KEY_REMOTE_FORMAT    0x1A00002Eu   /* [menu-touch-ui] H01: never delivered */
 #define WS_UI_DRAIN_EVENT       0x150FFF01u
 #define WS_BUS_API_MAGIC        0x31535542u /* "BUS1" */
 #define WS_SHIM_MAGIC           0x4853324Du /* "M2SH" */
@@ -4302,10 +4329,12 @@ typedef struct {
     int      (*ui_drain_unregister)(int handle);
 } ws_bus_api_t;
 
+#ifndef WS_ADAPTER_SHIM       /* host shim is 64-bit: pointer fields are twice as wide */
 _Static_assert(__builtin_offsetof(ws_bus_api_t, ev_subscribe) == 0x10u, "MlBusApi ABI");
 _Static_assert(__builtin_offsetof(ws_bus_api_t, push_event) == 0x18u, "MlBusApi ABI");
 _Static_assert(__builtin_offsetof(ws_bus_api_t, cleanup_owner) == 0x54u, "MlBusApi ABI");
 _Static_assert(__builtin_offsetof(ws_bus_api_t, ui_drain_register) == 0x58u, "MlBusApi ABI");
+#endif
 
 static int ws_bus_valid_va(uint32_t va) {
     return va >= 0x00100000u && (va & 3u) == 0u;
@@ -4383,9 +4412,12 @@ static ws_bus_api_t *ws_bus_cached(void) {
     return bus;
 }
 
-/* ev thread: never block. Swallow the jack event; the worker owns teardown. */
+/* ev thread: never block. Swallow the jack event (the worker owns teardown)
+ * and always block KEY_REMOTE_FORMAT (0x1A00002E, H01: a remote-format key
+ * never reaches stock handling through this subscription). */
 static int ws_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
     (void)mgr; (void)ev; (void)notify; (void)user;
+    if (event_id == WS_KEY_REMOTE_FORMAT) return 1; /* MLV2_EVT_SWALLOW, H01 block */
     if (event_id != WS_KEY_USB_JACK) return 0; /* MLV2_EVT_PASS */
     if (!WS_STATE->ready || !WS_STATE->session) return 0;
     if (WS_STATE->usb_pending || WS_STATE->usb_replay || WS_STATE->srv.suspending) return 1;
@@ -4565,6 +4597,7 @@ static void old_worker_callbacks(void) {
     s->fs.close = wfs_close;
     s->cat.list = fsys_cat_list;
     s->cat.stat = fsys_cat_stat;
+    s->plat.starred_read = platform_starred_read;
     (void)fsys_resolve();       /* wfs_* answer -1 until the Fsys entry points are back */
 }
 
@@ -5681,6 +5714,7 @@ __attribute__((used)) void ws_on(int on) {
     plat.isp_status = platform_isp_status;
     plat.isp_apply = platform_isp_apply;
     plat.isp_reset = platform_isp_reset;
+    plat.starred_read = platform_starred_read;
     ws_init(&WS_STATE->srv, &cfg, &fs, &plat, WS_STATE->io, sizeof(WS_STATE->io));
     WS_STATE->srv.cat.ctx = 0;
     WS_STATE->srv.cat.list = fsys_cat_list;          /* the card catalog */

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#048f9f">
+<title>WiFiSync</title>
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;max-width:640px}
+h1{font-size:20px;margin:0 0 8px}
+h2{font-size:16px;margin:18px 0 6px}
+p{color:#9db4b8;font-size:14px}
+button{background:#048f9f;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:15px}
+ul{list-style:none;padding:0;margin:0}
+li{padding:10px 12px;margin:6px 0;background:#222;border-radius:8px;font-family:monospace;font-size:14px;word-break:break-all}
+li a{color:#7fd4e0;text-decoration:none}
+#err{color:#f88;font-size:14px}
+#warn{color:#f2c14e;font-size:13px;display:none}
+</style>
+</head>
+<body>
+<h1>WiFiSync</h1>
+<p id="stat">Loading…</p>
+<p id="warn">Published Wi-Fi passphrase in use: anyone nearby who knows it can reach this page. Set your own psk in wifisync.cfg.</p>
+<button id="reload" type="button">Reload</button>
+<p id="err"></p>
+<h2>Starred</h2>
+<ul id="list"><li>Loading…</li></ul>
+<script>
+"use strict";
+function fmtBytes(n){
+  n=Number(n)||0;
+  if(n<1024) return n+' B';
+  if(n<1048576) return (n/1024).toFixed(1)+' KB';
+  return (n/1048576).toFixed(1)+' MB';
+}
+async function load(){
+  const list=document.getElementById('list'), stat=document.getElementById('stat');
+  const err=document.getElementById('err'), warn=document.getElementById('warn');
+  err.textContent=''; list.innerHTML='<li>Loading…</li>';
+  try{
+    const res=await fetch('/status',{cache:'no-store',credentials:'same-origin'});
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const st=await res.json();
+    stat.textContent=(st.body_name||st.model||'camera')+': '+(st.queue_ready||0)+' queued ('+
+      fmtBytes(st.bytes_pending)+') · served '+(st.files_served||0)+
+      ' · captures '+(st.captures||0)+' · '+(st.capture_mode||'');
+    warn.style.display=st.weak_passphrase?'block':'none';
+  }catch(e){ stat.textContent='Status unavailable'; }
+  try{
+    const res=await fetch('/starred',{cache:'no-store',credentials:'same-origin'});
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const txt=await res.text();
+    const rows=txt.split('\n').filter(function(x){return x.length>0;});
+    list.innerHTML='';
+    if(!rows.length){
+      list.innerHTML='<li>No starred photos yet. Star them in playback (delete key / culling).</li>';
+      return;
+    }
+    rows.forEach(function(r){
+      const parts=r.split('/');
+      const li=document.createElement('li');
+      if(parts.length===2){
+        const a=document.createElement('a');
+        a.href='/cpreview/'+encodeURIComponent(parts[0])+'/'+encodeURIComponent(parts[1]);
+        a.target='_blank'; a.rel='noopener'; a.textContent=r;
+        li.appendChild(a);
+      } else li.textContent=r;
+      list.appendChild(li);
+    });
+  }catch(e){ list.innerHTML=''; err.textContent='Starred list unavailable: '+e; }
+}
+document.getElementById('reload').addEventListener('click',load);
+load();
+</script>
+</body>
+</html>

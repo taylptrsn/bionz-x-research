@@ -1,5 +1,6 @@
 /* WiFiSync camera-side core implementation. Freestanding: no libc, no heap. */
 #include "wifisync_core.h"
+#include "wifisync_pwa.h"   /* gzipped PWA page, web app manifest and icon (gen_pwa_header.py) */
 
 /* ---- callbacks, each read once --------------------------------------------
  * Mod Loader v2 zeroes the mod's state (this ws_server included) at every ON,
@@ -404,6 +405,40 @@ static void put_le32(uint8_t *p, uint32_t v) {
 
 static uint32_t get_le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* ---- shared starred list: /tmp_bt/wifisync/starred.bin (schema in the header) ---- */
+
+static int starred_rec_cmp(const uint8_t *a, const uint8_t *b) {
+    uint32_t i;
+    for (i = 0; i < WS_STARRED_REC; i++)
+        if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+}
+
+int ws_starred_validate(const ws_server *s, const uint8_t *buf, uint32_t len, uint32_t *count) {
+    uint32_t n, i;
+    const uint8_t *prev = 0;
+    if (!buf || len < WS_STARRED_HDR) return -1;
+    if (get_le32(buf) != WS_STARRED_MAGIC) return -1;
+    if (buf[4] != 1u || buf[5] != WS_STARRED_REC || buf[6] != 0u || buf[7] != 0u) return -1;
+    n = get_le32(buf + 8);
+    if (n > (0xFFFFFFFFu - WS_STARRED_HDR) / WS_STARRED_REC) return -1;
+    if (len != WS_STARRED_HDR + n * WS_STARRED_REC) return -1;
+    if (ws_crc32(s, buf + WS_STARRED_HDR, n * WS_STARRED_REC) != get_le32(buf + 12)) return -2;
+    for (i = 0; i < n; i++) {
+        const uint8_t *r = buf + WS_STARRED_HDR + i * WS_STARRED_REC;
+        char folder[WS_STARRED_FOLDER + 1u], name[WS_STARRED_NAME + 1u];
+        ws_memcpy(folder, r, WS_STARRED_FOLDER);
+        folder[WS_STARRED_FOLDER] = 0;
+        ws_memcpy(name, r + WS_STARRED_FOLDER, WS_STARRED_NAME);
+        name[WS_STARRED_NAME] = 0;
+        if (!ws_cat_folder_ok(folder) || !ws_cat_name_ok(name)) return -3;
+        if (prev && starred_rec_cmp(prev, r) >= 0) return -4;
+        prev = r;
+    }
+    if (count) *count = n;
+    return 0;
 }
 
 void ws_delivered_header(const ws_server *s, uint8_t out[8]) {
@@ -1843,6 +1878,140 @@ static int send_error(ws_conn *c, uint32_t code, const char *reason, const char 
     return c->send(c->ctx, body, ws_strlen(body));
 }
 
+/* ---- PWA and /starred: HTTP Basic with the configured AP passphrase ------------
+ * The PWA page, manifest, icon and the shared starred list are gated by
+ * "Authorization: Basic base64("wifisync:" + cfg.psk)". The passphrase is the
+ * one the phone already used to join the access point; with a published
+ * weak_passphrase it is public, as the catalog warning already says. The
+ * existing queue and catalog routes are unchanged (the owner's choice). */
+static int basic_auth_ok(const ws_server *s, const char *head) {
+    const char *v = header_value(head, "Authorization", 13);
+    char raw[96];
+    uint32_t i, ri = 0, n = 0, bits = 0, acc = 0, pad = 0, plen, expect;
+    static const char pre[] = "wifisync:";
+    if (!v) return 0;
+    if (!((v[0] == 'B' || v[0] == 'b') && (v[1] == 'A' || v[1] == 'a') &&
+          (v[2] == 'S' || v[2] == 's') && (v[3] == 'I' || v[3] == 'i') &&
+          (v[4] == 'C' || v[4] == 'c'))) return 0;
+    v += 5;
+    while (*v == ' ' || *v == '\t') v++;
+    while (v[n] && v[n] != '\r' && v[n] != '\n') n++;
+    if (!n || (n & 3u) != 0u || n > 96u) return 0;
+    for (i = 0; i < n; i++) {
+        char ch = v[i];
+        uint32_t d;
+        if (ch == '=') {
+            pad++;
+            if (pad > 2u || i < n - 2u) return 0;
+            continue;
+        }
+        if (pad) return 0;                       /* only padding at the end */
+        if (ch >= 'A' && ch <= 'Z') d = (uint32_t)(ch - 'A');
+        else if (ch >= 'a' && ch <= 'z') d = (uint32_t)(ch - 'a') + 26u;
+        else if (ch >= '0' && ch <= '9') d = (uint32_t)(ch - '0') + 52u;
+        else if (ch == '+') d = 62u;
+        else if (ch == '/') d = 63u;
+        else return 0;
+        acc = (acc << 6) | d;
+        bits += 6u;
+        if (bits >= 8u) {
+            bits -= 8u;
+            if (ri >= sizeof(raw)) return 0;
+            raw[ri++] = (char)((acc >> bits) & 0xFFu);
+        }
+    }
+    plen = ws_strlen(s->cfg.psk);
+    expect = (uint32_t)(sizeof(pre) - 1u) + plen;
+    if (expect > sizeof(raw) || ri != expect) return 0;
+    {
+        uint8_t diff = 0;
+        for (i = 0; i < 9u; i++) diff |= (uint8_t)(raw[i] ^ pre[i]);
+        for (i = 0; i < plen; i++) diff |= (uint8_t)(raw[9u + i] ^ s->cfg.psk[i]);
+        return diff == 0u;
+    }
+}
+
+static int send_401(ws_conn *c) {
+    static const char body[] = "{\"error\":\"auth\"}";
+    static const char head[] = "HTTP/1.1 401 Unauthorized\r\n"
+                               "WWW-Authenticate: Basic realm=\"WiFiSync\", charset=\"UTF-8\"\r\n"
+                               "Content-Type: application/json\r\n"
+                               "Content-Length: 16\r\n"
+                               "Cache-Control: no-store\r\n"
+                               "Connection: close\r\n\r\n";
+    if (send_str(c, head) != 0) return -1;
+    return c->send(c->ctx, body, 16u);
+}
+
+static int send_asset(ws_conn *c, const char *ctype, const uint8_t *data, uint32_t len, int gzip) {
+    char head[256];
+    ws_buf b;
+    buf_init(&b, head, sizeof(head));
+    buf_puts(&b, "HTTP/1.1 200 OK\r\nContent-Type: ");
+    buf_puts(&b, ctype);
+    if (gzip) buf_puts(&b, "\r\nContent-Encoding: gzip");
+    buf_puts(&b, "\r\nCache-Control: no-cache\r\nContent-Length: ");
+    buf_putu(&b, len);
+    buf_puts(&b, "\r\nConnection: close\r\n\r\n");
+    if (b.over) return -1;
+    if (c->send(c->ctx, head, b.len) != 0) return -1;
+    return c->send(c->ctx, data, len);
+}
+
+static int serve_pwa_asset(ws_server *s, ws_conn *c, const char *head, const char *target) {
+    if (!basic_auth_ok(s, head)) return send_401(c);
+    if (ws_streq(target, "/") || ws_streq(target, "/index.html"))
+        return send_asset(c, "text/html; charset=utf-8", ws_pwa_gz, WS_PWA_GZ_LEN, 1);
+    if (ws_streq(target, "/app.webmanifest"))
+        return send_asset(c, "application/manifest+json", ws_pwa_manifest, WS_PWA_MANIFEST_LEN, 0);
+    return send_asset(c, "image/svg+xml", ws_pwa_icon, WS_PWA_ICON_LEN, 0);
+}
+
+static int serve_starred(ws_server *s, ws_conn *c, const char *head) {
+    int (*rf)(void *, uint8_t *, uint32_t, uint32_t *) = WS_ONCE(s->plat.starred_read);
+    uint8_t *buf = WS_ONCE(s->io);
+    uint32_t cap = WS_ONCE(s->io_cap), len = 0, count = 0, body_len, i;
+    char hbuf[192];
+    ws_buf b;
+    if (!basic_auth_ok(s, head)) return send_401(c);
+    if (!rf) return send_error(c, 503, "Service Unavailable", "{\"error\":\"no_starred\"}");
+    if (!buf || cap < WS_STARRED_HDR)
+        return send_error(c, 503, "Service Unavailable", "{\"error\":\"starred_unavailable\"}");
+    if (rf(s->plat.ctx, buf, cap, &len) != 0)
+        return send_error(c, 503, "Service Unavailable", "{\"error\":\"starred_unavailable\"}");
+    if (len && ws_starred_validate(s, buf, len, &count) != 0)
+        return send_error(c, 503, "Service Unavailable", "{\"error\":\"bad_starred\"}");
+    body_len = count * (WS_STARRED_FOLDER + 1u + WS_STARRED_NAME + 1u);
+    buf_init(&b, hbuf, sizeof(hbuf));
+    buf_puts(&b, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Starred-Count: ");
+    buf_putu(&b, count);
+    buf_puts(&b, "\r\nContent-Length: ");
+    buf_putu(&b, body_len);
+    buf_puts(&b, "\r\nConnection: close\r\n\r\n");
+    if (b.over || c->send(c->ctx, hbuf, b.len) != 0) return -1;
+    if (!body_len) return 0;
+    {
+        uint8_t chunk[16u * (WS_STARRED_FOLDER + 1u + WS_STARRED_NAME + 1u)];
+        i = 0;
+        while (i < count) {
+            uint32_t k = 0, n = 0;
+            while (i + k < count && k < 16u) {
+                const uint8_t *r = buf + WS_STARRED_HDR + (i + k) * WS_STARRED_REC;
+                ws_memcpy(chunk + n, r, WS_STARRED_FOLDER);
+                n += WS_STARRED_FOLDER;
+                chunk[n++] = '/';
+                ws_memcpy(chunk + n, r + WS_STARRED_FOLDER, WS_STARRED_NAME);
+                n += WS_STARRED_NAME;
+                chunk[n++] = '\n';
+                k++;
+            }
+            if (c->send(c->ctx, chunk, n) != 0) return -1;
+            i += k;
+        }
+    }
+    return 0;
+}
+
 static uint32_t now_ms(const ws_server *s) {
     return cb_now(s);
 }
@@ -3197,6 +3366,9 @@ static void log_req(ws_server *s, const char *target, uint32_t range_start) {
     else if (ws_strneq(target, "/cfile/", 7)) route = "cfile";
     else if (ws_strneq(target, "/cpreview/", 10)) route = "cpreview";
     else if (ws_strneq(target, "/cinfo/", 7)) route = "cinfo";
+    else if (ws_strneq(target, "/starred", 8)) route = "starred";
+    else if (ws_streq(target, "/") || ws_strneq(target, "/index.html", 11) ||
+             ws_strneq(target, "/app.webmanifest", 15) || ws_strneq(target, "/icon.svg", 9)) route = "pwa";
     buf_init(&b, m, sizeof(m));
     buf_puts(&b, "req ");
     buf_puts(&b, route);
@@ -3457,8 +3629,16 @@ static int http_serve_one(ws_server *s, ws_conn *c) {
     if (ws_streq(method, "GET") && ws_streq(target, "/log")) {
         return send_log(s, c);
     }
-    if (ws_streq(method, "GET") && ws_streq(target, "/")) {
-        return send_error(c, 200, "OK", "{\"service\":\"wifisync\",\"protocol\":1}");
+    if (ws_streq(target, "/") || ws_streq(target, "/index.html") ||
+        ws_streq(target, "/app.webmanifest") || ws_streq(target, "/icon.svg")) {
+        if (!ws_streq(method, "GET"))
+            return send_error(c, 405, "Method Not Allowed", "{\"error\":\"method\"}");
+        return serve_pwa_asset(s, c, req, target);
+    }
+    if (ws_streq(target, "/starred")) {
+        if (!ws_streq(method, "GET"))
+            return send_error(c, 405, "Method Not Allowed", "{\"error\":\"method\"}");
+        return serve_starred(s, c, req);
     }
     if (ws_streq(method, "GET") && ws_strneq(target, "/events", 7)) {
         uint32_t since = 0;

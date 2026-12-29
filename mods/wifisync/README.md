@@ -1,8 +1,10 @@
 # WiFiSync — camera-side `.JPG` / `.ARW` background transfer
 
+ILCE-7C FW 2.03 graduation (trust row, Family-B `sd_drive`, USB teardown, `KEY_REMOTE_FORMAT` block), phone PWA and shared `starred.bin` work: `taylptrsn`.
+
 | | |
 | :--- | :--- |
-| **Status** | **Proof of concept.** Test builds of this code ran on one ILCE-6400 (`8.2.5.7`) in supervised sessions: AP up on 36/80, `ap_health` 15; a camera suspend with the driver loaded rebooted the camera, which the suspend handling below addresses; build `b211c054`, with the same suspend handling, synced about 400 photos and resumed by itself after a real power-save sleep (owner's observation; its `/log` lines were not collected). This tree adds camera profiles: one package for the ILCE-6400 `8.2.5.7` and `8.2.6.0`, the ILCE-6400A 1.01, the ILCE-6100, the ILCE-6600 1.10 and the ILCE-7RM3A (`8.2.6.0`), and the ILCE-7M3 4.04 (`8.2.7.6`), and, on offline proof only, the ILCE-7C 2.00 and 2.03 and ZV-E10 2.02 (a newer Fsys library; on the ZV-E10 ON is refused until its Wi-Fi power pin is known). The package `3d9e46b3` (commit `0c0248f5`: the five profiles before the ILCE-6600's, with the WL_REG_ON pin fixed at group 9, bit 18) ran on one ILCE-6400 `8.2.5.7` on 2026-11-30 (owner's observation: Wi-Fi up after ON; a RAW+JPG burst taken during a sync arrived in full; the sync resumed by itself after a power-save sleep; no restart; no `/status` or log lines were collected). The package `e88c78fd` (the tree before the card catalog) adds the ILCE-6600, ILCE-7M3, ILCE-7C and ZV-E10 profiles and their trampolines, and takes the WL_REG_ON pin from the profile (on the seven bodies before the ILCE-7C, the same ioctl bytes as `3d9e46b3`); it has not run on a camera or in an emulator. Not seen on hardware: OFF and the restore of the 12 bytes, OFF then ON, ON or OFF during a burst. No ILCE-6400A, ILCE-6100, ILCE-6600, ILCE-7RM3A, ILCE-7M3, ILCE-7C or ZV-E10 has run it; build `4b582710` ran on one ILCE-6400 `8.2.6.0` on 2026-12-10 (see Tested on; what backs each body: [Camera profiles](#camera-profiles)). This tree also adds the [card catalog](#card-catalog) (`/catalog`, `/cpreview`, `/cfile`, `/cinfo`) and the DCF folder of each `/manifest` entry. They ran on one ILCE-6400 `8.2.5.7` as the package `09e59195` (this code on the five-profile tree) on 2026-12-01, with a test build of the phone app (owner's observation: the app showed the card's photos as previews; the full files of that test came through the queue; no camera log was collected). The package `6ddc635a` (the nine profiles and the card catalog, before this revision) did not run on a camera; the catalog package `2ac88fb0` (this code plus a passphrase lock removed since) ran in the ILCE-6400 `8.2.5.7` emulator with a 3,004-photo card, the card also removed and put back (see [Card catalog](#card-catalog)), and the package `3d9e46b3` in the ILCE-6400 `8.2.5.7` and ILCE-6400A 1.01 emulators (see [Camera profiles](#camera-profiles)); [E0698](../../docs/evidence/0698-wifisync-camera-side-mod.md) for the first version, [E2760](../../docs/evidence/2760-wifisync-power-save-suspend-dead-wifi-chip-and-pre-suspend-teardown.md) for the suspend crash. This revision adds the universal mode ([Universal mode](#universal-mode)): at every ON the mod also finds its addresses by name in the running camera and compares them with the profile (`resolver=shadow`, the default), reads the Wi-Fi power pin from the camera, keeps a validated list of bodies (others get a dry run, or the [card watcher](#card-watcher-no-capture-hook) with `allow_untested=1`), and has two opt-in modes, `capture_hook=off` and `resolver=decide`. A test build of that code on an older tree (`291add7a`) ran on one ILCE-6400 `8.2.5.7` on 2026-12-04: in shadow mode `shadow_same 0`, the pin read from the camera 9,18 in 0 ms, hooks placed, AP up, photos synced; with `capture_hook=off` `card_watcher 1`, photos about 10 s after the shot (owner's observation); a first ON refused with `on_refused_shadow 4` while another mod held `im.elf`'s `open` and `close`. `resolver=decide` has not run on a camera. The earlier nine-profile package (`7802fe52`) has not run on a camera; it ran in the ILCE-6400 `8.2.5.7` emulator in shadow mode and with `capture_hook=off` (ON, a sync checked by size and CRC-32, OFF, ON). It is verified offline (536 host checks (528 portable, 8 with real processes), 924 Unicorn checks with the files of the nine profiles, 355 Fsys contract checks, 234 end-to-end TCP checks, 236 adapter-shim checks, the resolver equal to `tools/fw_profiles` on every cached set, 62 profile-tool tests). |
+| **Status** | **Proof of concept.** Test builds of this code ran on one ILCE-6400 (`8.2.5.7`) in supervised sessions: AP up on 36/80, `ap_health` 15; a camera suspend with the driver loaded rebooted the camera, which the suspend handling below addresses; build `b211c054`, with the same suspend handling, synced about 400 photos and resumed by itself after a real power-save sleep (owner's observation; its `/log` lines were not collected). This tree adds camera profiles: one package for the ILCE-6400 `8.2.5.7` and `8.2.6.0`, the ILCE-6400A 1.01, the ILCE-6100, the ILCE-6600 1.10 and the ILCE-7RM3A (`8.2.6.0`), and the ILCE-7M3 4.04 (`8.2.7.6`), and, on offline proof only, the ILCE-7C 2.00 and 2.03 and ZV-E10 2.02 (a newer Fsys library; on the ZV-E10 ON is refused until its Wi-Fi power pin is known). The package `3d9e46b3` (commit `0c0248f5`: the five profiles before the ILCE-6600's, with the WL_REG_ON pin fixed at group 9, bit 18) ran on one ILCE-6400 `8.2.5.7` on 2026-11-30 (owner's observation: Wi-Fi up after ON; a RAW+JPG burst taken during a sync arrived in full; the sync resumed by itself after a power-save sleep; no restart; no `/status` or log lines were collected). The package `e88c78fd` (the tree before the card catalog) adds the ILCE-6600, ILCE-7M3, ILCE-7C and ZV-E10 profiles and their trampolines, and takes the WL_REG_ON pin from the profile (on the seven bodies before the ILCE-7C, the same ioctl bytes as `3d9e46b3`); it has not run on a camera or in an emulator. Not seen on hardware: OFF and the restore of the 12 bytes, OFF then ON, ON or OFF during a burst. No ILCE-6400A, ILCE-6100, ILCE-6600, ILCE-7RM3A, ILCE-7M3, ILCE-7C or ZV-E10 has run it; build `4b582710` ran on one ILCE-6400 `8.2.6.0` on 2026-12-10 (see Tested on; what backs each body: [Camera profiles](#camera-profiles)). This tree also adds the [card catalog](#card-catalog) (`/catalog`, `/cpreview`, `/cfile`, `/cinfo`) and the DCF folder of each `/manifest` entry. They ran on one ILCE-6400 `8.2.5.7` as the package `09e59195` (this code on the five-profile tree) on 2026-12-01, with a test build of the phone app (owner's observation: the app showed the card's photos as previews; the full files of that test came through the queue; no camera log was collected). The package `6ddc635a` (the nine profiles and the card catalog, before this revision) did not run on a camera; the catalog package `2ac88fb0` (this code plus a passphrase lock removed since) ran in the ILCE-6400 `8.2.5.7` emulator with a 3,004-photo card, the card also removed and put back (see [Card catalog](#card-catalog)), and the package `3d9e46b3` in the ILCE-6400 `8.2.5.7` and ILCE-6400A 1.01 emulators (see [Camera profiles](#camera-profiles)); [E0698](../../docs/evidence/0698-wifisync-camera-side-mod.md) for the first version, [E2760](../../docs/evidence/2760-wifisync-power-save-suspend-dead-wifi-chip-and-pre-suspend-teardown.md) for the suspend crash. This revision adds the universal mode ([Universal mode](#universal-mode)): at every ON the mod also finds its addresses by name in the running camera and compares them with the profile (`resolver=shadow`, the default), reads the Wi-Fi power pin from the camera, keeps a validated list of bodies (others get a dry run, or the [card watcher](#card-watcher-no-capture-hook) with `allow_untested=1`), and has two opt-in modes, `capture_hook=off` and `resolver=decide`. A test build of that code on an older tree (`291add7a`) ran on one ILCE-6400 `8.2.5.7` on 2026-12-04: in shadow mode `shadow_same 0`, the pin read from the camera 9,18 in 0 ms, hooks placed, AP up, photos synced; with `capture_hook=off` `card_watcher 1`, photos about 10 s after the shot (owner's observation); a first ON refused with `on_refused_shadow 4` while another mod held `im.elf`'s `open` and `close`. `resolver=decide` has not run on a camera. The earlier nine-profile package (`7802fe52`) has not run on a camera; it ran in the ILCE-6400 `8.2.5.7` emulator in shadow mode and with `capture_hook=off` (ON, a sync checked by size and CRC-32, OFF, ON). It is verified offline (595 host checks (587 portable, 8 with real processes), 692 Unicorn core + packaging checks on Cortex-A5 Thumb with the 20 firmware-profile entries skipped here, 355 Fsys contract checks, 266 end-to-end TCP checks, 303 adapter-shim checks, 139 trust checks, the resolver equal to `tools/fw_profiles` on every cached set, 62 profile-tool tests). This revision adds the ILCE-7C 2.03 trust row (offline; hooks not live-tested on a 7C), the gzipped HTTP-Basic-gated phone PWA, the shared `starred.bin` read route for MenuTouchFull v3, the `0x1A00002E` `KEY_REMOTE_FORMAT` swallow, two-stage `KEY_USB_JACK` teardown and the 16 KiB / 8 KiB log caps. Those additions are **offline / Unicorn-verified only**; the PWA and `/starred` have never run on a camera. |
 | **Tested on** | Earlier builds on ILCE-6400 `8.2.5.7` (see Status) and `4b582710` on `8.2.6.0` ([E0894](../../docs/evidence/0894-wifisync-capture-hook-fires-in-qemu-on-ilce-6400-8260.md), 2026-12-10). The latter served JPEGs and two RAW files. The QEMU build was `a789f611`. |
 | **Known issues** | None reported. The physical 5 GHz gate stays open: the AP came up on that camera, but no throughput was measured and no clean OFF was seen |
 | **Not tested yet** | On a camera: this revision's package, `resolver=decide`, the card watcher's cost and battery, the card catalog's timing on a full card, OFF and the restore of the capture hook's 12 bytes, ON or OFF during a burst, transfer speed, battery drain; any body or build but the ILCE-6400 `8.2.5.7` and `8.2.6.0` |
@@ -26,11 +28,11 @@ separate workstream.
 
 | Item | State |
 | --- | --- |
-| Camera-side core (queue, Smart Single-Best, HTTP/Range/CRC-32, power machine, card watcher) | written, host-tested (536 checks: 528 portable, 8 with real processes), Cortex-A5 Unicorn-tested |
+| Camera-side core (queue, Smart Single-Best, HTTP/Range/CRC-32, power machine, card watcher, PWA/auth and `/starred`) | written, host-tested (595 checks: 587 portable, 8 with real processes), Cortex-A5 Unicorn-tested |
 | `WiFiSync.mod` (SMOD v2 + RLC1 + SMNU) | The [tracked package](#install-ram-only) contains ten profiles, 20 `libmpr.so` relocations and no hook record ([E0841](../../docs/evidence/0841-a7c-203-cine422-silent-wifisync-and-qemu-e2e.md)). The camera and emulator results above apply to other builds. |
 | Read-only Sony Fsys contract (`Open/Read/Close/Stat`) | disassembly-verified; prologue identity checks in the mod |
 | 5 GHz AP script | Historical ILCE-6400 `8.2.5.7` tests brought up the AP on channel 36 at 80 MHz. The AP alone does not establish transfer speed. |
-| Reference PC client (`tools/research/wifisync_client.py`) | end-to-end tested against the host server (234 checks, including OFF/ON, `/preview`, the card catalog, the card watcher, progress fields, cfg parsing, a 3,000-photo folder) |
+| Reference PC client (`tools/research/wifisync_client.py`) | end-to-end tested against the host server (266 checks, including OFF/ON, `/preview`, the card catalog, the PWA and `/starred`, the card watcher, progress fields, cfg parsing, a 3,000-photo folder) |
 | Physical camera validation (Phase 1/2 gates) | **Open**. The ILCE-6400 trials above do not establish all [design gates](../../docs/WIFISYNC_MOD.md), including throughput and Range resume. |
 
 ## Files
@@ -38,25 +40,28 @@ separate workstream.
 | File | Role |
 | --- | --- |
 | `WiFiSync.mod` | Shared package bundled with the desktop Mod Manager. The Android app pins a separate version (see [Build](#build)). |
-| `wifisync_core.[ch]` | Portable, freestanding core: ring queue, discovery, Smart Single-Best, CRC-32 slice-by-4, HTTP/1.1 subset (`/status`, `/events`, `/manifest`, `/file`, `/ack`, `/preview`, and the card catalog `/catalog`, `/cpreview`, `/cfile`, `/cinfo`), Range, power state machine. No libc, no heap. |
-| `wifisync_mod.c` | in-`im.elf` adapter: raw syscalls, camera profile choice, Sony Fsys backend with identity checks, `ConPutWriteStill` interposition (written by the mod), WL_REG_ON GPIO ioctl, `/tmp_bt/wifisync/ap.sh` control, SMOD lifecycle. |
+| `wifisync_core.[ch]` | Portable, freestanding core: ring queue, discovery, Smart Single-Best, CRC-32 slice-by-4, HTTP/1.1 subset (`/status`, `/events`, `/manifest`, `/file`, `/ack`, `/preview`, the card catalog `/catalog`, `/cpreview`, `/cfile`, `/cinfo`, the phone PWA `/`, `/index.html`, `/app.webmanifest`, `/icon.svg` and the shared list `/starred`), HTTP Basic auth for the PWA and `/starred`, `ws_starred_validate()`, Range, power state machine. No libc, no heap. |
+| `wifisync_pwa.h` | Generated byte arrays: the gzipped PWA page, the web app manifest and the SVG icon. Generated by `gen_pwa_header.py` (`--check` in `build_wsl.sh` and `build_macos.sh`). |
+| `pwa/index.html`, `pwa/app.webmanifest`, `pwa/icon.svg` | Phone PWA source: one self-contained page (raw at most 20 KiB; gzip served from `.rodata`, not PLU0), standalone manifest and icon. |
+| `gen_pwa_header.py` | Deterministic gzip (mtime 0, fixed header bytes, raw deflate) generator for `wifisync_pwa.h`; `--check` exits 1 when stale, refuses a raw page over 20 KiB. |
+| `wifisync_mod.c` | in-`im.elf` adapter: raw syscalls, camera profile choice, Sony Fsys backend with identity checks, `ConPutWriteStill` interposition (written by the mod), WL_REG_ON GPIO ioctl, `/tmp_bt/wifisync/ap.sh` control, `/tmp_bt/wifisync/starred.bin` read callback, 16 KiB AP log caps and 8 KiB `wifisync.log` cap, two-stage `KEY_USB_JACK` teardown, `KEY_REMOTE_FORMAT` swallow, SMOD lifecycle. |
 | `wifisync_hook.S` | One 12-byte `ConPutWriteStill` interposition trampoline per camera profile (calls the counter, replays the prologue, resumes at `+0x0C`), and their offset table. |
 | `camera_profiles/*.json` | One camera profile per body and firmware build: library fingerprints, capture site, Fsys entry points, the `im.elf` suspend-hook section when there is one, what `/status` reports; offsets, sizes and hashes, no firmware code bytes. Written by `tools/wifisync_hook_profile.py analyze` ([porting guide](../../docs/WIFISYNC_PORTING.md)). |
 | `wifisync_camera_profiles.h` | Those profiles as a table plus the trampoline list, generated by `python -m tools.research.wifisync_camera_header` (`--check` in `build_wsl.sh`). |
 | `wifisync_resolver.[ch]` | The resolver: a bounds-checked reader of the mapped libraries and `im.elf` that finds the mod's addresses by name and checks the code there ([Resolver](#resolver)); called at every ON ([Universal mode](#universal-mode)). |
 | `wifisync_resolver_sigs.h` | Its masked signatures (`ConPutWriteStill`, Fsys families A and B): offsets, lengths and hashes, generated by `python -m tools.research.wifisync_resolver_sigs`. |
 | `wifisync_trampoline.[ch]` | One generic `ConPutWriteStill` trampoline for every body, with no library address in it, used with `resolver=decide` ([Generic capture trampoline](#generic-capture-trampoline)). |
-| `wifisync_trust.[ch]` | Body identity (`/version.txt`, `/proc/version`), the validated list of `(body code, build)` pairs and the run mode: hooks, card watcher, dry run or refused ([Untested bodies](#untested-bodies)). Pure logic, no addresses. |
+| `wifisync_trust.[ch]` | Body identity (`/version.txt`, `/proc/version`), the validated list of eight `(body code, build)` pairs (including ILCE-7C 2.03 `8.2.7.6`, offline) and the run mode: hooks, card watcher, dry run or refused ([Untested bodies](#untested-bodies)). Pure logic, no addresses. |
 | `wifisync_pin.[ch]`, `wifisync_pin_rs.[ch]` | The Wi-Fi power pin read from the camera, Sony's way: `Backup_read_4Byte` by name, its two IDs only, `wl_reg_on=`, the decision and its reason codes ([Wi-Fi power pin from the camera](#wi-fi-power-pin-from-the-camera)); `_rs` is its adapter to the resolver. |
 | `wifisync_ap.sh` | Canonical camera-side AP script (RAM-only, `/tmp_bt/wifisync` only). |
 | `wifisync.cfg` | Example `E:\mods\wifisync.cfg`. |
 | `build_wsl.sh` | Cross-build + pack (`SMOD v2`, exact `--bss`, RLC1 for `libmpr.so`): one package with every camera profile; `--target ilce_6400`, `ilce_6400_8257` and `ilce_6400a` are names of it. |
 | `build_checks_arm_wsl.sh` | Builds the Cortex-A5 check binary used by Unicorn. |
-| `wifisync_host.c` | x86-64 reference server (same core, real sockets/files); `--state-dir` stands in for OFF/ON, `--camera-cfg` applies the camera's folder-mode values. `--cfg` parses a `wifisync.cfg` like the mod, `--print-cfg` prints the result and exits. |
-| `test_wifisync_host.py` | Protocol matrix over TCP (discovery, Smart rule, resume, ack, events, burst). |
+| `wifisync_host.c` | x86-64 reference server (same core, real sockets/files); `--state-dir` stands in for OFF/ON, `--starred FILE` (default `<state-dir>/starred.bin`) stands in for the shared starred list, `--camera-cfg` applies the camera's folder-mode values. `--cfg` parses a `wifisync.cfg` like the mod, `--print-cfg` prints the result and exits. |
+| `test_wifisync_host.py` | Protocol matrix over TCP (discovery, Smart rule, resume, ack, events, burst, PWA/manifest/icon with Basic auth and gzip, `/starred` schema/atomic rewrite). |
 | `test_wifisync_unicorn.py` | Runs the core on Cortex-A5 Thumb in Unicorn + strict `.mod` packaging checks + each camera profile against its firmware files (`--firmware-dir`). |
-| `test_checks_host.c`, `wifisync_checks.c` | 528 portable assertions shared by both runners; `test_checks_host.c` adds 8 host-only checks with real processes. |
-| `test_adapter_shim.c`, `test_adapter_shim_sys.c` | Host shim that executes `wifisync_mod.c` (built with `-DWS_ADAPTER_SHIM`: syscalls, clone and barriers go to an emulator): `run_ap` and its wrapper, the worker loop, `sock_send`, OFF, ON, `ap_health_bits`, the camera profile choice and the capture hook. Linux only. |
+| `test_checks_host.c`, `wifisync_checks.c` | 587 portable assertions shared by both runners; `test_checks_host.c` adds 8 host-only checks with real processes. |
+| `test_adapter_shim.c`, `test_adapter_shim_sys.c` | Host shim that executes `wifisync_mod.c` (built with `-DWS_ADAPTER_SHIM`: syscalls, clone and barriers go to an emulator): `run_ap` and its wrapper, the worker loop, `sock_send`, OFF, ON, `ap_health_bits`, the camera profile choice and the capture hook, `KEY_USB_JACK`/`KEY_REMOTE_FORMAT` event decisions, `platform_starred_read`. Linux only. |
 | `test_resolver_host.c`, `test_resolver_arm.c`, `test_resolver_unicorn.py` | Resolver self-test on synthetic ELF images (corruptions, fuzzing) under ASan/UBSan, a run mode for real images laid out by `tools/research/wifisync_resolver_check.py`, and the resolver on Cortex-A5 Thumb in Unicorn on the real libraries at several bases. |
 | `test_pin_host.c`, `test_pin_arm.c`, `test_wifisync_pin_unicorn.py` | The pin unit: host checks (synthetic), and Sony's `initializePort_bcm4339`, `Backup_read_4Byte` and the mod's whole path in Unicorn on each firmware set's files. |
 | `test_trust_host.c`, `wifisync_trust_checks.c` | Freestanding identity and trust checks and their host runner; `tests/test_wifisync_trust.py` also runs them on Cortex-A5 Thumb in Unicorn and checks `wifisync_trust.c` built with the mod's flags. |
@@ -75,13 +80,19 @@ One package for every camera profile in `camera_profiles/` (see
 older commands keep working.
 
 The build writes `artifacts/tests/wifisync-build/WiFiSync.mod`, `pack.json`, disassembly
-and a symbol map. It checks the generated profile table, requires two `libmpr.so`
+and a symbol map. It checks the generated profile table and the PWA header
+(`gen_pwa_header.py --check`), requires two `libmpr.so`
 relocation words per profile and derives page-aligned BSS from `sizeof(struct ws_mod_state)`.
 The build rejects absolute/GOT
-relocations, runtime helper imports and TBB/TBH jump tables. The Unicorn packaging test requires a file under 256 KiB and file plus BSS at most 1 MiB.
+relocations, runtime helper imports and TBB/TBH jump tables. The PWA byte arrays are
+named with `--data-symbol` so `pack_mod_v2.py` never re-relocates a byte sequence in
+them. The Unicorn packaging test requires a file under 256 KiB and file plus BSS at most 1 MiB.
 The loader checks code plus BSS against 1 MiB.
+`build_macos.sh` uses LLVM@22 (`clang`/`ld.lld`); `build_wsl.sh` uses
+`arm-linux-gnueabi-gcc` and is the canonical cross-build for Unicorn packaging
+checks (it keeps the named symbols the test loads).
 
-The [tracked package](#install-ram-only) has 199,536 bytes of code and 589,824 bytes of BSS.
+The [tracked package](#install-ram-only) has 208,976 bytes of code and 589,824 bytes of BSS.
 The earlier Docker builds reproduced the 122,448-byte `7802fe52` package.
 [The Android fetcher](../../apps/android/bionz_look_lab/tool/fetch_mods.py) still pins
 that file at commit `05179687`. Check each build's digest separately.
@@ -412,8 +423,8 @@ The trust labels below come from `wifisync_trust.c`. The later 8.2.6.0 camera re
 | Trust | Pairs | ON |
 | --- | --- | --- |
 | `camera` | ILCE-6400 `8.2.5.7` (supervised sessions on a real camera) | hooks, as before |
-| `offline` | ILCE-6400 `8.2.6.0`, ILCE-6100 `8.2.6.0`, ILCE-6400A `8.2.7.6`, ILCE-7RM3A `8.2.6.0`, ILCE-6600 `8.2.6.0`, ILCE-7M3 `8.2.7.6` (a profile verified offline against the body's own files; Fsys family A; the resolver gives `tools/fw_profiles`' values on each) | hooks, as the profile build |
-| `unknown` | any other pair, the ILCE-7C and ZV-E10 included (Fsys family B, proven offline only; the ILCE-7C's WL_REG_ON from its updater's factory presets, the ZV-E10's not known), and a body code or build the mod cannot read | dry run, or card watcher with `allow_untested=1` |
+| `offline` | ILCE-6400 `8.2.6.0`, ILCE-6100 `8.2.6.0`, ILCE-6400A `8.2.7.6`, ILCE-7RM3A `8.2.6.0`, ILCE-6600 `8.2.6.0`, ILCE-7M3 `8.2.7.6` (a profile verified offline against the body's own files; Fsys family A; the resolver gives `tools/fw_profiles`' values on each), and ILCE-7C `8.2.7.6` (`system_version` `39119_08.2026013101`: profile `ilce7c-fw203-8276.json` verified offline against the E0841 files, Fsys family B, `/sys/power/state` hook and `ConPutWriteStill +0x0089D668`; the physical 5 GHz/catalog/OFF runs in E2600016/E2600017 used `allow_untested=1`, so its capture and suspend hooks have **not** been live-tested on a 7C) | hooks, as the profile build |
+| `unknown` | any other pair, ILCE-7C 2.00 (`8.2.6.0`) and the ZV-E10 included (Fsys family B, proven offline only; the ILCE-7C 2.00's WL_REG_ON from its updater's factory presets, the ZV-E10's not known), and a body code or build the mod cannot read | dry run, or card watcher with `allow_untested=1` |
 
 The body code is the digits of `/version.txt` before `_` (`38111` ILCE-6400,
 `38114` ILCE-6600, `38115` ILCE-6100, `38117` ILCE-6400A, `37114` ILCE-7M3, `37161`
@@ -577,7 +588,7 @@ One file for every body the package covers:
 
 | Bodies | File | Size (B) | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| ILCE-6400 2.00 (both builds), ILCE-6400A 1.01, ILCE-6100, ILCE-6600 1.10, ILCE-7RM3A, ILCE-7M3 4.04, ILCE-7C 2.00 and 2.03, ZV-E10 2.02 | [`WiFiSync.mod`](WiFiSync.mod) | `200,152` | `1c615421da94a7c268a33d72e293ce244e2edbff2f47dde253bd26c7aba79a79` |
+| ILCE-6400 2.00 (both builds), ILCE-6400A 1.01, ILCE-6100, ILCE-6600 1.10, ILCE-7RM3A, ILCE-7M3 4.04, ILCE-7C 2.00 and 2.03, ZV-E10 2.02 | [`WiFiSync.mod`](WiFiSync.mod) | `209,592` | `151c13dfdbdbb3069514867b5206e2f85f5b81d357fcc903b7c75648e07914f9` |
 
 The tracked file is the ten-profile build from [E0841](../../docs/evidence/0841-a7c-203-cine422-silent-wifisync-and-qemu-e2e.md). Its presence does not establish a
 camera run. [Untested bodies](#untested-bodies), including ILCE-7C and ZV-E10, default to
@@ -631,7 +642,11 @@ unloads `bcmdhd` and drives WL_REG_ON low.
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/status` | GET | JSON: `camera_id`, `fw`, `target`, `build`, `model` and `firmware` (the camera the package is for, see [Without the suspend hook](#without-the-suspend-hook)), `queue_len`, `queue_head`, `ack`, `power_state`, `ap_chanspec`, `ap_width`, `captures`, `files_served`, `errors`, `uptime_ms`, `next_index`, `discovering`, and for a progress bar `queue_ready` (files still to fetch; unlike `queue_len` it skips a `.JPG` superseded by its `.ARW`) and `bytes_pending` (their total size, may exceed 2^32), `ap_up` (the mod's view of the AP), `ap_rc` (last `ap.sh` exit code; 124 = timed out and killed; in STA mode 7 = not associated within 8 s, 8 = no DHCP address within 2 s plus what the association left of its 8 s, 9 = STA not tried: no `sta_ssid`, or no DHCP client in the firmware and no `static_ip` (see [Known limits](#known-limits)); a STA `up` gets 20 s of the 30 s cap, and after a 7, 8, 9 or a STA `up` cut at 20 s (124) the AP is brought up in the rest by `ap.sh up_ap`), `sta_fallback` (0, or the code of this ON's failed STA attempt: the normal AP was brought up instead and stays until OFF, also across a submenu change or an AP recovery; STA settings sent by `POST /config` or BLE are saved to the card only once the camera has joined that network), `standby_deep` (effective standby mode; the submenu overrides `standby=`), `weak_passphrase` (1: the AP passphrase is a published one, the built-in default, which a `psk` under 8 characters also becomes, or the sample of `wifisync.cfg`; anyone nearby who knows it can join, fetch and acknowledge photos; ON is not refused, `weak_passphrase 1` is logged), `ap_health` (checked every 5 s without forking: 1 wlan0 exists, 2 operstate up, 4 bcmdhd loaded, 8 wpa_supplicant alive, 16 operstate down), `last_ap_action`, `last_ap_ms` and `worker_beat_ms` (uptime ms), and `ack_mode` (`"per_file"`: a client may download and ack out of order), `acked_ahead` (records acked above the watermark) and `ring_free` (records the queue can still take, `1024 - queue_len`), the transfer timing since ON (see [Transfer timing](#transfer-timing)), `ap_recoveries` (AP recoveries since ON) and `last_recover_rc` (0 = AP back; otherwise `ap.sh up`'s code, 126 = stopped by OFF, 254 = WLAN chip not powered; 122 = refused, the chip may be dead, 123 = an older `ap.sh` call of ours still alive), `chip_dead` (0, or why the chip may be dead: 1 the kernel logged SDIO failures, 2 the driver stayed loaded across a camera suspend, 3 found dead before an OFF, 4 without the hook, OFF found no look by the worker for more than 10 s), `restart_needed` (1: the chip is dead with our modules loaded, Wi-Fi stays off until the camera restarts), `wakes` (camera wakes seen since ON), `suspend_hook` (1: the pre-suspend teardown is armed), `suspend_protection` (`"hook"`, `"unavailable for this firmware build"` or `"none"` while OFF), `listing_abandoned` (card listings cut this ON, see [Card listings](#card-listings)), `presuspends` and `last_presuspend_rc` (`ap.sh suspend`'s code, 0 = nothing of ours loaded, 122 = chip already dead, 123 = an older call still alive), `catalog` (1: the [card catalog](#card-catalog) routes below exist; absent in older packages), `catalog_pages`, `catalog_cut` (catalog requests whose listing was cut: its time bound or a card that could not be read), `cfiles_served`, `cpreviews_served`, `capture_mode` (`hook` or `watcher`), `capture_reason`, `settling` and `folder_switches` ([Card watcher](#card-watcher-no-capture-hook)), and of the resolver at ON `resolver_mode`, `resolver_shadow`, `resolver_differs`, `resolver_found` ([Universal mode](#universal-mode)), `wl_reg_on` and `pin_source` (the Wi-Fi power pin in use and where it came from), and the body as read at ON with its trust and run mode ([Untested bodies](#untested-bodies)): `body_code`, `body_name`, `system_version`, `os_build`, `trust`, `mode`, `mode_reason`, `allow_untested` |
-| `/log` | GET | The last 32 log lines kept in RAM, oldest first, as `ms message value`, where `ms` is the monotonic clock since the camera booted (not since ON, unlike `uptime_ms`, `last_ap_ms` and `worker_beat_ms` in `/status`) (`ap_call_up` is logged before each `ap.sh` call, `ap_timeout` and `ap_rc` after it); each request adds `req <route> <seq> <range start>` before it is served and `req_end <rc> <ms>` after it. The same lines go to `/tmp_bt/mods/wifisync.log`, which stops just under 64 KiB with one `log_full` line |
+| `/log` | GET | The last 32 log lines kept in RAM, oldest first, as `ms message value`, where `ms` is the monotonic clock since the camera booted (not since ON, unlike `uptime_ms`, `last_ap_ms` and `worker_beat_ms` in `/status`) (`ap_call_up` is logged before each `ap.sh` call, `ap_timeout` and `ap_rc` after it); each request adds `req <route> <seq> <range start>` before it is served and `req_end <rc> <ms>` after it. The same lines go to `/tmp_bt/mods/wifisync.log`, which stops just under 8 KiB with one `log_full` line (`ap.log` and `wpa.log` under `/tmp_bt/wifisync/` are emptied past 16 KiB with a one-line note) |
+| `/`, `/index.html` | GET | The phone PWA page, gzipped (`Content-Encoding: gzip`, `Cache-Control: no-cache`), offline-only and never run on a camera. Requires HTTP Basic auth `wifisync:<AP psk>`; `401 {"error":"auth"}` with `WWW-Authenticate: Basic realm="WiFiSync", charset="UTF-8"` without it; non-GET is `405 {"error":"method"}` before auth |
+| `/app.webmanifest` | GET | The PWA's `application/manifest+json` (`WiFiSync`, standalone, `/icon.svg`), same Basic auth |
+| `/icon.svg` | GET | The PWA's `image/svg+xml` icon, same Basic auth |
+| `/starred` | GET | The shared `starred.bin` list as one `DIR/FILE\n` line per record (`text/plain`, `X-Starred-Count`, `Content-Length`), same Basic auth; see [Phone PWA, auth and shared starred list](#phone-pwa-auth-and-shared-starred-list). Missing file is an empty `200`; invalid image `503 {"error":"bad_starred"}`, read error `503 {"error":"starred_unavailable"}`, no callback `503 {"error":"no_starred"}`; non-GET `405` |
 | `/events?since=N` | GET | Long poll (20 s): returns immediately when a scan enqueues a photo or the capture hook fires (`"woke":true`; after a bare capture notice `head` may not have advanced yet) |
 | `/manifest?since=N` | GET | Bounded page of unacknowledged files (`seq_id`, `name`, `ext`, `size`, `mtime`, `crc32` or `null`, and last `folder`: the DCF folder the card scan found the file in, e.g. `"100MSDCF"`, kept if the watched folder changes later, `null` when the watched folder is not a DCF folder; absent in older packages). `folder` and `name` are the photo's key in the [card catalog](#card-catalog) (`/cfile/<folder>/<name>`) |
 | `/file/<seq>` | GET | Stream with `X-File-Size`, whole-file `X-CRC32`, `Accept-Ranges: bytes`; `Range: bytes=<start>[-<end>]` returns `206` (an end past the file means the rest of it, an end below the start makes the Range ignored, a start at or past the end gives `416`) |
@@ -722,7 +737,8 @@ No passphrase lock on these routes (the owner's choice). With a published passph
 becomes, or the sample of `wifisync.cfg`) anyone who joins the camera's access point can list the
 card and fetch any photo of it, as they can already fetch and acknowledge the queued ones. To keep
 others off the access point, set a `psk` of your own (8 to 63 characters) in `wifisync.cfg`, then
-turn WiFiSync OFF and ON; `/status` then says `"weak_passphrase":0`.
+turn WiFiSync OFF and ON; `/status` then says `"weak_passphrase":0`. The phone PWA and `/starred`
+routes are the exception: they require HTTP Basic auth with that same passphrase (below).
 
 What the app gets besides a `200` (all `Content-Type: application/json`, `Connection: close`):
 
@@ -936,6 +952,70 @@ with a passphrase of its own:
   built-in passphrase): ON logged `weak_passphrase 1`, the four routes answered
   `403 {"error":"weak_passphrase"}` (the lock removed since), `/manifest` `200`; OFF from the
   menu logged `worker_stop`, `capture_hook_removed` and `mod_off`; no kernel Oops in either boot.
+
+## Phone PWA, auth and shared starred list
+
+This revision adds a zero-app phone page (`/`, `/index.html`, `/app.webmanifest`,
+`/icon.svg`) and the read half of the shared starred list (`/starred`) that
+MenuTouchFull v3 Fast Playback Culling writes (PR 3.3). Both are **offline /
+Unicorn-verified only** and have never run on a camera.
+
+### HTTP Basic auth
+
+The PWA assets and `GET /starred` require the HTTP header
+`Authorization: Basic base64("wifisync:" + cfg.psk)`, where `cfg.psk` is the
+access point passphrase from `wifisync.cfg` (the same one the phone used to
+join the AP). Without a matching header they answer `401 Unauthorized` with
+`WWW-Authenticate: Basic realm="WiFiSync", charset="UTF-8"` and body
+`{"error":"auth"}`; the comparison is length-checked and constant-time over
+the decoded bytes, and a malformed base64 value or scheme is rejected. A
+non-GET request to any of those paths answers `405 {"error":"method"}` before
+auth. The existing queue and catalog routes keep their behavior (no passphrase
+lock there, the owner's choice). With `weak_passphrase: 1` in `/status` the
+passphrase is public, so this gate only keeps out someone who did not join; the
+PWA displays a warning when `/status` reports it. The page has no JavaScript
+auth logic: the browser's Basic auth prompt supplies the header.
+
+### PWA assets
+
+`pwa/index.html` is one self-contained dark page that fetches `/status`
+(`queue_ready`, `bytes_pending`, `files_served`, `captures`, `capture_mode`,
+`body_name`/`model`, `weak_passphrase`) and `/starred`, and links each
+`DIR/FILE` line to `/cpreview/DIR/FILE`. The raw page is 3,205 B (limit 20 KiB;
+a larger one is refused by `gen_pwa_header.py`), gzipped to 1,499 B with a
+deterministic gzip (mtime 0, fixed header bytes, raw deflate). The manifest is
+263 B (`WiFiSync`, standalone, `/icon.svg`) and the icon 238 B. All three are
+compiled into `wifisync_pwa.h` byte arrays in `.rodata` (about 2.0 KiB total
+for the compressed page, manifest and icon; not in PLU0 or `/tmp_bt`) and
+served only gzipped/raw as listed in the route table. Regenerate the header
+with `python mods/wifisync/gen_pwa_header.py`; both build scripts run
+`--check` and fail on a stale header.
+
+### `starred.bin` schema (shared with MenuTouchFull v3)
+
+The file lives at `/tmp_bt/wifisync/starred.bin` (volatile tmpfs, cleared by a
+camera restart). MenuTouchFull v3 Fast Playback Culling is its sole writer
+(default toggle Off; it writes `starred.bin.tmp` and renames it over
+`starred.bin`). WiFiSync only reads it through `ws_platform.starred_read`; it
+never creates, writes or locks the file. Little-endian, fixed sizes, no
+padding:
+
+| Part | Bytes | Contents |
+| --- | ---: | --- |
+| header | 16 | `0..3` magic `"WSS1"` (`0x31535357`), `4` version 1, `5` record size 20, `6..7` reserved 0, `8..11` record count N, `12..15` CRC-32 (IEEE, as `ws_crc32`) over the N*20 record bytes |
+| record i | 20 | `0..7` DCF folder (8 ASCII bytes), `8..19` DCF file name (12 ASCII bytes) |
+
+Every record must pass the catalog's folder/name rules (`NNNXXXXX` and
+`XXXXNNNN.JPG`/`.ARW`), records must be strictly ascending by their 20 bytes
+(folder then file, plain byte order) with no duplicates, and a valid file is
+exactly `16 + N*20` bytes. `ws_starred_validate()` returns `0` (valid, count
+set), `-1` bad size/header, `-2` bad CRC, `-3` bad record name/folder, `-4`
+unsorted or duplicate. `GET /starred` serves one `DIR/FILE\n` line per record
+(`Content-Type: text/plain`, `X-Starred-Count`, exact `Content-Length`); a
+missing file is a valid empty list (`200`, count 0), while an invalid image or
+unreadable file is never served in part (`503 {"error":"bad_starred"}` or
+`{"error":"starred_unavailable"}`). The request log names the routes `pwa` and
+`starred`.
 
 ## Smart Single-Best
 
@@ -1453,6 +1533,24 @@ it never keeps the camera awake.
 * Without the hook, a wake is seen from the boot clock running ahead of the
   monotonic one and handled the same way.
 
+### USB plug-in while ON and `KEY_REMOTE_FORMAT`
+
+When a USB connection starts while the AP is up, Sony's `CUsbSvc::unregisterGadget`
+can warm-reboot the camera with `bcmdhd` still loaded (E2600016). The mod handles
+this as two stages (offline / Unicorn-verified only): a BUS1 v3 event callback
+(priority `-115`) swallows the first `KEY_USB_JACK` (`0x15040010`) without
+blocking the event thread and records the pending teardown; the worker runs
+`presuspend()` (SIGKILL `wpa_supplicant`/`dhcpd`, fast `ap.sh suspend` to unload
+`bcmdhd`, WL_REG_ON low, capped at 2 s inside the suspend path) and then replays
+the event through `bus->push_event` from `ui_drain`, so the camera's own USB
+handling proceeds with the driver gone. Without a BUS1 v3 API the feature stays
+off and the `im.elf` suspend hook still covers power-save sleeps. The AP stays
+down until the wake/cold-start or the next OFF/ON.
+
+The mod also blocks `KEY_REMOTE_FORMAT` (`0x1A00002E`) in its event callback: it is
+always swallowed and never delivered or mapped ([menu-touch-ui H01](../../docs/map/menu-touch-ui.md)),
+and unlike `KEY_USB_JACK` it does not arm any teardown.
+
 ## Wi-Fi power pin from the camera
 
 `wifisync_pin.[ch]`, `wifisync_pin_rs.[ch]`. ON reads the pin once, last of its
@@ -1495,7 +1593,7 @@ compared with the camera's; a profile that does not know it takes the camera's, 
 ## Tests and receipts
 
 ```bash
-# 536 core checks on x86-64 (528 shared assertions + 8 host-only process checks; real files/sockets in the matrix below)
+# 595 core checks on x86-64 (587 shared assertions + 8 host-only process checks; real files/sockets in the matrix below)
 wsl.exe --exec bash -lc "cd '/mnt/c/.../a6400 project' && \
   gcc -std=c11 -Wall -Wextra -Werror -O2 -Imods/wifisync \
   -o artifacts/tests/wifisync/host/wifisync_checks \
@@ -1503,7 +1601,7 @@ wsl.exe --exec bash -lc "cd '/mnt/c/.../a6400 project' && \
   mods/wifisync/test_checks_host.c && \
   ./artifacts/tests/wifisync/host/wifisync_checks"
 
-# end-to-end protocol matrix (234 checks; on Linux also the 236 adapter-shim checks) -> artifacts/tests/wifisync-host-matrix/receipt.json
+# end-to-end protocol matrix (266 checks; on Linux also the 303 adapter-shim checks) -> artifacts/tests/wifisync-host-matrix/receipt.json
 wsl.exe --exec bash -lc "cd '/mnt/c/.../a6400 project' && python3 mods/wifisync/test_wifisync_host.py"
 
 # the adapter itself (wifisync_mod.c) under a host shim, Linux only: its raw
@@ -1511,11 +1609,12 @@ wsl.exe --exec bash -lc "cd '/mnt/c/.../a6400 project' && python3 mods/wifisync/
 # test_wifisync_host.py on Linux and by `python -m unittest discover -s tests`
 python3 -m unittest tests.test_wifisync_adapter_shim
 
-# Cortex-A5 Thumb + packaging + every camera profile against its firmware files (924 checks with
-# the 8.2.5.7, ILCE-6600 1.10 and ILCE-7C 2.00 updater trees, the /usr trees of the 8.2.6.0, ILCE-6400A 1.01,
-# ILCE-6100, ILCE-7RM3A and ZV-E10 2.02 dumps and the /usr tree of the ILCE-7M3 4.04 updater, each with its
-# root version.txt beside it; a profile
-# whose files are not given is a skip, which fails the run unless --allow-skip)
+# Cortex-A5 Thumb + packaging + every camera profile against its firmware files (692 checks
+# without the firmware trees: 20 profile entries skipped, which fails the run unless
+# --allow-skip; with the 8.2.5.7, ILCE-6600 1.10 and ILCE-7C 2.00 updater trees, the /usr trees
+# of the 8.2.6.0, ILCE-6400A 1.01, ILCE-6100, ILCE-7RM3A and ZV-E10 2.02 dumps and the /usr tree
+# of the ILCE-7M3 4.04 updater, each with its root version.txt beside it, the earlier
+# nine-profile run was 924 checks before the PR 3.1 additions)
 # -> artifacts/tests/wifisync-unicorn/receipt.json
 # (--im-elf PATH also checks which suspend-hook section another im.elf would get)
 .\venv\Scripts\python.exe mods\wifisync\test_wifisync_unicorn.py artifacts\tests\wifisync-build --no-build \
@@ -1560,6 +1659,10 @@ python mods/wifisync/test_wifisync_trampoline.py --firmware-dir PATH/fw-cache --
 
 ## Safety
 
+* Logs under `/tmp_bt/wifisync/`: `ap.log` and `wpa.log` are emptied past
+  16 KiB with one `[wifisync] log emptied at 16 KiB` line; `wifisync.log`
+  stops just under 8 KiB with one `log_full` line. The RAM log (`/log`) is 32
+  lines. No log write ever leaves `/tmp_bt/wifisync/`.
 * No flash access, no SD mount; WL_REG_ON uses the `/dev/gpio` ioctl only.
   `/dev/mem` only for the Live ISP routes on the ILCE-6400 2.00 8.2.6.0:
   `/isp/status` reads, `/isp/matrix` and `/isp/reset` write only with

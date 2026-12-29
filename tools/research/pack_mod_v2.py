@@ -335,6 +335,8 @@ def reloc_table(code: bytes, elf: bytes, layout: dict[str, tuple[int, int]], hoo
         report.append({"offset": hex(off), "value": hex(v), "lib": n})
     if len(used) > 8 or len(rel) > 1024:
         raise ValueError("relocation table exceeds 8 libraries or 1024 words")
+    if not used and not rel:
+        return b"", [], {}
     blob = struct.pack("<IHH", RELOC_MAGIC, len(used), len(rel))
     for n in used:
         if len(n) > 23:

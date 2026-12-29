@@ -974,5 +974,43 @@ class WifiSyncEmbedTest(unittest.TestCase):
         self.assertEqual(strip_script("#!/bin/sh\n  # c\n\n  echo '#x' # y\n"), "#!/bin/sh\necho '#x' # y\n")
 
 
+class WifiSyncPwaTest(unittest.TestCase):
+    """The phone PWA (mods/wifisync/pwa/) is served gzipped from .rodata and
+    gated by HTTP Basic auth with the AP passphrase: the raw page must stay at
+    most 20 KiB and the generated header must match the assets."""
+
+    PWA = MOD / "pwa"
+
+    def test_pwa_assets_and_size_budget(self) -> None:
+        import gzip
+        import json
+        html = (self.PWA / "index.html").read_bytes()
+        self.assertLessEqual(len(html), 20 * 1024)
+        self.assertLess(len(gzip.compress(html, 9, mtime=0)), 4096)
+        text = html.decode("utf-8")
+        for needle in ("<title>WiFiSync</title>", "/app.webmanifest", "/icon.svg", "/status",
+                       "/starred", "/cpreview/", "weak_passphrase", "queue_ready", "bytes_pending"):
+            self.assertIn(needle, text)
+        manifest = json.loads((self.PWA / "app.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "WiFiSync")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertTrue(any(i.get("src") == "/icon.svg" and i.get("type") == "image/svg+xml"
+                            for i in manifest.get("icons", [])))
+        icon = (self.PWA / "icon.svg").read_bytes()
+        self.assertTrue(icon.startswith(b"<svg "))
+        self.assertLess(len(icon), 1024)
+
+    def test_generated_header_is_current(self) -> None:
+        r = subprocess.run([sys.executable, str(MOD / "gen_pwa_header.py"), "--check"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("up to date", r.stdout)
+
+    def test_build_scripts_check_the_header(self) -> None:
+        for name in ("build_macos.sh", "build_wsl.sh"):
+            text = (MOD / name).read_text(encoding="utf-8")
+            self.assertIn("gen_pwa_header.py --check", text, name)
+
+
 if __name__ == "__main__":
     unittest.main()

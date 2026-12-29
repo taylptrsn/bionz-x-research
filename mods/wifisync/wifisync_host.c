@@ -31,6 +31,7 @@ static ws_config   g_cfg;
 static char        g_root[512];
 static char        g_card[512];         /* --card: the card root (DCIM/<folder>/<name>) for the catalog */
 static char        g_state_dir[512];
+static char        g_starred[512];      /* --starred, else <state-dir>/starred.bin */
 static uint8_t     g_io[256u * 1024u];
 static int         g_no_crc_step;       /* --no-crc-step: like the mod, no background CRC */
 /* Benchmark knobs (bench_transfer.py), all off by default: the camera's
@@ -110,6 +111,30 @@ static int host_read(void *ctx, void *handle, void *buf, uint32_t len) {
 static void host_yield(void *ctx) {
     (void)ctx;
     sleep_us(g_emu_yield_us);
+}
+
+/* The shared starred list: a missing file (or no --starred/--state-dir) is
+ * an empty list; an unreadable file or one larger than the core's buffer is
+ * an error the route reports as 503. */
+static int host_starred_read(void *ctx, uint8_t *buf, uint32_t cap, uint32_t *len) {
+    struct stat st;
+    int fd;
+    uint32_t got = 0;
+    (void)ctx;
+    *len = 0;
+    if (!g_starred[0]) return 0;
+    if (stat(g_starred, &st) != 0) return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 || (unsigned long long)st.st_size > cap) return -1;
+    fd = open(g_starred, O_RDONLY);
+    if (fd < 0) return -1;
+    while (got < (uint32_t)st.st_size) {
+        ssize_t n = read(fd, buf + got, (uint32_t)st.st_size - got);
+        if (n <= 0) { close(fd); return -1; }
+        got += (uint32_t)n;
+    }
+    close(fd);
+    *len = got;
+    return 0;
 }
 
 static int host_close(void *ctx, void *handle) {
@@ -603,6 +628,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--emu-yield-us") && i + 1 < argc) g_emu_yield_us = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--sndbuf") && i + 1 < argc) g_sndbuf = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--state-dir") && i + 1 < argc) snprintf(g_state_dir, sizeof(g_state_dir), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--starred") && i + 1 < argc) snprintf(g_starred, sizeof(g_starred), "%s", argv[++i]);
         else if (!strcmp(argv[i], "--cfg") && i + 1 < argc) {
             if (load_cfg_file(argv[++i]) != 0) { fprintf(stderr, "cannot read %s\n", argv[i]); return 2; }
         }
@@ -613,7 +639,7 @@ int main(int argc, char **argv) {
         else {
             fprintf(stderr, "usage: %s --root DIR | --card DIR | --dcim DIR [--port N] [--duration S] [--idle S]"
                             " [--first N] [--forward N] [--camera-cfg] [--no-crc-step] [--state-dir DIR]"
-                            " [--cfg FILE [--print-cfg]] [--emu-read-us-per-kib N] [--emu-yield-us N]"
+                            " [--starred FILE] [--cfg FILE [--print-cfg]] [--emu-read-us-per-kib N] [--emu-yield-us N]"
                             " [--sndbuf BYTES] [--cat-entry-ms N] [--scan-ms MS] [--watch-every MS]\n", argv[0]);
             return 2;
         }
@@ -621,6 +647,7 @@ int main(int argc, char **argv) {
     /* --card alone: the queue watches the card's 100MSDCF. */
     if (!g_root[0] && g_card[0]) snprintf(g_root, sizeof(g_root), "%.400s/DCIM/100MSDCF", g_card);
     if (!g_root[0]) { fprintf(stderr, "--root, --card or --dcim is required\n"); return 2; }
+    if (!g_starred[0] && g_state_dir[0]) snprintf(g_starred, sizeof(g_starred), "%s/starred.bin", g_state_dir);
     if (g_dcim[0] && !g_folder_mode) {
         /* The mod's values without folder= (cfg_defaults), then its discovery. */
         g_cfg.probe_forward = 8;
@@ -634,6 +661,7 @@ int main(int argc, char **argv) {
     memset(&plat, 0, sizeof(plat));
     plat.ctx = 0; plat.now_ms = host_now; plat.log = host_log; plat.set_power = host_power;
     plat.should_stop = host_should_stop;
+    plat.starred_read = host_starred_read;
     if (g_emu_yield_us) plat.yield = host_yield;
     ws_init(&g_srv, &g_cfg, &fs, &plat, g_io, sizeof(g_io));
     snprintf(g_srv.fw, sizeof(g_srv.fw), "host-ref");
