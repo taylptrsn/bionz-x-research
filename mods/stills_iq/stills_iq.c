@@ -5,25 +5,26 @@
  * Target: Sony ILCE-7C FW 2.03 only (untested on ILCE-6400 / other bodies).
  * SD filename: STILLSIQ.MOD (AUTO_ON=0, ALIGN(8)).
  *
- * Combines four verified camera-side controls in one module with:
- *   - Single 4 KiB /dev/mem mmap of PA 0x037b1000 covering all 4 IMX410 sites
+ * Combines three verified camera-side controls in one module with:
+ *   - Single 4 KiB /dev/mem mmap of PA 0x037b1000 covering the 3 IMX410 Mconv sites
  *   - Single dsb sy barrier per state transition
- *   - One clean OFF restore (all 4 Thumb-2 sites + Still Detail MNT_DETACH)
+ *   - One clean OFF restore (all 3 Thumb-2 sites + Still Detail MNT_DETACH)
  *
- * Submenu (SMNU, 4 items, live-reconfigurable):
+ * Submenu (SMNU, 3 items, live-reconfigurable):
  *   0. DualGain     : Auto (OPD) | Stock | Force HCG | Force LCG
  *      Sites: PA 0x037b12b6 (b3 78), 0x037b1d60 (b3 79), 0x037b1e46 (b2 79)
  *   1. ETTR Margin  : -0.5 EV | -1.0 EV | 0.0 EV
  *      Uses 9x11 linear AE OPD ring (PA 0x0447cb38 + 0x04494e04/0x04495668)
  *      with VD-atomic idx double-read and sqrt(2) = 1.4140625x (<0.0002 EV err).
- *      NOTE: SIQ_CEIL_00_EV (65535) and hysteresis (16384/32768) await clipped-ARW2
- *      calibration once PC Remote shutter latch (0xD2C1/0xD2C2) is cleared.
- *   2. Readout      : Auto (Stock) | Force 1H2H (14b) | Force 1H1H (12b)
- *      Site: PA 0x037b1e4e (b2 7a -> 02 22 / 01 22); defaults to Auto (Stock)
- *      pending Silent-shutter ARW2 LSB/shadow-noise A/B confirmation on IMX410.
- *   3. Still Detail : Stock | Natural 75% | Soft 50% | Subtle 87.5%
+ *      Physically calibrated against ILCE-7C ARW2 p99.9 (E2600044, +/-1.5%):
+ *      w2 @ raw_p999=1.0 -> 233,408 (HCG < 58,352, LCG > 116,704).
+ *   2. Still Detail : Stock | Natural 75% | Soft 50% | Subtle 87.5%
  *      Zero-blob MS_BIND on /usr/sabin/dcv_psf_table_still.bin
  *      (verified E2600042: 57,848 B, IMX157, z=5x4, k=11x7, st=1600, FNV 0x550a9864).
+ *
+ * Readout (ADnum PA 0x037b1e4e) intentionally pruned from StillsIQ after Silent
+ * cRAW A/B (E2600044: DSC04242/43/44) showed identical mod-4 LSB distribution
+ * ([~54.3%, 0%, ~45.7%, 0%]) and noise floor across Stock / 1H2H / 1H1H.
  *
  * Diagnostics log: /tmp_bt/mods/stills_iq.log
  */
@@ -42,12 +43,12 @@
 #define SIQ_CELL_STRIDE     12u
 #define SIQ_CELL_W2_OFF     8u
 
-/* Uncalibrated until clipped-ARW2 sweep runs (tracked in E2600042/E2600043). */
-#define SIQ_HCG_MAX_W2      16384u
-#define SIQ_LCG_MIN_W2      32768u
-#define SIQ_CEIL_M05_EV     46341u
-#define SIQ_CEIL_M10_EV     32768u
-#define SIQ_CEIL_00_EV      65535u
+/* Physically calibrated on ILCE-7C FW 2.03 (E2600044: DSC04240/43/44/45, +/-1.5%). */
+#define SIQ_HCG_MAX_W2      58352u      /* >= 2.0 EV headroom -> Force HCG */
+#define SIQ_LCG_MIN_W2      116704u     /* <  1.0 EV headroom -> Force LCG */
+#define SIQ_CEIL_M05_EV     165044u     /* 233408 * 2^(-0.5) */
+#define SIQ_CEIL_M10_EV     116704u     /* 233408 * 2^(-1.0) */
+#define SIQ_CEIL_00_EV      233408u     /* w2 @ raw_p999 = 1.0 */
 
 /* ---- Single 4 KiB page PA 0x037b1000: DualGain + Readout14b ---- */
 #define SIQ_IMX_PAGE_PA     0x037b1000u
@@ -141,20 +142,19 @@
 struct stills_iq_state {
     uint8_t  cfg_dg;        /* +0x00: item 0 */
     uint8_t  cfg_margin;    /* +0x01: item 1 */
-    uint8_t  cfg_readout;   /* +0x02: item 2 */
-    uint8_t  cfg_detail;    /* +0x03: item 3 */
+    uint8_t  cfg_detail;    /* +0x02: item 2 */
+    uint8_t  pad;
     uint32_t enabled;       /* +0x04 */
     uint32_t cur_dg;        /* +0x08: 0=stock, 1=HCG, 2=LCG */
-    uint32_t cur_ad;        /* +0x0c: halfword at PA 0x037b1e4e */
-    uint32_t sd_mounted;    /* +0x10 */
-    uint32_t sd_out_fnv;    /* +0x14 */
-    uint32_t last_max_w2;   /* +0x18 */
-    int32_t  last_ev10;     /* +0x1c */
-    uint32_t last_err;      /* +0x20 */
-    uint32_t last_sd_rc;    /* +0x24 */
+    uint32_t sd_mounted;    /* +0x0c */
+    uint32_t sd_out_fnv;    /* +0x10 */
+    uint32_t last_max_w2;   /* +0x14 */
+    int32_t  last_ev10;     /* +0x18 */
+    uint32_t last_err;      /* +0x1c */
+    uint32_t last_sd_rc;    /* +0x20 */
 };
 
-_Static_assert(sizeof(struct stills_iq_state) == 40u, "state size must match --bss 40");
+_Static_assert(sizeof(struct stills_iq_state) == 36u, "state size must match --bss 36");
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define SIQ_ST ((volatile struct stills_iq_state *)__smod_bss)
@@ -313,21 +313,17 @@ static int siq_site_ok(uint16_t h0, uint16_t h1, uint16_t h2,
     return (h0 == stock || h0 == a || h0 == b);
 }
 
-/* Single 4 KiB mmap of PA 0x037b1000, single dsb sy covering all 4 IMX410 sites. */
-static int siq_write_imx_page(long fd, uint32_t dg_mode, uint8_t cfg_ro, uint32_t *out_ad) {
+static int siq_write_imx_page(long fd, uint32_t dg_mode) {
     long m = siq_sc6(SIQ_SYS_MMAP2, 0, 4096, SIQ_PROT_RW, SIQ_MAP_SHARED, fd, (long)(SIQ_IMX_PAGE_PA >> 12));
     if (m < 0 && m >= -4095) return 3;
     volatile uint8_t *page = (volatile uint8_t *)(uintptr_t)m;
     volatile uint16_t *p1 = (volatile uint16_t *)(page + SIQ_OFF_S1);
     volatile uint16_t *p2 = (volatile uint16_t *)(page + SIQ_OFF_S2);
     volatile uint16_t *p3 = (volatile uint16_t *)(page + SIQ_OFF_S3);
-    volatile uint16_t *pa = (volatile uint16_t *)(page + SIQ_OFF_AD);
 
     int ok = siq_site_ok(p1[0], p1[1], p1[2], SIQ_S1_STOCK, SIQ_S1_HCG, SIQ_S1_LCG, SIQ_S1_CTX1, SIQ_S1_CTX2) &&
              siq_site_ok(p2[0], p2[1], p2[2], SIQ_S2_STOCK, SIQ_S2_HCG, SIQ_S2_LCG, SIQ_S2_CTX1, SIQ_S2_CTX2) &&
-             siq_site_ok(p3[0], p3[1], p3[2], SIQ_S3_STOCK, SIQ_S3_HCG, SIQ_S3_LCG, SIQ_S3_CTX1, SIQ_S3_CTX2) &&
-             (pa[-1] == SIQ_AD_PRE_CTX && pa[1] == SIQ_AD_POST_CTX &&
-              (pa[0] == SIQ_AD_STOCK || pa[0] == SIQ_AD_1H2H || pa[0] == SIQ_AD_1H1H));
+             siq_site_ok(p3[0], p3[1], p3[2], SIQ_S3_STOCK, SIQ_S3_HCG, SIQ_S3_LCG, SIQ_S3_CTX1, SIQ_S3_CTX2);
     if (!ok) {
         (void)siq_sc3(SIQ_SYS_MUNMAP, m, 4096, 0);
         return 4;
@@ -339,18 +335,13 @@ static int siq_write_imx_page(long fd, uint32_t dg_mode, uint8_t cfg_ro, uint32_
     } else if (dg_mode == SIQ_M_LCG) {
         w1 = SIQ_S1_LCG; w2 = SIQ_S2_LCG; w3 = SIQ_S3_LCG;
     }
-    uint16_t wa = (cfg_ro == SIQ_CFG_RO_1H2H) ? SIQ_AD_1H2H
-                : (cfg_ro == SIQ_CFG_RO_1H1H) ? SIQ_AD_1H1H
-                : SIQ_AD_STOCK;
 
     p1[0] = w1;
     p2[0] = w2;
     p3[0] = w3;
-    pa[0] = wa;
     __asm__ volatile("dsb sy" ::: "memory");
 
-    int bad = (p1[0] != w1 || p2[0] != w2 || p3[0] != w3 || pa[0] != wa) ? 5 : 0;
-    *out_ad = (uint32_t)pa[0];
+    int bad = (p1[0] != w1 || p2[0] != w2 || p3[0] != w3) ? 5 : 0;
     (void)siq_sc3(SIQ_SYS_MUNMAP, m, 4096, 0);
     return bad;
 }
@@ -481,7 +472,7 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag) {
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
     if (fd < 0) {
         st->last_err = 10u;
-        siq_log(tag, 0u, 0u, st->cur_dg, st->cur_ad, st->last_sd_rc, 10u);
+        siq_log(tag, 0u, 0u, st->cur_dg, 0u, st->last_sd_rc, 10u);
         return -1;
     }
     uint32_t max_w2 = 0u;
@@ -489,26 +480,22 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag) {
     if (rerr != 0) {
         (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
         st->last_err = (uint32_t)rerr;
-        siq_log(tag, 0u, 0u, st->cur_dg, st->cur_ad, st->last_sd_rc, (uint32_t)rerr);
+        siq_log(tag, 0u, 0u, st->cur_dg, 0u, st->last_sd_rc, (uint32_t)rerr);
         return -1;
     }
     int32_t ev10 = siq_headroom_ev10(siq_margin_ceil(st->cfg_margin), max_w2);
     uint32_t want_dg = siq_choose_dg(st->cfg_dg, st->cur_dg, max_w2);
-    uint32_t cur_ad = st->cur_ad;
-    int werr = siq_write_imx_page(fd, want_dg, st->cfg_readout, &cur_ad);
+    int werr = siq_write_imx_page(fd, want_dg);
     (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
 
     st->last_max_w2 = max_w2;
     st->last_ev10 = ev10;
-    if (werr == 0) {
-        st->cur_dg = want_dg;
-        st->cur_ad = cur_ad;
-    }
+    if (werr == 0) st->cur_dg = want_dg;
     st->last_err = (uint32_t)werr;
 
     int sd_rc = siq_sd_apply(st, st->cfg_detail);
     st->last_sd_rc = (uint32_t)sd_rc;
-    siq_log(tag, max_w2, (uint32_t)ev10, want_dg, cur_ad, (uint32_t)sd_rc, (uint32_t)werr);
+    siq_log(tag, max_w2, (uint32_t)ev10, want_dg, 0u, (uint32_t)sd_rc, (uint32_t)werr);
     return (werr || sd_rc) ? -1 : 0;
 }
 
@@ -530,19 +517,17 @@ __attribute__((visibility("default")))
 int siq_off(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
     st->enabled = 0u;
-    uint32_t cur_ad = SIQ_AD_STOCK;
     int werr = 0;
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
     if (fd < 0) {
         werr = 10;
     } else {
-        werr = siq_write_imx_page(fd, SIQ_M_STOCK, SIQ_CFG_RO_STOCK, &cur_ad);
+        werr = siq_write_imx_page(fd, SIQ_M_STOCK);
         (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
     }
     int sd_rc = siq_sd_detach(st);
     st->cur_dg = SIQ_M_STOCK;
-    st->cur_ad = cur_ad;
     st->last_err = (uint32_t)werr;
-    siq_log("siq_off", st->last_max_w2, (uint32_t)st->last_ev10, 0u, cur_ad, (uint32_t)sd_rc, (uint32_t)werr);
+    siq_log("siq_off", st->last_max_w2, (uint32_t)st->last_ev10, 0u, 0u, (uint32_t)sd_rc, (uint32_t)werr);
     return (werr || sd_rc) ? -1 : 0;
 }

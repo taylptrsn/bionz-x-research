@@ -79,8 +79,8 @@ class TestStillsIQFormat(unittest.TestCase):
         self.assertEqual(mod.name, "StillsIQ")
         self.assertEqual(mod.flags, SMOD_V2_FLAG_SUBMENU)
         self.assertEqual(mod.flags & 4, 0)
-        self.assertEqual(mod.bss_size, 40)
-        self.assertEqual(smnu[0], 4)
+        self.assertEqual(mod.bss_size, 36)
+        self.assertEqual(smnu[0], 3)
         self.assertEqual(smnu[1], 0)
         self.assertTrue(on_off & 1)
         self.assertTrue(off_off & 1)
@@ -149,45 +149,40 @@ class TestStillsIQUnicorn(unittest.TestCase):
 
         return uc, code, on_off, off_off, smnu[2], call, mounts, logs
 
-    def test_auto_hcg_readout_and_clean_off_restore(self):
-        uc, code, on_off, off_off, cfg_off, call, mounts, logs = self._setup(max_w2=8000)
-        # ON with defaults: Auto OPD (max=8000 -> HCG), Readout=Stock, Still Detail=Stock
+    def test_auto_hcg_lcg_calibrated_and_clean_off_restore(self):
+        uc, code, on_off, off_off, cfg_off, call, mounts, logs = self._setup(max_w2=40000)
+        # ON with defaults: Auto OPD (max=40000 < 58352 -> HCG), Still Detail=Stock
         self.assertEqual(call(on_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_HCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_HCG)
-        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_AD, 2)), bytes.fromhex("b27a"))
 
-        # Switch to Force LCG + Force 1H2H (14b)
-        uc.mem_write(CODE_BASE + len(code), bytes([3, 0, 1, 0]))
+        # Raise max_w2 above calibrated LCG threshold (116704) -> Auto switches to LCG
+        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 130000))
         self.assertEqual(call(cfg_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_LCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_LCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_LCG)
-        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_AD, 2)), bytes.fromhex("0222"))
 
-        # Switch to Force 1H1H (12b) + Auto OPD (within deadband -> stays LCG)
-        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 24000))
-        uc.mem_write(CODE_BASE + len(code), bytes([0, 0, 2, 0]))
+        # Inside hysteresis deadband (80000 in [58352, 116704]) -> stays LCG
+        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 80000))
         self.assertEqual(call(cfg_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_LCG)
-        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_AD, 2)), bytes.fromhex("0122"))
 
-        # OFF restores ALL 4 sites cleanly
+        # OFF restores ALL 3 Mconv sites cleanly
         self.assertEqual(call(off_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_STOCK)
-        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_AD, 2)), bytes.fromhex("b27a"))
         self.assertEqual(mounts, [])
         self.assertIn("siq_off", logs.decode("ascii"))
 
     def test_fails_closed_on_foreign_imx_bytes(self):
-        uc, _, on_off, _, _, call, _, _ = self._setup(max_w2=8000)
-        uc.mem_write(IMX_PAGE_PA + OFF_AD, bytes.fromhex("dead"))
+        uc, _, on_off, _, _, call, _, _ = self._setup(max_w2=40000)
+        uc.mem_write(IMX_PAGE_PA + OFF_S2, bytes.fromhex("deadbeef0000"))
         self.assertEqual(call(on_off), -1)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
-        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_AD, 2)), bytes.fromhex("dead"))
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), bytes.fromhex("deadbeef0000"))
 
 
 if __name__ == "__main__":

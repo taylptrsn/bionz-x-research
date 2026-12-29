@@ -47,12 +47,11 @@ fi
   --name "StillsIQ" \
   --on siq_on \
   --off siq_off \
-  --bss 40 \
+  --bss 36 \
   --submenu-bss-off 0 \
   --submenu-cfg siq_cfg_changed \
   --submenu-item 'DualGain:0:Auto (OPD)|Stock|Force HCG|Force LCG' \
   --submenu-item 'ETTR Margin:0:-0.5 EV|-1.0 EV|0.0 EV' \
-  --submenu-item 'Readout:0:Auto (Stock)|Force 1H2H (14b)|Force 1H1H (12b)' \
   --submenu-item 'Still Detail:0:Stock|Natural 75%|Soft 50%|Subtle 87.5%' \
   --out "$OUT/StillsIQ.mod"
 

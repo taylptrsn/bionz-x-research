@@ -62,6 +62,7 @@ records = [
   "E2600041",
   "E2600042",
   "E2600043",
+  "E2600044",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1261,3 +1262,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Consolidated the 4 camera-side Tier 1/2 stills IQ controls into mods/stills_iq/StillsIQ.mod / STILLSIQ.MOD (taylptrsn; ILCE-7C FW 2.03 only, 3,396 B, code_bytes=2,768, bss=40, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, zero embedded table, sha256 25e52799..., Unicorn 3/3 PASS) using a single 4 KiB /dev/mem mmap of PA 0x037b1000, single dsb sy, and one clean OFF restore. Live PLU0 (idx=25, pid=162, plu0_errs=0, cmd_drops=0) verified byte-exact phys-peek transitions across all 4 IMX410 sites (0x037b12b6, 0x037b1d60, 0x037b1e46, 0x037b1e4e) and MS_BIND/MNT_DETACH on /usr/sabin/dcv_psf_table_still.bin (sd=00000000 err=00000000 across all 10 stills_iq.log entries). Open after camera power-cycle (0xD2C1/0xD2C2 stayed 2): clipped-ARW2 w2 calibration (65535), Silent ARW2 Readout A/B, and StillDetail SOOC JPEG A/B."
 evidence = ["E2600043"]
+
+[[claim]]
+id = "C2600044"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physical ILCE-7C FW 2.03 calibration & A/B via SD-card ARW2 captures (taylptrsn; ILCE-6400/other bodies untested; Silent Shooting verified PA 0x044B641C==1 on DSC04242..45): (1) Calibrated 9x11 AE OPD w2 @ raw_p999=1.0 to 233,408 (+/-1.5% across DSC04240/43/44/45: 235,050 / 235,426 / 226,963 / 236,193), replacing the uncalibrated 65,535 placeholder (3.56x too low); installed SIQ_CEIL_00_EV=233408, M05=165044, M10=116704, HCG<58352, LCG>116704. (2) Silent cRAW Readout A/B (DSC04242 1H2H, DSC04243 1H1H, DSC04244 Stock) showed identical mod-4 LSBs ([~54.3%, 0%, ~45.7%, 0%]) and noise floor (flat_std 0.001431-0.001476), so the unverified Readout submenu item was pruned from StillsIQ.mod. (3) Rebuilt StillsIQ.mod (3,116 B, code_bytes=2,624, bss=36, submenu_items=3, flags=0x20 AUTO_ON=0, sha256 1f8795a0..., Unicorn 3/3 PASS) and staged bit-exact to /Volumes/Untitled/MODS/STILLSIQ.MOD with zero ._* files."
+evidence = ["E2600044"]
