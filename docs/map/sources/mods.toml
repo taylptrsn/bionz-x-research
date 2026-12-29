@@ -69,6 +69,7 @@ records = [
   "E2600048",
   "E2600049",
   "E2600050",
+  "E2600051",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1317,3 +1318,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Closed all remaining StillsIQ v2.3 review findings in mods/stills_iq/StillsIQ.mod v2.4 (taylptrsn; ILCE-7C FW 2.03 only; 6,084 B, code_bytes=5,456, bss=80, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 c2312906..., Unicorn 8/8 PASS): cur_sd short-circuit avoiding redundant Still Detail remounts, per-tick /proc/self/maps rescan eliminating 5 s stale-VMA window, enabled re-check in siq_start_worker(), strict siq_on() lock check, and 32 KiB SYS_LSEEK log cap/truncation. Live ISO 800 OPD sweep confirmed Stock matches Force LCG (2,683..49,790 vs 2,683..49,783 across 1/250..1/15 s) while Force HCG scales 5.28x-5.91x higher (fixed hardware ceiling w2=462,735). Live-verified on ILCE-7C FW 2.03 (4,056->0->4,056->0 px, byte-exact IMX410 stock restore, err=0) and staged bit-exact via touchless MSC round-trip to /Volumes/Untitled/MODS/STILLSIQ.MOD (zero reboots, pid=162, mod_count=16)."
 evidence = ["E2600050"]
+
+[[claim]]
+id = "C2600051"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Physically verified StillsIQ.mod v3.0-v3.2 Active Auto-ETTR + 40-bin PQD_Ydet specular guard in live A mode on Sony ILCE-7C FW 2.03 (taylptrsn; ILCE-6400/other bodies untested; Silent Shooting PA 0x044b641c==1). Direct RAM writes to LiroSeq sc_ExposureBias (PA 0x044b6360, SW=1 0x044b635f, Step=1 0x044b6364) drive Sony's real AE loop, while PQD_Ydet (PA 0x044b9f40/0x044ba088, write idx PA 0x044ba1d0, read bank idx^1, 50,274 px = 294x171) clips at bin 31. Paired 24 MP Silent .ARW (DSC07394.ARW vs DSC07395.ARW, f/2.5, ISO 6400, bionz-cli fuse --mode static): shutter 1/320s (+0.00 EV) -> 1/100s (+1.70 EV, sc_eb=+5), OPD w2_max 37,268->117,428, ydet_clip 0->107/50,274 (0.21%), flat_snr_db 8.05->14.04 dB (+5.98 dB), clip_hi_pct 0.0039%->0.0137%, exact OFF restore. Hardened StillsIQ.mod v3.2 (7,200 B, code_bytes=6,424, bss=112, flags=0xa0 SMNU|EXC1, excl_group=2, AUTO_ON=0, sha256 8e1d27d7..., Unicorn 12/12 PASS): persistent reused worker stack + CLONE_CHILD_CLEARTID (0x00250f00L), state_lock around siq_start_worker(), unconditional siq_evaluate() /proc/self/maps rescan and tear-path EB restore, direction-tracked debounce, manual EV-dial override adoption, strictly conservative sqrt(2) (0 non-conservative over 1.8M inputs), dsb sy+isb, and clean foreign-byte rollback. Live-verified quick ON->OFF->ON (50 ms gap), A-mode 36,661->73,421 (2.00x, eb=+5), immediate Off (eb=0), and byte-exact IMX410 restore (pid=162, plu0_errs=0, cmd_drops=0)."
+evidence = ["E2600051"]

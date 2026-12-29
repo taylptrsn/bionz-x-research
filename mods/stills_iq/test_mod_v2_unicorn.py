@@ -18,6 +18,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_R1,
     UC_ARM_REG_R2,
     UC_ARM_REG_R3,
+    UC_ARM_REG_R4,
     UC_ARM_REG_R5,
     UC_ARM_REG_R6,
     UC_ARM_REG_R7,
@@ -93,7 +94,7 @@ class TestStillsIQFormat(unittest.TestCase):
         self.assertEqual(mod.name, "StillsIQ")
         self.assertEqual(mod.flags, SMOD_V2_FLAG_SUBMENU | 0x80)  # SMNU | EXCL_GROUP
         self.assertEqual(mod.flags & 4, 0)
-        self.assertEqual(mod.bss_size, 104)
+        self.assertEqual(mod.bss_size, 112)
         self.assertEqual(smnu[0], 5)
         self.assertEqual(smnu[1], 0)
         self.assertEqual(mod.excl_group, 2)
@@ -180,7 +181,9 @@ class TestStillsIQUnicorn(unittest.TestCase):
                     uc_.reg_write(UC_ARM_REG_R0, anon_stack_base)
                 else:
                     uc_.reg_write(UC_ARM_REG_R0, pgoff << 12)
-            elif nr == 120:  # SYS_clone
+            elif nr == 120:  # SYS_clone (CLONE_CHILD_CLEARTID)
+                clone_info["flags"] = r0
+                clone_info["ctid"] = uc_.reg_read(UC_ARM_REG_R4)
                 clone_info["fn"] = uc_.reg_read(UC_ARM_REG_R5)
                 clone_info["gen"] = uc_.reg_read(UC_ARM_REG_R6)
                 uc_.reg_write(UC_ARM_REG_R0, 4242)
@@ -277,6 +280,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(logs.decode("ascii").count("siq_sw"), 1)
 
         sleep_hook.clear()
+        uc.mem_write(bss_base + 0x68, struct.pack("<I", 0))  # kernel CLONE_CHILD_CLEARTID on exit
         self.assertEqual(call(off_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
 
@@ -392,9 +396,50 @@ class TestStillsIQUnicorn(unittest.TestCase):
 
         # OFF restores user's exact pre-mod sc_ExposureBias (+1)
         sleep_hook.clear()
+        uc.mem_write(bss_base + 0x68, struct.pack("<I", 0))  # kernel CLONE_CHILD_CLEARTID
         self.assertEqual(call(off_off), 0)
         eb_restored = struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0]
         self.assertEqual(eb_restored, 1)
+
+    def test_ettr_dir_reversal_and_manual_dial_override(self):
+        uc, code, on_off, off_off, _, call, _, _, clone_info, sleep_hook, _, _, _, _ = self._setup(max_w2=80000)
+        bss_base = CODE_BASE + len(code)
+        uc.mem_write(bss_base + 0, bytes([1]))  # DualGain = Stock
+        uc.mem_write(bss_base + 4, bytes([3]))  # Auto-ETTR = On (OPD)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 0))
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(clone_info["flags"] & 0x00200000, 0x00200000)  # CLONE_CHILD_CLEARTID
+        self.assertEqual(clone_info["ctid"], bss_base + 0x68)
+
+        # Ticks 1-2: bright+dark -> dir=+1 (+1, +1); tick 3 flips to clip (dir=-1).
+        # Must NOT step -1 on tick 3 (needs 3 consecutive -1 ticks)!
+        # Tick 4: user turns physical EV dial to -2; mod must adopt -2 and NOT overwrite back to 0!
+        tick = [0]
+        seq = [80000, 80000, 450000, 450000, None]
+        def on_sleep(uc_: Uc) -> None:
+            i = tick[0]
+            tick[0] += 1
+            if i == 3:
+                # Simulate user turning EV dial to -2 after verifying tick 3 did NOT step!
+                eb_t3 = struct.unpack("<b", uc_.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0]
+                self.assertEqual(eb_t3, 0, "reversal bypassed 3-tick debounce!")
+                uc_.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", -2))
+            if i >= len(seq) or seq[i] is None:
+                uc_.mem_write(bss_base + 8, struct.pack("<I", 0))
+                return
+            uc_.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", seq[i]))
+        sleep_hook.append(on_sleep)
+        uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(clone_info["fn"] | 1, STOP_ADDR)
+
+        # On exit, mod must have adopted user's manual dial (-2) as new orig_eb!
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], -2)
+        sleep_hook.clear()
+        uc.mem_write(bss_base + 0x68, struct.pack("<I", 0))
+        self.assertEqual(call(off_off), 0)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], -2)
 
     def test_auto_ettr_blocks_opd_up_in_hcg_and_restores_immediately_on_cfg_off(self):
         uc, code, on_off, _, cfg_off, call, _, _, clone_info, sleep_hook, _, _, _, _ = self._setup(max_w2=80000)
@@ -454,6 +499,11 @@ class TestStillsIQUnicorn(unittest.TestCase):
         # Sanity guard rejected corrupt total -> no sp_trip, no EC change
         self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x5C, 4))[0], 0)
         self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+
+        # Also verify siq_on() fails cleanly on foreign bytes with zero clobber
+        uc.mem_write(IMX_PAGE_PA + OFF_S2, bytes.fromhex("deadbeef0000"))
+        self.assertEqual(call(on_off), -1)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), bytes.fromhex("deadbeef0000"))
 
     def test_fails_closed_on_foreign_imx_bytes(self):
         uc, _, on_off, _, _, call, _, _, clone_info, _, _, _, _, _ = self._setup(max_w2=40000)

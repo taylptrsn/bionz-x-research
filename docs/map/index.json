@@ -5969,7 +5969,8 @@
         "C2600047",
         "C2600048",
         "C2600049",
-        "C2600050"
+        "C2600050",
+        "C2600051"
       ],
       "inactive_claims": [
         "C18",
@@ -38262,6 +38263,15 @@
         "kind": "claim",
         "id": "C2600050",
         "file": "2600050-a7c-stillsiq-v24-review-fixes-and-opd-gain-sweep.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600051": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600051",
+        "file": "2600051-a7c-stillsiq-v32-amode-auto-ettr-and-hardening.md",
         "status": "verified-physical"
       }
     ],
@@ -70904,6 +70914,9 @@
       "mods"
     ],
     "2600050-a7c-stillsiq-v24-review-fixes-and-opd-gain-sweep.md": [
+      "mods"
+    ],
+    "2600051-a7c-stillsiq-v32-amode-auto-ettr-and-hardening.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [
