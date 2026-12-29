@@ -16,8 +16,9 @@
  *   1. ETTR Margin  : -0.5 EV | -1.0 EV | 0.0 EV
  *      Uses 9x11 linear AE OPD ring (PA 0x0447cb38 + 0x04494e04/0x04495668)
  *      with VD-atomic idx double-read and sqrt(2) = 1.4140625x (<0.0002 EV err).
- *      Physically calibrated against ILCE-7C ARW2 p99.9 (E2600044, +/-1.5%):
- *      w2 @ raw_p999=1.0 -> 233,408 (HCG < 58,352, LCG > 116,704).
+ *      Physically calibrated against ILCE-7C hard-clipped ARW2 (E2600047,
+ *      DSC01496.ARW 55.80% clipped): w1_max=65,520, w2_max=462,735 (w2/w1=9.416),
+ *      HCG < 115,684 (from Stock), return < 32,000 (from LCG), LCG > 231,368.
  *   2. Still Detail : Stock | Natural 75% | Soft 50% | Subtle 87.5%
  *      Zero-blob MS_BIND on /usr/sabin/dcv_psf_table_still.bin
  *      (verified E2600042: 57,848 B, IMX157, z=5x4, k=11x7, st=1600, FNV 0x550a9864).
@@ -43,16 +44,17 @@
 #define SIQ_CELL_STRIDE     12u
 #define SIQ_CELL_W2_OFF     8u
 
-/* Physically calibrated on ILCE-7C FW 2.03 (E2600044: DSC04240/43/44/45, +/-1.5%;
- * E2600046: measured live HCG/LCG OPD gain step = 5.14x = 265,274 / 51,612).
+/* Physically calibrated on ILCE-7C FW 2.03 (E2600047: 10-frame Silent ARW2 ramp,
+ * DSC01496.ARW hard clip 55.80% -> w1_max=65,520, w2_max=462,735, w2/w1=9.416;
+ * dark floor 1/8000s -> w2 min=0, mean=121.82; E2600046 live HCG/LCG OPD step=5.14x).
  * Gain-compensated return threshold prevents closed-loop HCG<->LCG oscillation:
- * returning from LCG at w2 < 16,000 lands in HCG at ~82,240 (< 116,704). */
-#define SIQ_HCG_MAX_W2      58352u      /* from Stock: >= 2.0 EV headroom -> HCG */
-#define SIQ_LCG_TO_HCG_W2   16000u      /* from LCG:   gain-compensated return -> HCG */
-#define SIQ_LCG_MIN_W2      116704u     /* from Stock/HCG: < 1.0 EV headroom -> LCG */
-#define SIQ_CEIL_M05_EV     165044u     /* 233408 * 2^(-0.5) */
-#define SIQ_CEIL_M10_EV     116704u     /* 233408 * 2^(-1.0) */
-#define SIQ_CEIL_00_EV      233408u     /* w2 @ raw_p999 = 1.0 */
+ * returning from LCG at w2 < 32,000 lands in HCG at ~164,480 (< 231,368). */
+#define SIQ_HCG_MAX_W2      115684u     /* from Stock: >= 2.0 EV headroom -> HCG */
+#define SIQ_LCG_TO_HCG_W2   32000u      /* from LCG:   gain-compensated return -> HCG */
+#define SIQ_LCG_MIN_W2      231368u     /* from Stock/HCG: < 1.0 EV headroom -> LCG */
+#define SIQ_CEIL_M05_EV     327203u     /* 462735 * 2^(-0.5) */
+#define SIQ_CEIL_M10_EV     231368u     /* 462735 * 2^(-1.0) */
+#define SIQ_CEIL_00_EV      462735u     /* true 9x11 w2 hard-clip ceiling */
 
 /* ---- Single 4 KiB page PA 0x037b1000: DualGain + Readout14b ---- */
 #define SIQ_IMX_PAGE_PA     0x037b1000u

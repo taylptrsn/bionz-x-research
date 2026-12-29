@@ -65,6 +65,7 @@ records = [
   "E2600044",
   "E2600045",
   "E2600046",
+  "E2600047",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1285,3 +1286,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Upgraded mods/stills_iq/StillsIQ.mod to v2 (taylptrsn; ILCE-7C FW 2.03 only; 3,876 B, code_bytes=3,384, bss=60, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 dbe2f0f2..., Unicorn 4/4 PASS) with a bare-metal SYS_clone 5 Hz (200 ms) background OPD watcher thread + 3-tick (600 ms) debounce and gain-compensated hysteresis (SIQ_LCG_TO_HCG_W2=16,000 after live sweep measured a 5.14x HCG/LCG OPD step 265,274/51,612). Live hands-free 0x9207 shutter sweep verified zero oscillation (sw_count=2: exact HCG->LCG across 2.5 s bright soak + 1.5 s deadband hold -> HCG -> OFF stock restore across PA 0x037b12b6/0x037b1d60/0x037b1e46, err=0). Hands-free 6000x4000 StillDetail SOOC JPEG A/B (DSC06377..79.JPG, Silent Shooting PA 0x044B641C==1, dt=1.74-1.78 s) proved strictly monotonic softening across Stock / Natural 75% / Soft 50%: size 6.578->6.491->6.433 MB, lap_var 21.881->20.614 (-5.8%)->19.939 (-8.9%), overshoot_p95 12.598->12.136 (-3.7%)->12.000 (-4.7%), flat_y_p20 1.576->1.554->1.528."
 evidence = ["E2600046"]
+
+[[claim]]
+id = "C2600047"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Audited ILCE-7C FW 2.03 ETTR calibration with a 10-frame hands-free Silent .ARW saturation ramp (taylptrsn; ILCE-6400/other bodies untested; PA 0x044B641C==1; DSC02521..27.ARW + DSC01496..98.ARW). Proved true hard-clip 9x11 AE OPD ceiling is w2_max=462,735 / w1_max=65,520 (DSC01496.ARW 55.80% clipped, 1.98x higher than E2600044's 233,408 placeholder), w2/w1=9.416-9.417 constant, r(w2,Y)=0.962-0.970, w0 uncorrelated, and clean 1/8000 s dark floor (w2 min=0, mean=121.82). Observed Force HCG/LCG shifts OPD/RAW scale ~5x higher than Stock and 9x11 averaging clips small highlights (0.02% at 1/100 s, w2=124,815). Recalibrated mods/stills_iq/StillsIQ.mod v2.1 (3,876 B, code_bytes=3,384, bss=60, flags=0x20 AUTO_ON=0, sha256 30cc5e5f..., Unicorn 4/4 PASS) to SIQ_CEIL_00_EV=462735, M05=327203, M10=231368, HCG<115684, LCG>231368, return<32000; live 5 Hz sweep verified zero oscillation (sw_count=2, err=0, clean 3-site stock restore)."
+evidence = ["E2600047"]

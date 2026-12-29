@@ -167,23 +167,23 @@ class TestStillsIQUnicorn(unittest.TestCase):
         return uc, code, on_off, off_off, smnu[2], call, mounts, logs, clone_info, sleep_hook
 
     def test_auto_hcg_lcg_calibrated_and_clean_off_restore(self):
-        uc, code, on_off, off_off, cfg_off, call, mounts, logs, clone_info, _ = self._setup(max_w2=40000)
-        # ON with defaults: Auto OPD (max=40000 < 58352 -> HCG), Still Detail=Stock
+        uc, code, on_off, off_off, cfg_off, call, mounts, logs, clone_info, _ = self._setup(max_w2=80000)
+        # ON with defaults: Auto OPD (max=80000 < 115684 -> HCG), Still Detail=Stock
         self.assertEqual(call(on_off), 0)
         self.assertIn("fn", clone_info)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_HCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_HCG)
 
-        # Raise max_w2 above calibrated LCG threshold (116704) -> Auto switches to LCG
-        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 130000))
+        # Raise max_w2 above calibrated LCG threshold (231368) -> Auto switches to LCG
+        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 250000))
         self.assertEqual(call(cfg_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_LCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_LCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_LCG)
 
-        # Inside hysteresis deadband (80000 in [58352, 116704]) -> stays LCG
-        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 80000))
+        # Inside hysteresis deadband (150000 in [32000, 231368]) -> stays LCG
+        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", 150000))
         self.assertEqual(call(cfg_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_LCG)
 
@@ -196,14 +196,14 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertIn("siq_off", logs.decode("ascii"))
 
     def test_worker_5hz_debounce_and_hysteresis(self):
-        uc, code, on_off, off_off, _, call, _, logs, clone_info, sleep_hook = self._setup(max_w2=40000)
+        uc, code, on_off, off_off, _, call, _, logs, clone_info, sleep_hook = self._setup(max_w2=80000)
         bss_base = CODE_BASE + len(code)
         self.assertEqual(call(on_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
 
         # Script 10 ticks: 1 bright glint -> deadband reset -> 3 bright ticks (switches to LCG!)
-        # -> 3 ticks at 51,612 (5.14x LCG gain drop: MUST HOLD LCG, zero oscillation!) -> stop
-        seq = [150000, 80000, 150000, 150000, 150000, 51612, 51612, 51612, 51612, None]
+        # -> 4 ticks at 51,612 (5.14x LCG gain drop > 32,000: MUST HOLD LCG, zero oscillation!) -> stop
+        seq = [250000, 150000, 250000, 250000, 250000, 51612, 51612, 51612, 51612, None]
         seen_s1: list[bytes] = []
         tick = [0]
 
