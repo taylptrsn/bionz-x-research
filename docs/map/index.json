@@ -5973,7 +5973,11 @@
         "C2600051",
         "C2600052",
         "C2600053",
-        "C2600054"
+        "C2600054",
+        "C2600055",
+        "C2600056",
+        "C2600057",
+        "C2600058"
       ],
       "inactive_claims": [
         "C18",
@@ -38303,6 +38307,42 @@
         "id": "C2600054",
         "file": "2600054-a7c-astro-mod-v10-star-eater-thermal-and-excl2.md",
         "status": "verified-physical"
+      }
+    ],
+    "E2600055": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600055",
+        "file": "2600055-ilce-7c-203-quick-drawer-mod.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E2600056": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600056",
+        "file": "2600056-ilce-7c-203-button-shift-mod.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E2600057": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600057",
+        "file": "2600057-ilce-7c-203-eshutter-speed-wave2.md",
+        "status": "verified-offline"
+      }
+    ],
+    "E2600058": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600058",
+        "file": "2600058-ilce-7c-203-cine-hud-phase2.md",
+        "status": "verified-offline"
       }
     ],
     "E2601": [
@@ -70956,6 +70996,18 @@
       "mods"
     ],
     "2600054-a7c-astro-mod-v10-star-eater-thermal-and-excl2.md": [
+      "mods"
+    ],
+    "2600055-ilce-7c-203-quick-drawer-mod.md": [
+      "mods"
+    ],
+    "2600056-ilce-7c-203-button-shift-mod.md": [
+      "mods"
+    ],
+    "2600057-ilce-7c-203-eshutter-speed-wave2.md": [
+      "mods"
+    ],
+    "2600058-ilce-7c-203-cine-hud-phase2.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

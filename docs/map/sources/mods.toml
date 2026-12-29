@@ -73,7 +73,10 @@ records = [
   "E2600052",
   "E2600053",
   "E2600054",
-  "E2600006",
+  "E2600055",
+  "E2600056",
+  "E2600057",
+  "E2600058",  "E2600006",
   "E2600007",
   "E2600008",
   "E2600009",
@@ -1349,3 +1352,31 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Built and live-verified mods/astro/Astro.mod v1.0 (taylptrsn; ILCE-7C FW 2.03 only; 6,552 B, code_bytes=5,776, bss=96, flags=0xa0 SMNU|EXC1, excl_group=2, AUTO_ON=0, sha256 7a39b6a3..., Unicorn 7/7 PASS): Star-Eater LongExpDefectCorr gate (PA 0x0390c9ea: 10d0->10e0), Astro Gain (Force HCG default) + Bulb 14-bit (PA 0x037b1e4e) on PA 0x037b1000, dark-red-only Night HUD (Red Pill + Dim Red Tint 0x3005) with BUS1 Menu gating, and live IMG:Env thermal logging (PA 0x04651a40/0x04651a3e) to /tmp_bt/mods/astro.log. Live ILCE-7C FW 2.03 verified StillsIQ->Astro excl_group=2 auto-disable handoff, se=10e0, s1/s2/s3=0123/0123/0122, ad=0222, 4,056 px pure-red pill (non_red_px=0), Menu gating clear/restore, byte-exact 5-site OFF restore (10d0/b378/b379/b279/b27a, hud_changed=0, pid=162, plu0_errs=0, cmd_drops=0, astro.log tn=37C te=37C err=0), and bit-exact SD staging. Phase-1 >=4 s star .ARW A/B and Bulb >30 s 14-bit A/B remain open."
 evidence = ["E2600054"]
+
+[[claim]]
+id = "C2600055"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "Added QuickDrawer.mod (Wave 2 PR 2.3; ILCE-7C FW 2.03 offline / Unicorn-verified only, physical test pending; 9,508 B, code_bytes=8,608, bss=1024, 0 hooks, 6 SMNU rows, flags=0x120 SMNU|BUS, ALIGN(8), AUTO_ON=0, sha256 0c8b6278..., Unicorn 9/9 PASS): pure BUS1 v3 Z7 drawer at (320,76,280,344) / pose b (36,76,280,344), Fn double-tap (500 ms default, intervening-input cancel), 3-pose raw_input_subscribe bezel swipe (x=596..639 / 0..43, nose-guard gates, fail-closed without BUS1 v3 raw-input/BKUP_OVR caps), glove Hold C (500 ms, QuickDrawer-over-ButtonShift handshake), 2x4 tile actions via UI01/BKUP overrides, modal_owner ownership/close contract, 3-Domain ui_drain observer, 8 KiB log. PR 2.1 @M00B Eye-AF/APS-C tiles remain hidden; exact bezel max-X and hinge-pose bits need supervised confirmation."
+evidence = ["E2600055"]
+
+[[claim]]
+id = "C2600056"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "Added ButtonShift.mod (Wave 2 PR 2.4; ILCE-7C FW 2.03 offline / Unicorn-verified only, physical test pending; 6,980 B, code_bytes=5,944, bss=1024, 0 hooks, 7 SMNU rows, flags=0x120 SMNU|BUS, ALIGN(8), AUTO_ON=0, sha256 67062837..., Unicorn 7/7 PASS): pure BUS1 v3 opt-in Top REC 5-way, Trash/C Hold 350 ms/Tap LV yielding to QuickDrawer, My Dial selector/latch with amber Z3 pill + 5 s bar (local step telemetry only), EV Dial M-Fix on 0x15060030 with ui_drain-marshaled viewUnified2.so +0x54aeb4 4-path Soft-Hold@0/Warn-Only exposure-bomb guard, Wheel Lock at ev prio +40, fail-closed beep skip, 8 KiB log; all SMNU rows default stock/0. Corrected stale README artifact line to actual 6,980 B / 67062837... PR 2.1 detent polarity and Trash/C 0x150100e2 vs 0x150102a2 remain live proofs."
+evidence = ["E2600056"]
+
+[[claim]]
+id = "C2600057"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "Extended EShutterSpeed.mod to Wave 2 v3 8/8 SMNU (ILCE-7C FW 2.03 offline / Unicorn-verified only for additions; baseline E2600001 remains verified-physical; 19,764 B, code_bytes=18,592, bss=256, flags=0x20, ALIGN(8), AUTO_ON=0, sha256 8118c0c1..., Unicorn 9/9 PASS in 209.9 s): /1.001-aware 180 Auto via worker Bkup_Read 0x01071459 (23/24..119/120 FPS table, unknown/failed read fails closed; S&Q auto-off documented only), Bokeh Guard cfg[7] <=f/2.0 / <=f/2.8 using worker DataService::read(0) Av (blocks/reverts hybrid Silent when SS faster than 1/1000 s, unreadable Av fails closed, no /dev/mem), BUS1 v3 capture_owner freeze for capture mods, Auto Scan row remap cfg[6], clang/lld build with -arm-load-store-opt=false and zero VFP/NEON."
+evidence = ["E2600057"]
+
+[[claim]]
+id = "C2600058"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "Extended CineHUD.mod to Phase 2 8/8 SMNU (ILCE-7C FW 2.03 offline / Unicorn-verified only for Phase 2; Phase 1 remains verified-physical per E2600021/E2600023; 9,700 B, code_bytes=8,528, bss=1024, flags=0x20, 0 hooks, ALIGN(8), AUTO_ON=0, sha256 4afd0306..., Unicorn 10/10 PASS in 7.9 s): Z4 Exposure Scope (11-Col WFM, Mini 9x11 FC, Sparse FC <=20,000 writes, ETTR, Spot IRE) reading the 9x11 AE OPD ring via O_RDONLY|O_SYNC RO 4 KiB pages with tear/invalid/all-zero fail-closed, Z5 Wake-Up Card (BOOTTIME-MONOTONIC >50 ms delta or POWER_OFF edge, 1.5 s, S1 dismiss), Z8 Portrait Strip via /dev/uipc 0x00a30281 op 5 (fail-closed behind unresolved no_disp_info; axis/sign assumption), Z3 FLK badge/decay + Full shelf, High-Con/Astro Red OSD themes, fail-closed Telemetry Z3, single render subscription retained at prio -60 with logical tiers drawn in order; all Phase 2 defaults OFF."
+evidence = ["E2600058"]
