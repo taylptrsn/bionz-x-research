@@ -1,4 +1,4 @@
-/* StillsIQ v3.2: unified camera-side stills IQ mod (SMOD v2 + SMNU + EXC1, no RLC1)
+/* StillsIQ v3.4: unified camera-side stills IQ mod (SMOD v2 + SMNU + EXC1, no RLC1)
  *
  * Author / contributor: taylptrsn
  *
@@ -365,10 +365,16 @@ static void siq_sleep_ms(uint32_t ms) {
     struct {
         int32_t tv_sec;
         int32_t tv_nsec;
-    } ts;
+    } ts, rem;
     ts.tv_sec = 0;
     ts.tv_nsec = (int32_t)(ms * 1000000u);
-    (void)siq_sc3(SIQ_SYS_NANOSLEEP, (long)(uintptr_t)&ts, 0, 0);
+    for (int i = 0; i < 4; i++) {
+        rem.tv_sec = 0;
+        rem.tv_nsec = 0;
+        long r = siq_sc3(SIQ_SYS_NANOSLEEP, (long)(uintptr_t)&ts, (long)(uintptr_t)&rem, 0);
+        if (r == 0 || (rem.tv_sec == 0 && rem.tv_nsec == 0)) break;
+        ts = rem;
+    }
 }
 
 static int siq_lock(volatile struct stills_iq_state *st) {
@@ -662,9 +668,10 @@ static uint32_t siq_parse_hex(const char *s, int *consumed) {
 static int siq_line_has_dev_stream(const char *s) {
     static const char needle[] = "/dev/stream";
     for (int i = 0; s[i]; i++) {
+        if (i > 0 && s[i - 1] != ' ') continue;
         int j = 0;
         while (needle[j] && s[i + j] == needle[j]) j++;
-        if (!needle[j]) return 1;
+        if (!needle[j] && (s[i + j] == '\0' || s[i + j] == ' ')) return 1;
     }
     return 0;
 }
@@ -830,8 +837,7 @@ static void siq_hud_render(volatile struct stills_iq_state *st, int show) {
         *p++ = 'E';
         *p++ = (eb >= 0) ? '+' : '-';
         uint32_t ab = (uint32_t)((eb >= 0) ? eb : -eb);
-        if (ab > 9u) ab = 9u;
-        *p++ = (char)('0' + ab);
+        *p++ = (ab > 9u) ? '!' : (char)('0' + ab);
     } else if (dg == SIQ_M_HCG) p = put_str(p, "HCG");
     else if (dg == SIQ_M_LCG) p = put_str(p, "LCG");
     else p = put_str(p, "STK");
@@ -884,7 +890,11 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag, in
     st->last_ev10 = ev10;
     st->pend_dg = 0u;
     st->pend_cnt = 0u;
-    if (werr == 0) st->cur_dg = want_dg;
+    uint32_t prev_dg = st->cur_dg;
+    if (werr == 0) {
+        st->cur_dg = want_dg;
+        if (want_dg != prev_dg) st->ettr_cool = SIQ_ETTR_COOLDOWN;
+    }
     st->last_err = (uint32_t)werr;
 
     int sd_rc = siq_sd_apply(st, st->cfg_detail);
@@ -894,7 +904,7 @@ static int siq_evaluate(volatile struct stills_iq_state *st, const char *tag, in
         eb_rc = siq_restore_eb_stock(st);
         if (eb_rc != 0 && st->last_err == 0u) st->last_err = (uint32_t)eb_rc;
     }
-    if (werr == 0 && sd_rc == 0) {
+    if (werr == 0) {
         if (st->cfg_hud == 0u || st->hud_drawn) siq_probe_osd_maps(st);
         siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
     }
@@ -908,15 +918,16 @@ static int siq_read_ydet_mapped(volatile uint8_t *p_ydet, uint32_t *out_total, u
         __asm__ volatile("dmb" ::: "memory");
         uint32_t rb = i1 ^ 1u;
         volatile uint32_t *bins = (volatile uint32_t *)(p_ydet + SIQ_YDET_B0_OFF + rb * SIQ_YDET_STRIDE);
-        uint32_t total = 0u;
+        uint64_t total64 = 0u;
         for (uint32_t b = 0u; b < SIQ_YDET_BINS; b++) {
-            total += bins[b];
+            total64 += (uint64_t)bins[b];
         }
         uint32_t clip = bins[SIQ_YDET_CLIP_BIN];
         __asm__ volatile("dmb" ::: "memory");
         uint32_t i2 = *(volatile uint32_t *)(p_ydet + SIQ_YDET_IDX_OFF) & 1u;
         if (i1 == i2) {
-            *out_total = total;
+            if (total64 > (uint64_t)SIQ_YDET_MAX_TOTAL || (uint64_t)clip > total64) return 7;
+            *out_total = (uint32_t)total64;
             *out_clip = clip;
             return 0;
         }
@@ -935,6 +946,20 @@ static uint32_t siq_ydet_specular_trip(uint8_t cfg_ettr, uint32_t total, uint32_
     return 0u;
 }
 
+static int siq_restore_eb_mapped(volatile struct stills_iq_state *st, volatile uint8_t *p_eb) {
+    st->sp_trip = 0u;
+    st->ettr_ticks = 0u;
+    st->ettr_dir = 0;
+    if (!st->eb_saved) return 0;
+    uint8_t sw = *(volatile uint8_t *)(p_eb + SIQ_EB_SW_OFF);
+    if (sw != 1u) return 14;
+    *(volatile int8_t *)(p_eb + SIQ_EB_VAL_OFF) = st->orig_eb;
+    __asm__ volatile("dsb sy" ::: "memory");
+    st->cur_eb = st->orig_eb;
+    st->eb_saved = 0u;
+    return 0;
+}
+
 static int siq_restore_eb_stock(volatile struct stills_iq_state *st) {
     st->sp_trip = 0u;
     st->ettr_ticks = 0u;
@@ -947,17 +972,7 @@ static int siq_restore_eb_stock(volatile struct stills_iq_state *st) {
         (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
         return 12;
     }
-    volatile uint8_t *p_eb = (volatile uint8_t *)(uintptr_t)m_eb;
-    uint8_t sw = *(volatile uint8_t *)(p_eb + SIQ_EB_SW_OFF);
-    int rc = 0;
-    if (sw == 1u) {
-        *(volatile int8_t *)(p_eb + SIQ_EB_VAL_OFF) = st->orig_eb;
-        __asm__ volatile("dsb sy" ::: "memory");
-        st->cur_eb = st->orig_eb;
-        st->eb_saved = 0u;
-    } else {
-        rc = 14;
-    }
+    int rc = siq_restore_eb_mapped(st, (volatile uint8_t *)(uintptr_t)m_eb);
     (void)siq_sc3(SIQ_SYS_MUNMAP, m_eb, 4096, 0);
     (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
     return rc;
@@ -966,17 +981,11 @@ static int siq_restore_eb_stock(volatile struct stills_iq_state *st) {
 static void siq_auto_ettr_step(volatile struct stills_iq_state *st,
                                volatile uint8_t *p_eb,
                                int32_t ev10,
-                               uint32_t sp_trip) {
+                               uint32_t sp_trip,
+                               int ydet_ok) {
     if (st->cfg_ettr == SIQ_CFG_ETTR_OFF) {
-        if (st->eb_saved) {
-            *(volatile int8_t *)(p_eb + SIQ_EB_VAL_OFF) = st->orig_eb;
-            __asm__ volatile("dsb sy" ::: "memory");
-            st->cur_eb = st->orig_eb;
-            st->eb_saved = 0u;
-        }
-        st->sp_trip = 0u;
-        st->ettr_ticks = 0u;
-        st->ettr_dir = 0;
+        int rc = siq_restore_eb_mapped(st, p_eb);
+        if (rc != 0) st->last_err = (uint32_t)rc;
         return;
     }
     int8_t live_eb = *(volatile int8_t *)(p_eb + SIQ_EB_VAL_OFF);
@@ -1008,7 +1017,7 @@ static void siq_auto_ettr_step(volatile struct stills_iq_state *st,
         dir = -1;
     } else if (st->cur_dg == SIQ_M_STOCK) {
         if (ev10 < -SIQ_ETTR_DEADBAND) dir = -1;
-        else if (ev10 > SIQ_ETTR_DEADBAND) dir = 1;
+        else if (ev10 > SIQ_ETTR_DEADBAND && ydet_ok) dir = 1;
     }
     if (dir == 0) {
         st->ettr_ticks = 0u;
@@ -1100,10 +1109,15 @@ static void siq_worker_thread(uint32_t my_gen) {
             st->last_ev10 = ev10;
 
             uint32_t ytot = 0u, yclip = 0u, sp_trip = 0u;
-            if (siq_read_ydet_mapped(p_ydet, &ytot, &yclip) == 0) {
+            int ydet_rc = siq_read_ydet_mapped(p_ydet, &ytot, &yclip);
+            int ydet_ok = (ydet_rc == 0);
+            if (ydet_ok) {
                 st->ydet_total = ytot;
                 st->ydet_clip = yclip;
                 sp_trip = siq_ydet_specular_trip(st->cfg_ettr, ytot, yclip);
+            } else if (st->cfg_ettr == SIQ_CFG_ETTR_SP02 || st->cfg_ettr == SIQ_CFG_ETTR_SP05) {
+                st->last_err = (uint32_t)ydet_rc;
+                siq_log("siq_yd ", max_w2, (uint32_t)ev10, st->cur_dg, 0u, st->last_sd_rc, (uint32_t)ydet_rc);
             }
 
             if (st->cfg_dg == SIQ_CFG_DG_AUTO) {
@@ -1123,9 +1137,9 @@ static void siq_worker_thread(uint32_t my_gen) {
                 st->pend_cnt = 0u;
             }
 
-            siq_auto_ettr_step(st, p_eb, ev10, sp_trip);
+            siq_auto_ettr_step(st, p_eb, ev10, sp_trip, (st->cfg_ettr == SIQ_CFG_ETTR_OPD) ? 1 : ydet_ok);
         } else if (st->cfg_ettr == SIQ_CFG_ETTR_OFF && st->eb_saved) {
-            siq_auto_ettr_step(st, p_eb, 0, 0u);
+            siq_auto_ettr_step(st, p_eb, 0, 0u, 1);
         }
 
         /* Rescan /proc/self/maps every tick when HUD is enabled to eliminate stale /dev/stream VMAs. */
@@ -1164,15 +1178,18 @@ static void siq_restore_imx_stock(volatile struct stills_iq_state *st) {
     st->last_err = (uint32_t)werr;
 }
 
-static void siq_start_worker(volatile struct stills_iq_state *st) {
+static int siq_start_worker(volatile struct stills_iq_state *st) {
     /* Caller holds state_lock only after prior worker has exited. Reuse persistent
      * worker_stack across OFF->ON cycles so munmap() can never race the exit trampoline. */
-    if (st->worker_running || st->worker_tid) return;
-    if (!st->enabled) return;
+    if (st->worker_running || st->worker_tid) return 0;
+    if (!st->enabled) return -1;
     long stk = (long)st->worker_stack;
     if (stk == 0) {
         stk = siq_sc6(SIQ_SYS_MMAP2, 0, SIQ_WORKER_STACK_SZ, SIQ_PROT_RW, SIQ_MAP_PRIV_ANON, -1, 0);
-        if (stk < 0 && stk >= -4095) return;
+        if (stk < 0 && stk >= -4095) {
+            st->last_err = 15u;
+            return -1;
+        }
         st->worker_stack = (uint32_t)stk;
     }
     uint32_t gen = st->thread_gen + 1u;
@@ -1204,7 +1221,10 @@ static void siq_start_worker(volatile struct stills_iq_state *st) {
     if (r0 <= 0) {
         st->worker_running = 0u;
         st->worker_tid = 0u;
+        st->last_err = 15u;
+        return -1;
     }
+    return 0;
 }
 
 static void siq_stop_worker(volatile struct stills_iq_state *st) {
@@ -1230,14 +1250,15 @@ int siq_on(void) {
     siq_probe_osd_maps(st);
     int imx_touched = 0;
     int rc = siq_evaluate(st, "siq_on ", &imx_touched);
+    if (rc == 0) {
+        rc = siq_start_worker(st);
+    }
     if (rc != 0) {
         st->enabled = 0u;
         siq_hud_render(st, 0);
         (void)siq_restore_eb_stock(st);
         if (imx_touched) siq_restore_imx_stock(st);
         (void)siq_sd_detach(st);
-    } else {
-        siq_start_worker(st);
     }
     siq_unlock(st);
     return rc;
@@ -1253,11 +1274,15 @@ int siq_cfg_changed(void) {
         uint32_t prev_dg = st->cur_dg;
         int imx_touched = 0;
         rc = siq_evaluate(st, "siq_cfg", &imx_touched);
-        if (rc != 0 && imx_touched && st->cur_dg != prev_dg) {
+        if (rc != 0 && imx_touched) {
             long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
             if (fd >= 0) {
-                if (siq_write_imx_page(fd, prev_dg) == 0) st->cur_dg = prev_dg;
+                int rrc = siq_write_imx_page(fd, prev_dg);
+                if (rrc == 0) st->cur_dg = prev_dg;
+                else if (st->last_err == 0u) st->last_err = (uint32_t)rrc;
                 (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+            } else if (st->last_err == 0u) {
+                st->last_err = 10u;
             }
         }
     }

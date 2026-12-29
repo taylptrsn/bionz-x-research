@@ -463,7 +463,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         tick = [0]
         def on_sleep(uc_: Uc) -> None:
             tick[0] += 1
-            if tick[0] >= 7:  # 3 ticks -> step -1, 6 ticks -> step -2
+            if tick[0] >= 10:  # 3 ticks DG cooldown + 3 -> 0 + 3 -> -1
                 uc_.mem_write(bss_base + 8, struct.pack("<I", 0))
         sleep_hook.append(on_sleep)
         uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
@@ -677,15 +677,75 @@ class TestStillsIQUnicorn(unittest.TestCase):
     def test_siq_off_lock_timeout_and_clone_failure(self):
         uc, code, on_off, off_off, _, call, st = self._setup_ext(max_w2=80000)
         bss = CODE_BASE + len(code)
+        # clone failure now rolls back siq_on() to -1 and restores IMX410 stock!
         st["clone_fail"] = True
-        self.assertEqual(call(on_off), 0)
+        self.assertEqual(call(on_off), -1)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 8, 4))[0], 0)     # enabled == 0
         self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x2C, 4))[0], 0)  # worker_running == 0
         self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x68, 4))[0], 0)  # worker_tid == 0
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
+
         # Lock held during siq_off() -> must fail closed (-1) without touching IMX410!
+        st["clone_fail"] = False
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
         uc.mem_write(bss + 0x50, struct.pack("<I", 1))
         self.assertEqual(call(off_off), -1)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
         self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x20, 4))[0], 13)  # last_err == 13
+
+    def test_ydet_64bit_wrap_guard_and_suppresses_upward_ec(self):
+        uc, code, on_off, _, _, call, st = self._setup_ext(max_w2=40000)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 0, bytes([1]))  # DualGain = Stock
+        uc.mem_write(bss + 4, bytes([1]))  # Auto-ETTR = On (0.2% Sp)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 0))
+        # Wrap-attack bank: bin0=0xffffffff, bin1=1, bin31=100 (u32 sum would wrap to 100!)
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 0 * 4, struct.pack("<I", 0xFFFFFFFF))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 1 * 4, struct.pack("<I", 1))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 0))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + YDET_CLIP_BIN * 4, struct.pack("<I", 100))
+        self.assertEqual(call(on_off), 0)
+        t = [0]
+        def on_sleep(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] >= 5:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        # Must reject wrapped bank (last_err=7), NOT trip SP!, and suppress upward EC in Stock!
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x5C, 4))[0], 0)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 0)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x20, 4))[0], 7)
+
+    def test_worker_ettr_off_restore_guards_sw(self):
+        uc, code, on_off, _, _, call, st = self._setup_ext(max_w2=80000)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 4, bytes([0]))  # Auto-ETTR = Off
+        self.assertEqual(call(on_off), 0)
+        # Simulate pending restore (eb_saved=1, orig_eb=+1, cur_eb=+3) with sw==0!
+        uc.mem_write(bss + 5, struct.pack("<b", 1))
+        uc.mem_write(bss + 6, struct.pack("<b", 3))
+        uc.mem_write(bss + 7, bytes([1]))
+        uc.mem_write(EB_PAGE_PA + EB_SW_OFF, bytes([0]))
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 3))
+        t = [0]
+        def on_sleep(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] >= 2:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        # Must refuse blind write when sw==0, keep eb_saved==1, and record last_err==14!
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 3)
+        self.assertEqual(uc.mem_read(bss + 7, 1)[0], 1)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x20, 4))[0], 14)
 
     def test_fails_closed_on_foreign_imx_bytes(self):
         uc, _, on_off, _, _, call, _, _, clone_info, _, _, _, _, _ = self._setup(max_w2=40000)
