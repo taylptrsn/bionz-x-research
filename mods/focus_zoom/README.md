@@ -7,7 +7,7 @@ Author / contributor: `taylptrsn`
 Pure `BUS1` v3 mod with **zero inline hooks**, **zero `/dev/mem` access**, **zero `RLC1` relocations**, `ALIGN(8)`, `-mno-unaligned-access`, `-fno-tree-vectorize`, `-mno-movt`, and an `8 KiB`-capped log (`/tmp_bt/mods/focus_zoom.log`).
 
 ## What It Does
-Skips Sony's 2-press Focus Magnifier dance ("orange box first, then zoom") by injecting `KEY_TACT_SETTING_ZOOM` (`0x15010172` / `0x15010171`) pairs on `ui_tid` via `BUS1` v3 `ui_drain_register()` + `push_event(MLV2_UI_DRAIN_EVENT)`. Optionally auto-cancels back to `1×` on `S2` or `S1` release (never swallowing `S1`/`S2`).
+Skips Sony's 2-press Focus Magnifier dance ("orange box first, then zoom") by injecting `KEY_REMOTE_FOCUS_MAGNIFIER` (`0x15080192` / `0x15080191`, local code `0x1a000020`) pairs on `ui_tid` via `BUS1` v3 `ui_drain_register()` + `push_event(MLV2_UI_DRAIN_EVENT)`. Optionally auto-cancels back to `1×` on `S2` or `S1` release (never swallowing `S1`/`S2`).
 
 ## `SMNU` Options (`5/8` Rows, `AUTO_ON = 0`)
 

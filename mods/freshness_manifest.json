@@ -305,18 +305,18 @@
     },
     {
       "mod_path": "mods/focus_zoom/FocusZoom.mod",
-      "mod_sha256": "fe95fa2727ab2266379cb1d7fc6853b24c6c5594b35ebbeee02364c3e426e93c",
+      "mod_sha256": "0184e15bff691d2ccf5f8e01554cc097e490f00fc5be93e0fd49162aa3333136",
       "sources": {
-        "mods/focus_zoom/focus_zoom.c": "dfbf1a32684735c9fd8a26475d76a8699e6be5f82a2af8b7a352d9ee53ea9060",
+        "mods/focus_zoom/focus_zoom.c": "6a5f1c7b3186b0d66f9e867ba98a32d4f9b0a20d235b82342363b32e25f0f374",
         "mods/focus_zoom/build_macos.sh": "fef5a9bd8e427826dfec5be6922243f1e17066aef697914a1aab9f6506923d02"
       },
       "rebuild_cmd": "bash mods/focus_zoom/build_macos.sh /tmp/focus-zoom-build"
     },
     {
       "mod_path": "mods/ilce_7c_203/FocusZoom.mod",
-      "mod_sha256": "fe95fa2727ab2266379cb1d7fc6853b24c6c5594b35ebbeee02364c3e426e93c",
+      "mod_sha256": "0184e15bff691d2ccf5f8e01554cc097e490f00fc5be93e0fd49162aa3333136",
       "sources": {
-        "mods/focus_zoom/focus_zoom.c": "dfbf1a32684735c9fd8a26475d76a8699e6be5f82a2af8b7a352d9ee53ea9060",
+        "mods/focus_zoom/focus_zoom.c": "6a5f1c7b3186b0d66f9e867ba98a32d4f9b0a20d235b82342363b32e25f0f374",
         "mods/focus_zoom/build_macos.sh": "fef5a9bd8e427826dfec5be6922243f1e17066aef697914a1aab9f6506923d02"
       },
       "rebuild_cmd": "bash mods/focus_zoom/build_macos.sh /tmp/focus-zoom-build"

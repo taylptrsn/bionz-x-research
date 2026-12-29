@@ -4,8 +4,8 @@
  * Pure BUS1 v3, zero-hook, zero-/dev/mem, zero-RLC1, ALIGN(8) mod for Sony ILCE-7C FW 2.03.
  * Verification status: ILCE-7C FW 2.03 only — offline / Unicorn-verified (physical camera test pending).
  *
- * Skips Sony's 2-press focus-magnifier dance by injecting KEY_TACT_SETTING_ZOOM
- * (0x15010172 / 0x15010171) pairs on ui_tid via BUS1 v3 ui_drain_register() +
+ * Skips Sony's 2-press focus-magnifier dance by injecting KEY_REMOTE_FOCUS_MAGNIFIER
+ * (0x15080192 / 0x15080191, local code 0x1a000020) pairs on ui_tid via BUS1 v3 ui_drain_register() +
  * push_event(MLV2_UI_DRAIN_EVENT), and optionally auto-cancels back to 1x on S2 or S1 release.
  *
  * SMNU (5/8 rows, AUTO_ON = 0):
@@ -36,8 +36,8 @@
 #define CLOCK_MONOTONIC   1
 
 /* Verified ILCE-7C FW 2.03 EventManager IDs */
-#define FZ_KEY_ZOOM_PRESS 0x15010172u
-#define FZ_KEY_ZOOM_REL   0x15010171u
+#define FZ_KEY_ZOOM_PRESS 0x15080192u /* KEY_REMOTE_FOCUS_MAGNIFIER (0x1a000020) */
+#define FZ_KEY_ZOOM_REL   0x15080191u
 #define FZ_KEY_DEL_PRESS  0x150100e2u
 #define FZ_KEY_DEL_REL    0x150100e1u
 #define FZ_KEY_REC_PRESS  0x150104c2u

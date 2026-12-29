@@ -18,8 +18,8 @@ MOD_PATH = ROOT / "mods" / "focus_zoom" / "FocusZoom.mod"
 BUILD_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else Path("/tmp/focus-zoom-build")
 ELF_PATH = Path(os.environ.get("FOCUS_ZOOM_ELF", str(BUILD_DIR / "focus_zoom.elf")))
 
-KEY_ZOOM_P = 0x15010172
-KEY_ZOOM_R = 0x15010171
+KEY_ZOOM_P = 0x15080192
+KEY_ZOOM_R = 0x15080191
 KEY_DEL_P = 0x150100E2
 KEY_DEL_R = 0x150100E1
 KEY_REC_P = 0x150104C2
