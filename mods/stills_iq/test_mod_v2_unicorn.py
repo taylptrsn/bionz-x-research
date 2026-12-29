@@ -118,6 +118,8 @@ class TestStillsIQUnicorn(unittest.TestCase):
         sleep_hook: list[object] = []
         fake_maps: list[bytes] = []
         fail_sd_open: list[bool] = [False]
+        log_size: list[int] = [0]
+        log_trunc_flags: list[int] = []
         maps_read = [False]
         anon_stack_base = 0x0E180000
         uc.mem_map(anon_stack_base, 0x8000)
@@ -136,8 +138,13 @@ class TestStillsIQUnicorn(unittest.TestCase):
                     uc_.reg_write(UC_ARM_REG_R0, 7 if fake_maps else -2)
                 elif fail_sd_open[0] and "dcv_psf_table_still" in path:
                     uc_.reg_write(UC_ARM_REG_R0, -28)  # -ENOSPC
+                elif "stills_iq.log" in path:
+                    log_trunc_flags.append(r1)
+                    uc_.reg_write(UC_ARM_REG_R0, 9)
                 else:
                     uc_.reg_write(UC_ARM_REG_R0, 3)
+            elif nr == 19:  # SYS_lseek
+                uc_.reg_write(UC_ARM_REG_R0, log_size[0] if r0 == 9 else 0)
             elif nr == 3:
                 if r0 == 7 and fake_maps and not maps_read[0]:
                     data = fake_maps[0][:r2]
@@ -182,10 +189,10 @@ class TestStillsIQUnicorn(unittest.TestCase):
             uc.emu_start((CODE_BASE + off) | 1, STOP_ADDR)
             return struct.unpack("<i", struct.pack("<I", uc.reg_read(UC_ARM_REG_R0) & 0xFFFFFFFF))[0]
 
-        return uc, code, on_off, off_off, smnu[2], call, mounts, logs, clone_info, sleep_hook, fake_maps, fail_sd_open
+        return uc, code, on_off, off_off, smnu[2], call, mounts, logs, clone_info, sleep_hook, fake_maps, fail_sd_open, log_size, log_trunc_flags
 
     def test_auto_hcg_lcg_calibrated_and_clean_off_restore(self):
-        uc, code, on_off, off_off, cfg_off, call, mounts, logs, clone_info, _, _, _ = self._setup(max_w2=80000)
+        uc, code, on_off, off_off, cfg_off, call, mounts, logs, clone_info, _, _, _, _, _ = self._setup(max_w2=80000)
         # ON with defaults: Auto OPD (max=80000 < 115684 -> HCG), Still Detail=Stock
         self.assertEqual(call(on_off), 0)
         self.assertIn("fn", clone_info)
@@ -214,7 +221,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertIn("siq_off", logs.decode("ascii"))
 
     def test_worker_5hz_debounce_and_hysteresis(self):
-        uc, code, on_off, off_off, _, call, _, logs, clone_info, sleep_hook, _, _ = self._setup(max_w2=80000)
+        uc, code, on_off, off_off, _, call, _, logs, clone_info, sleep_hook, _, _, _, _ = self._setup(max_w2=80000)
         bss_base = CODE_BASE + len(code)
         self.assertEqual(call(on_off), 0)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
@@ -254,7 +261,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
 
     def test_ettr_hud_draws_and_clears_on_off(self):
-        uc, code, on_off, off_off, cfg_off, call, _, _, _, _, fake_maps, _ = self._setup(max_w2=80000)
+        uc, code, on_off, off_off, cfg_off, call, _, _, _, _, fake_maps, _, _, _ = self._setup(max_w2=80000)
         bss_base = CODE_BASE + len(code)
         osd_va = 0x10000000
         osd_sz = 640 * 480 * 2
@@ -292,7 +299,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(bytes(uc.mem_read(osd_va, osd_sz)), bytes(osd_sz))
 
     def test_siq_on_rolls_back_imx_on_sd_failure(self):
-        uc, code, on_off, _, _, call, _, _, clone_info, _, _, fail_sd_open = self._setup(max_w2=80000)
+        uc, code, on_off, _, _, call, _, _, clone_info, _, _, fail_sd_open, _, _ = self._setup(max_w2=80000)
         bss_base = CODE_BASE + len(code)
         uc.mem_write(bss_base + 2, bytes([1]))  # cfg_detail = Natural 75%
         fail_sd_open[0] = True
@@ -304,8 +311,37 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_STOCK)
 
+    def test_cur_sd_short_circuit_skips_remount(self):
+        uc, code, on_off, _, cfg_off, call, mounts, _, _, _, _, _, _, _ = self._setup(max_w2=80000)
+        bss_base = CODE_BASE + len(code)
+        # Pretend Still Detail = Natural 75% is already bound (sd_mounted=1, cur_sd=1)
+        uc.mem_write(bss_base + 2, bytes([1]))  # cfg_detail = 1
+        uc.mem_write(bss_base + 0x0C, struct.pack("<I", 1))  # sd_mounted = 1
+        uc.mem_write(bss_base + 0x48, struct.pack("<I", 1))  # cur_sd = 1
+        self.assertEqual(call(on_off), 0)
+        # Must NOT have unmounted/re-mounted Still Detail!
+        self.assertEqual(mounts, [])
+        # Changing HUD item while cfg_detail stays 1 must still NOT touch mounts!
+        uc.mem_write(bss_base + 3, bytes([1]))
+        self.assertEqual(call(cfg_off), 0)
+        self.assertEqual(mounts, [])
+
+    def test_log_truncates_at_32k_and_on_respects_lock(self):
+        uc, code, on_off, _, _, call, _, _, _, _, _, _, log_size, log_trunc_flags = self._setup(max_w2=80000)
+        bss_base = CODE_BASE + len(code)
+        log_size[0] = 40000  # >= 32,768 B
+        self.assertEqual(call(on_off), 0)
+        # Must have reopened with O_TRUNC (0x200) instead of O_APPEND (0x400)
+        self.assertTrue(any(f & 0x200 for f in log_trunc_flags))
+
+        # If state_lock is already held, siq_on() fails closed (-1) without touching IMX410
+        uc.mem_write(bss_base + 0x4C, struct.pack("<I", 1))
+        uc.mem_write(IMX_PAGE_PA + OFF_S1, S1_STOCK)
+        self.assertEqual(call(on_off), -1)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
+
     def test_fails_closed_on_foreign_imx_bytes(self):
-        uc, _, on_off, _, _, call, _, _, clone_info, _, _, _ = self._setup(max_w2=40000)
+        uc, _, on_off, _, _, call, _, _, clone_info, _, _, _, _, _ = self._setup(max_w2=40000)
         uc.mem_write(IMX_PAGE_PA + OFF_S2, bytes.fromhex("deadbeef0000"))
         self.assertEqual(call(on_off), -1)
         self.assertNotIn("fn", clone_info)  # must NOT spawn worker on fail-closed

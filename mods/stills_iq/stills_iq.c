@@ -119,6 +119,7 @@
 #define SIQ_SYS_WRITE       4
 #define SIQ_SYS_OPEN        5
 #define SIQ_SYS_CLOSE       6
+#define SIQ_SYS_LSEEK       19
 #define SIQ_SYS_MOUNT       21
 #define SIQ_SYS_MKDIR       39
 #define SIQ_SYS_UMOUNT2     52
@@ -126,6 +127,9 @@
 #define SIQ_SYS_CLONE       120
 #define SIQ_SYS_NANOSLEEP   162
 #define SIQ_SYS_MMAP2       192
+
+#define SIQ_SEEK_END        2
+#define SIQ_LOG_MAX_BYTES   32768L
 
 #define SIQ_CLONE_FLAGS     0x00050f00L /* VM|FS|FILES|SIGHAND|THREAD|SYSVSEM */
 #define SIQ_WORKER_STACK_SZ 16384u
@@ -158,7 +162,6 @@
 #define SIQ_HUD_Y           10u
 #define SIQ_HUD_W           156u
 #define SIQ_HUD_H           26u
-#define SIQ_HUD_RESCAN_TICKS 25u        /* 25 x 200 ms = 5 s */
 
 struct stills_iq_state {
     uint8_t  cfg_dg;        /* +0x00: item 0 */
@@ -182,7 +185,7 @@ struct stills_iq_state {
     uint32_t osd_a;         /* +0x3c */
     uint32_t osd_b;         /* +0x40 */
     uint32_t hud_drawn;     /* +0x44 */
-    uint32_t hud_scan_ticks;/* +0x48 */
+    uint32_t cur_sd;        /* +0x48: currently bound Still Detail mode */
     uint32_t state_lock;    /* +0x4c: atomic lock serializing UI & worker */
 };
 
@@ -254,8 +257,15 @@ static void siq_log(const char *tag, uint32_t max_w2, uint32_t ev10,
     *p++ = '\n';
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_LOG_PATH, SIQ_O_LOG, 0644);
     if (fd >= 0) {
-        (void)siq_sc3(SIQ_SYS_WRITE, fd, (long)(uintptr_t)buf, (long)(p - buf));
-        (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+        long sz = siq_sc3(SIQ_SYS_LSEEK, fd, 0, SIQ_SEEK_END);
+        if (sz >= SIQ_LOG_MAX_BYTES) {
+            (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+            fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_LOG_PATH, SIQ_O_WRONLY_CR, 0644);
+        }
+        if (fd >= 0) {
+            (void)siq_sc3(SIQ_SYS_WRITE, fd, (long)(uintptr_t)buf, (long)(p - buf));
+            (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+        }
     }
 }
 
@@ -267,6 +277,10 @@ static inline uint32_t fnv1a_step(uint32_t h, const uint8_t *buf, uint32_t n) {
     return h;
 }
 
+/* Conservative ETTR headroom in tenths of an EV (0.5 EV steps):
+ *   - val_w2 <= ceil_w2: floors to 0.5 EV (+0.0, +0.5, ..., +5.0).
+ *   - val_w2 >  ceil_w2: intentionally jumps to <= -5 (-0.5 EV) so any
+ *     over-margin highlight immediately triggers the red CLIP warning. */
 static int32_t siq_headroom_ev10(uint32_t ceil_w2, uint32_t val_w2) {
     if (val_w2 == 0u) return 50;
     int32_t ev10 = 0;
@@ -475,14 +489,25 @@ static int write_all(long fd, const uint8_t *buf, uint32_t n) {
 }
 
 static int siq_sd_detach(volatile struct stills_iq_state *st) {
-    if (!st->sd_mounted) return 0;
+    if (!st->sd_mounted) {
+        st->cur_sd = SIQ_CFG_SD_STOCK;
+        return 0;
+    }
     long um = siq_sc3(SIQ_SYS_UMOUNT2, (long)(uintptr_t)SIQ_SD_DST_PATH, (long)SIQ_MNT_DETACH, 0);
-    if (um == 0) st->sd_mounted = 0u;
+    if (um == 0) {
+        st->sd_mounted = 0u;
+        st->cur_sd = SIQ_CFG_SD_STOCK;
+    }
     st->last_sd_rc = (uint32_t)um;
     return (int)um;
 }
 
 static int siq_sd_apply(volatile struct stills_iq_state *st, uint8_t cfg_sd) {
+    uint32_t want_mounted = (cfg_sd != SIQ_CFG_SD_STOCK) ? 1u : 0u;
+    if (st->cur_sd == (uint32_t)cfg_sd && st->sd_mounted == want_mounted) {
+        st->last_sd_rc = 0u;
+        return 0;
+    }
     if (st->sd_mounted) {
         int um_rc = siq_sd_detach(st);
         if (um_rc != 0) return um_rc;
@@ -560,7 +585,10 @@ static int siq_sd_apply(volatile struct stills_iq_state *st, uint8_t cfg_sd) {
 
     long mnt = siq_sc5(SIQ_SYS_MOUNT, (long)(uintptr_t)SIQ_SD_SRC_PATH,
                        (long)(uintptr_t)SIQ_SD_DST_PATH, 0, (long)SIQ_MS_BIND, 0);
-    if (mnt == 0) st->sd_mounted = 1u;
+    if (mnt == 0) {
+        st->sd_mounted = 1u;
+        st->cur_sd = (uint32_t)cfg_sd;
+    }
     st->last_sd_rc = (uint32_t)mnt;
     return (int)mnt;
 }
@@ -854,11 +882,14 @@ static void siq_worker_thread(uint32_t my_gen) {
             }
         }
 
-        if (++st->hud_scan_ticks >= SIQ_HUD_RESCAN_TICKS || (!st->osd_a && !st->osd_b)) {
-            st->hud_scan_ticks = 0u;
+        /* Rescan /proc/self/maps every tick when HUD is enabled to eliminate stale /dev/stream VMAs. */
+        if (st->cfg_hud == 0u) {
             siq_probe_osd_maps(st);
+            siq_hud_render(st, 1);
+        } else if (st->hud_drawn) {
+            siq_probe_osd_maps(st);
+            siq_hud_render(st, 0);
         }
-        siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
         siq_unlock(st);
     }
 
@@ -891,6 +922,7 @@ static void siq_start_worker(volatile struct stills_iq_state *st) {
         siq_sleep_ms(SIQ_STOP_POLL_MS);
     }
     if (st->worker_running) return;
+    if (!st->enabled) return;
     if (st->worker_stack != 0u) {
         siq_sleep_ms(SIQ_STOP_POLL_MS);
         (void)siq_sc3(SIQ_SYS_MUNMAP, (long)st->worker_stack, SIQ_WORKER_STACK_SZ, 0);
@@ -949,10 +981,9 @@ static void siq_stop_worker(volatile struct stills_iq_state *st) {
 __attribute__((visibility("default")))
 int siq_on(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
-    int locked = siq_lock(st);
+    if (!siq_lock(st)) return -1;
     st->enabled = 1u;
     st->sw_count = 0u;
-    st->hud_scan_ticks = 0u;
     siq_probe_osd_maps(st);
     int rc = siq_evaluate(st, "siq_on ");
     if (rc != 0) {
@@ -961,7 +992,7 @@ int siq_on(void) {
         siq_restore_imx_stock(st);
         (void)siq_sd_detach(st);
     }
-    if (locked) siq_unlock(st);
+    siq_unlock(st);
     if (rc == 0) {
         siq_start_worker(st);
     }

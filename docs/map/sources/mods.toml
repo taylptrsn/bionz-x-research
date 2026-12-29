@@ -68,6 +68,7 @@ records = [
   "E2600047",
   "E2600048",
   "E2600049",
+  "E2600050",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1309,3 +1310,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Hardened mods/stills_iq/StillsIQ.mod to v2.3 (taylptrsn; ILCE-7C FW 2.03 only; 6,052 B, code_bytes=5,424, bss=80, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 d79156fc..., Unicorn 6/6 PASS): (1) atomic osd_a/osd_b publish in siq_probe_osd_maps(); (2) dmb barriers and tear-exhaustion error return in siq_read_opd_mapped(); (3) bounded atomic state_lock serializing UI and 5 Hz worker; (4) exit-wait in siq_start_worker() fixing quick OFF->ON re-enable race; (5) IMX410 stock rollback on partial siq_on() failure (verified via Unicorn -ENOSPC test) and checked umount2() return; (6) removed unused Readout14b defines and stale header comments. Live ILCE-7C FW 2.03 verification confirmed quick OFF->ON (50 ms gap) restarts worker cleanly (4,056 px at +0.5/+0.8 s, 0 px on OFF) with byte-exact IMX410 stock restore (pid=162, plu0_errs=0, cmd_drops=0, err=0)."
 evidence = ["E2600049"]
+
+[[claim]]
+id = "C2600050"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Closed all remaining StillsIQ v2.3 review findings in mods/stills_iq/StillsIQ.mod v2.4 (taylptrsn; ILCE-7C FW 2.03 only; 6,084 B, code_bytes=5,456, bss=80, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 c2312906..., Unicorn 8/8 PASS): cur_sd short-circuit avoiding redundant Still Detail remounts, per-tick /proc/self/maps rescan eliminating 5 s stale-VMA window, enabled re-check in siq_start_worker(), strict siq_on() lock check, and 32 KiB SYS_LSEEK log cap/truncation. Live ISO 800 OPD sweep confirmed Stock matches Force LCG (2,683..49,790 vs 2,683..49,783 across 1/250..1/15 s) while Force HCG scales 5.28x-5.91x higher (fixed hardware ceiling w2=462,735). Live-verified on ILCE-7C FW 2.03 (4,056->0->4,056->0 px, byte-exact IMX410 stock restore, err=0) and staged bit-exact via touchless MSC round-trip to /Volumes/Untitled/MODS/STILLSIQ.MOD (zero reboots, pid=162, mod_count=16)."
+evidence = ["E2600050"]
