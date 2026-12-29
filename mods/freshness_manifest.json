@@ -282,6 +282,26 @@
         "mods/astro/build_v2_macos.sh": "4a8806b014d394974ec38c709fc3827102c53f9c1dbd725c363eefa17e37567f"
       },
       "rebuild_cmd": "bash mods/astro/build_v2_macos.sh"
+    },
+    {
+      "mod_path": "mods/camera_qol/CameraQoL.mod",
+      "mod_sha256": "b975be7e60649b18c43bbf588a4595e6bd04435d8f2fef0adc01c3b8407e3f48",
+      "sources": {
+        "mods/camera_qol/camera_qol.c": "9246914233bb8f5e47387375af00b18220b1f53508e001bcb60fb6c2e3c8ffe8",
+        "mods/camera_qol/camera_qol_trampoline.S": "325b813870da498e49d7f63d552f8c80945a8835eebb73dc7031a45e3468ac95",
+        "mods/camera_qol/build_v2_macos.sh": "9ff4086df1dabb6e3a3eb8676db10477a4da65e28c76a5378b6fc01d8cc7483a"
+      },
+      "rebuild_cmd": "bash mods/camera_qol/build_v2_macos.sh /tmp/camera-qol-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/CameraQoL.mod",
+      "mod_sha256": "b975be7e60649b18c43bbf588a4595e6bd04435d8f2fef0adc01c3b8407e3f48",
+      "sources": {
+        "mods/camera_qol/camera_qol.c": "9246914233bb8f5e47387375af00b18220b1f53508e001bcb60fb6c2e3c8ffe8",
+        "mods/camera_qol/camera_qol_trampoline.S": "325b813870da498e49d7f63d552f8c80945a8835eebb73dc7031a45e3468ac95",
+        "mods/camera_qol/build_v2_macos.sh": "9ff4086df1dabb6e3a3eb8676db10477a4da65e28c76a5378b6fc01d8cc7483a"
+      },
+      "rebuild_cmd": "bash mods/camera_qol/build_v2_macos.sh /tmp/camera-qol-build"
     }
   ]
 }
