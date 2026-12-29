@@ -5963,7 +5963,8 @@
         "C2600041",
         "C2600042",
         "C2600043",
-        "C2600044"
+        "C2600044",
+        "C2600045"
       ],
       "inactive_claims": [
         "C18",
@@ -38202,6 +38203,15 @@
         "kind": "claim",
         "id": "C2600044",
         "file": "2600044-a7c-opd-w2-calibration-readout-ab-and-stillsiq-sd.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600045": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600045",
+        "file": "2600045-a7c-handsfree-pc-remote-shutter-fix.md",
         "status": "verified-physical"
       }
     ],
@@ -70826,6 +70836,9 @@
       "mods"
     ],
     "2600044-a7c-opd-w2-calibration-readout-ab-and-stillsiq-sd.md": [
+      "mods"
+    ],
+    "2600045-a7c-handsfree-pc-remote-shutter-fix.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

@@ -652,8 +652,10 @@ def capture_still_objects(
         c2, st2 = _cur()
         s1_rel_slp = 0.35 if hold_s <= 0.2 else 0.70
         for code, val, slp in (
-            (PTP_CTRL_S1, 2, hold_s),
-            (PTP_CTRL_S2, 2, 0.20),
+            (PTP_CTRL_S2, 1, 0.10),
+            (PTP_CTRL_S1, 1, 0.15),
+            (PTP_CTRL_S1, 2, max(0.35, hold_s)),
+            (PTP_CTRL_S2, 2, 0.55),
             (PTP_CTRL_S2, 1, 0.20),
             (PTP_CTRL_S1, 1, s1_rel_slp),
         ):

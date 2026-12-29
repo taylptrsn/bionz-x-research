@@ -2759,6 +2759,103 @@ class PtpLinkSession:
         t.start()
         t.join(timeout=timeout_s)
 
+    def _set_ctrl_u16(self, code: int, value: int) -> int:
+        """Send a 2-byte Sony SetControlDeviceB (0x9207) UINT16 LE payload (E0820)."""
+        return int(self.wire.send_write(0x9207, [code], struct.pack("<H", value & 0xFFFF)))
+
+    def wait_liveview_ready(self, *, timeout_s: float = 4.0) -> bool:
+        """Poll Sony 0xD221 (LiveViewStatus) until == 1 after SDIO_Connect."""
+        from tools.research.sony_ptp_controls import parse_properties
+
+        dl = time.monotonic() + max(0.1, float(timeout_s))
+        while time.monotonic() < dl:
+            rc, blob = self.wire.send_read(0x9209, [])
+            if rc == PTP_RC_OK and blob:
+                props = parse_properties(blob)
+                if props.get(0xD221, {}).get("current") == 1:
+                    return True
+            time.sleep(0.10)
+        return False
+
+    def shoot_still(
+        self,
+        *,
+        s1_hold_s: float = 0.35,
+        s2_hold_s: float = 0.55,
+        wait_lv_s: float = 4.0,
+    ) -> dict[str, int]:
+        """Fire a deterministic rising-edge Sony PC Remote S1/S2 shutter release.
+
+        Pre-releases S2=1, S1=1 first because Sony ILCE-7C FW 2.03 leaves
+        0xD2C1/0xD2C2 reporting 2 (DOWN) across sessions; jumping straight to
+        2->2 produces no rising edge and leaves 0xD215 stuck at 0x0.
+        """
+        if wait_lv_s > 0:
+            self.wait_liveview_ready(timeout_s=wait_lv_s)
+        rc_pre_s2 = self._set_ctrl_u16(0xD2C2, 1)
+        time.sleep(0.10)
+        rc_pre_s1 = self._set_ctrl_u16(0xD2C1, 1)
+        time.sleep(0.15)
+        rc_s1_dn = self._set_ctrl_u16(0xD2C1, 2)
+        time.sleep(max(0.10, float(s1_hold_s)))
+        rc_s2_dn = self._set_ctrl_u16(0xD2C2, 2)
+        time.sleep(max(0.15, float(s2_hold_s)))
+        rc_s2_up = self._set_ctrl_u16(0xD2C2, 1)
+        time.sleep(0.15)
+        rc_s1_up = self._set_ctrl_u16(0xD2C1, 1)
+        return {
+            "pre_s2_up": rc_pre_s2,
+            "pre_s1_up": rc_pre_s1,
+            "s1_down": rc_s1_dn,
+            "s2_down": rc_s2_dn,
+            "s2_up": rc_s2_up,
+            "s1_up": rc_s1_up,
+        }
+
+    def shoot_and_pull(
+        self,
+        out_path: Path | None = None,
+        *,
+        timeout_s: float = 6.0,
+        s1_hold_s: float = 0.35,
+        s2_hold_s: float = 0.55,
+        max_attempts: int = 2,
+    ) -> tuple[str, bytes]:
+        """Fire S1/S2 cleanly, wait for 0xD215 & 0x8000, and pull 0xFFFFC001.
+
+        Empirical ILCE-7C FW 2.03 finding (E2600045): the first S1->S2 pulse
+        after a fresh SDIO_Connect wakes the camera's S1/S2 state machine without
+        populating 0xD215; retrying a second pulse fires reliably (~2.3 s/shot).
+        """
+        from tools.research.sony_ptp_controls import parse_properties
+
+        for _ in range(2):
+            _, blob = self.wire.send_read(0x9209, [])
+            props = parse_properties(blob) if blob else {}
+            if not ((props.get(0xD215, {}).get("current") or 0) & 0x8000):
+                break
+            self.wire.send_read(0x1009, [0xFFFFC001])
+            time.sleep(0.15)
+
+        self.wait_liveview_ready(timeout_s=4.0)
+        for attempt in range(max(1, int(max_attempts))):
+            self.shoot_still(s1_hold_s=s1_hold_s, s2_hold_s=s2_hold_s, wait_lv_s=0.0)
+            dl = time.monotonic() + (max(2.0, float(timeout_s)) if attempt == max_attempts - 1 else 2.5)
+            while time.monotonic() < dl:
+                _, blob = self.wire.send_read(0x9209, [])
+                props = parse_properties(blob) if blob else {}
+                if (props.get(0xD215, {}).get("current") or 0) & 0x8000:
+                    _, info = self.wire.send_read(0x1008, [0xFFFFC001])
+                    nlen = info[52] if len(info) > 53 else 0
+                    name = info[53 : 53 + nlen * 2].decode("utf-16-le", "ignore").rstrip("\x00")
+                    rc_o, data = self.wire.send_read(0x1009, [0xFFFFC001])
+                    if rc_o == PTP_RC_OK and data:
+                        if out_path is not None:
+                            out_path.write_bytes(data)
+                        return name, data
+                time.sleep(0.12)
+        raise TimeoutError("Timed out waiting for Sony PC Remote 0xD215 / 0xFFFFC001")
+
     def _set_prop_u8(self, code: int, value: int) -> int:
         payload = struct.pack("<H", value & 0xFFFF)
         return int(self.wire.send_write(0x9207, [code], payload))
@@ -4737,16 +4834,12 @@ def main(argv: list[str] | None = None) -> int:
                     png = alpha_composite_osd_over_liveview(jpeg, osd)
                     return _emit_binary_or_save(png, args.out, "composite_png", json_mode=args.json)
                 if args.command == "shoot":
-                    rc1 = sess_p._set_prop_u8(0xD2C1, 2)  # S1 down
-                    rc2 = sess_p._set_prop_u8(0xD2C2, 2)  # S2 down
-                    time.sleep(max(0.05, args.wait_s))
-                    rc3 = sess_p._set_prop_u8(0xD2C2, 1)  # S2 up
-                    rc4 = sess_p._set_prop_u8(0xD2C1, 1)  # S1 up
-                    ok_sh = all(r == PTP_RC_OK for r in (rc1, rc2, rc3, rc4))
+                    rcs = sess_p.shoot_still(s2_hold_s=max(0.25, args.wait_s))
+                    ok_sh = all(r == PTP_RC_OK for r in rcs.values())
                     if args.json:
-                        print(json.dumps({"ok": ok_sh, "s1_down": f"{rc1:#x}", "s2_down": f"{rc2:#x}", "s2_up": f"{rc3:#x}", "s1_up": f"{rc4:#x}"}, indent=2))
+                        print(json.dumps({"ok": ok_sh, **{k: f"{v:#x}" for k, v in rcs.items()}}, indent=2))
                     else:
-                        print(f"SHOOT s1_down={rc1:#x} s2_down={rc2:#x} s2_up={rc3:#x} s1_up={rc4:#x}")
+                        print("SHOOT " + " ".join(f"{k}={v:#x}" for k, v in rcs.items()))
                     return 0 if ok_sh else 1
                 if args.command == "pull-latest":
                     from tools.research.filmsim_auto_eval import _parse_ptp_object_filename, _read_ptp_object_chunked
