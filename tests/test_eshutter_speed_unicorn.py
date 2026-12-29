@@ -82,6 +82,8 @@ OSD_SIZE = 640 * 480 * 2
 
 VIEW_SET_SILENT_UI_OFF = 0x006D75CA
 LIBOBJ_DS_READ_OFF = 0x0012E610
+LIBOBJ_BKUP_READ_OFF = 0x00168140
+BKID_MOVIE_FPS_1459 = 0x01071459
 LIBOBJ_PTHREAD_CREATE_OFF = 0x0010C600
 LIBOBJ_PTHREAD_DETACH_OFF = 0x00109FEC
 LIBOBJ_USLEEP_OFF = 0x0010FB50
@@ -132,7 +134,7 @@ KEY_RIGHT_PRESS = 0x15010072
 KEY_RIGHT_REL = 0x15010071
 KEY_LEFT_PRESS = 0x15010082
 KEY_LEFT_REL = 0x15010081
-KEY_PLAYBACK = 0x150100E2
+KEY_PLAYBACK = 0x150100D2
 KEY_MENU_EVENT = 0x150100F2
 KEY_DIAL_CW = 0x1507003A
 KEY_DIAL_CCW = 0x1507003B
@@ -174,6 +176,10 @@ OFF_SCAN_SLOW_UNTIL_MS = 216
 OFF_SCAN_PROGRESS = 220
 OFF_SCAN_RESULT_UNTIL_MS = 224
 OFF_SCAN_RESULT_KIND = 228
+OFF_FPS_US_Q8_180 = 236
+OFF_AV_F100 = 240
+OFF_BOKEH_ACTIVE = 244
+OFF_FPS_RAW_CODE = 248
 
 
 def find_avcam() -> pathlib.Path | None:
@@ -279,6 +285,11 @@ class _ModHostSim:
         self.live_view: int = 1
         self.ds_shutter = bytearray(32)
         self.ds_mm = bytearray(32)
+        self.ds_av = bytearray(32)
+        self.bkup_fps = 0
+        self.bkup_fps_ok = False
+        self.bkup_calls: list[int] = []
+        self.capture_owner = 0
         self.set_shutter(1, 2000, valid=1)
         self.set_mm(0)
 
@@ -314,16 +325,17 @@ class _ModHostSim:
 
         self.uc.mem_map(self.BUS_API_VA, 0x1000)
         self.uc.mem_map(self.BUS_STUB_BASE, 0x1000)
-        for stub_off in (0x00, 0x10, 0x20, 0x30, 0x40):
+        for stub_off in (0x00, 0x10, 0x20, 0x30, 0x40, 0x50):
             self.uc.mem_write(self.BUS_STUB_BASE + stub_off, b"\x70\x47")
 
-        bus_hdr = bytearray(0x60)
-        struct.pack_into("<IIII", bus_hdr, 0x00, 0x31535542, 1, 0x3F, 0)
+        bus_hdr = bytearray(0x98)
+        struct.pack_into("<IIII", bus_hdr, 0x00, 0x31535542, 3, 0x3F, 0)
         struct.pack_into("<I", bus_hdr, 0x10, self.BUS_STUB_BASE + 0x01)  # ev_subscribe
         struct.pack_into("<I", bus_hdr, 0x1C, self.BUS_STUB_BASE + 0x31)  # render_subscribe
         struct.pack_into("<I", bus_hdr, 0x24, self.BUS_STUB_BASE + 0x41)  # ppf_subscribe
         struct.pack_into("<I", bus_hdr, 0x3C, self.BUS_STUB_BASE + 0x21)  # query_live_view
         struct.pack_into("<I", bus_hdr, 0x54, self.BUS_STUB_BASE + 0x11)  # cleanup_owner
+        struct.pack_into("<I", bus_hdr, 0x84, self.BUS_STUB_BASE + 0x51)  # capture_get_owner (v3)
         self.uc.mem_write(self.BUS_API_VA, bytes(bus_hdr))
 
         # Mock viewUnified2.so + libObj.so entry stubs
@@ -336,11 +348,13 @@ class _ModHostSim:
         self.uc.mem_map(self.LIBOBJ_BASE + 0x0010C000, 0x1000)
         self.uc.mem_map(self.LIBOBJ_BASE + 0x0010F000, 0x1000)
         self.uc.mem_map(self.LIBOBJ_BASE + 0x0012E000, 0x1000)
+        self.uc.mem_map(self.LIBOBJ_BASE + 0x00168000, 0x1000)
         arm_bxlr = b"\x1e\xff\x2f\xe1"
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_PTHREAD_CREATE_OFF, arm_bxlr)
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_PTHREAD_DETACH_OFF, arm_bxlr)
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_USLEEP_OFF, arm_bxlr)
         self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_DS_READ_OFF, b"\x70\x47")
+        self.uc.mem_write(self.LIBOBJ_BASE + LIBOBJ_BKUP_READ_OFF, b"\x70\x47")
 
         self.uc.hook_add(UC_HOOK_INTR, self._on_intr)
         self.uc.hook_add(
@@ -359,7 +373,7 @@ class _ModHostSim:
             UC_HOOK_CODE,
             self._on_libobj_stub,
             begin=self.LIBOBJ_BASE + 0x00109000,
-            end=self.LIBOBJ_BASE + 0x0012F000,
+            end=self.LIBOBJ_BASE + 0x00169000,
         )
 
     def set_liro(
@@ -400,6 +414,19 @@ class _ModHostSim:
         self.ds_mm = bytearray(32)
         struct.pack_into("<b", self.ds_mm, 7, ev_steps)
 
+    def set_av(self, f100: int, valid: int = 1) -> None:
+        self.ds_av = bytearray(32)
+        struct.pack_into("<H", self.ds_av, 0, f100 & 0xFFFF)
+        struct.pack_into("<H", self.ds_av, 10, valid & 0xFFFF)
+
+    def set_180_fps(self, code: int | None) -> None:
+        if code is None:
+            self.bkup_fps_ok = False
+            self.bkup_fps = 0
+        else:
+            self.bkup_fps_ok = True
+            self.bkup_fps = code & 0xFF
+
     def stop_worker(self) -> None:
         self.uc.mem_write(self.bss_base + OFF_WORKER_RUN, struct.pack("<I", 0))
 
@@ -433,6 +460,8 @@ class _ModHostSim:
         elif address == self.BUS_STUB_BASE + 0x40:
             self.ppf_cb_va = uc.reg_read(UC_ARM_REG_R2)
             uc.reg_write(UC_ARM_REG_R0, 3)
+        elif address == self.BUS_STUB_BASE + 0x50:
+            uc.reg_write(UC_ARM_REG_R0, self.capture_owner)
 
     @property
     def mono_ms(self) -> int:
@@ -626,10 +655,21 @@ class _ModHostSim:
         elif off == LIBOBJ_DS_READ_OFF:
             did = uc.reg_read(UC_ARM_REG_R0)
             buf = uc.reg_read(UC_ARM_REG_R1)
-            if did == 1:
+            if did == 0:
+                uc.mem_write(buf, bytes(self.ds_av))
+            elif did == 1:
                 uc.mem_write(buf, bytes(self.ds_shutter))
             elif did == 2:
                 uc.mem_write(buf, bytes(self.ds_mm))
+        elif off == LIBOBJ_BKUP_READ_OFF:
+            bkid = uc.reg_read(UC_ARM_REG_R0)
+            buf = uc.reg_read(UC_ARM_REG_R1)
+            self.bkup_calls.append(bkid)
+            if bkid == BKID_MOVIE_FPS_1459 and self.bkup_fps_ok:
+                uc.mem_write(buf, bytes([self.bkup_fps & 0xFF]))
+                uc.reg_write(UC_ARM_REG_R0, 1)
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
 
     def _on_intr(self, uc: Uc, intno: int, user_data: object) -> None:
         if intno != 2:
@@ -679,6 +719,13 @@ class _ModHostSim:
             elif info and info["kind"] == "log":
                 self.logs.append(raw.decode("ascii", errors="replace").strip())
             uc.reg_write(UC_ARM_REG_R0, r2)
+        elif nr == 19:  # lseek
+            info = self.fds.get(r0)
+            if info and info.get("kind") == "log":
+                info["size"] = info.get("size", 0)
+                uc.reg_write(UC_ARM_REG_R0, info["size"])
+            else:
+                uc.reg_write(UC_ARM_REG_R0, 0)
         elif nr == 6:  # close
             self.fds.pop(r0, None)
             uc.reg_write(UC_ARM_REG_R0, 0)
@@ -832,14 +879,14 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(row_opts[0], ["1/8000 s", "1/16000 s", "1/25000 s", "Stock (1/4000)"])
         self.assertEqual(
             row_opts[1],
-            ["Off", "On (Live Tune)", "1/48.0 (24p)", "1/47.95 (23.98)", "1/100.0 (50Hz)", "1/120.0 (60Hz)"],
+            ["Off", "Live Tune", "180 Auto", "1/50 (50Hz)", "1/100 (50Hz)", "1/120 (60Hz)"],
         )
         self.assertEqual(row_opts[2], ["On", "Off (Warn)"])
         self.assertEqual(row_opts[3], ["0.1 Fine", "0.5 Medium", "Exact 1H"])
         self.assertEqual(row_opts[4], ["Menu+Dpad", "Menu Only", "HUD Off"])
         self.assertEqual(row_opts[5], ["On (Harmonic)", "Off"])
-        self.assertEqual(row_opts[6], ["Ready", "Run Now"])
-        self.assertEqual(row_opts[7], ["1 Oct (All)", "+-10% (Fast)"])
+        self.assertEqual(row_opts[6], ["Off", "Ready 1 Oct", "Ready +-10%", "Run 1 Oct", "Run +-10%"])
+        self.assertEqual(row_opts[7], ["Off", "<=f/2.0", "<=f/2.8"])
 
         sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
         self.assertEqual(sim.call_on(), 0)
@@ -1320,7 +1367,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         # Leaving Live View (Menu / Mass Storage / Playback) clears the pill rect once.
         sim.live_view = 0
         self.assertNotEqual(sim.render_cb_va, 0)
-        sim.call(sim.render_cb_va, (0, 0, 0, 1, 0))
+        sim.call(sim.render_cb_va, (0, 0, 0, 0, 0))
         px_hidden = struct.unpack("<H", sim.uc.mem_read(sim.OSD_A_VA + (434 * 640 + 76) * 2, 2))[0]
         self.assertEqual(px_hidden, 0)
         sim.live_view = 1
@@ -1364,9 +1411,9 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim.send_bus_event(KEY_DOWN_REL), 1)
         self.assertEqual(sim.read_state_u32(OFF_VAR_ARMED), 1)
 
-        # Cinema preset 1/47.95 (23.98) -> cfg[1] = 3
+        # Cinema preset 1/50.0 (50Hz) -> cfg[1] = 3
         self.assertEqual(sim.call_cfg(0, 3, 0, 0), 0)
-        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 47952)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 50000)
         self.assertEqual(sim.read_state_u32(OFF_VAR_ARMED), 0)
 
         # S1/S2 tracking
@@ -1491,8 +1538,8 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         else:
             sim.ae_t_lv_us = 16667  # 60 fps
         self.assertEqual(sim.call_on(), 0)
-        # cfg[1]=1 seeds from DM_DATAID_SHUTTER (start_den); cfg[6]=1 triggers Auto Scan
-        self.assertEqual(sim.call_cfg(0, 1, 0, 0, 0, 0, 1), 0)
+        # cfg[1]=1 seeds from DM_DATAID_SHUTTER (start_den); cfg[6]=3 triggers Run 1 Oct
+        self.assertEqual(sim.call_cfg(0, 1, 0, 0, 0, 0, 3), 0)
         self.assertEqual(sim.read_state_u32(OFF_SCAN_REQ), 1)
 
         def stop_after_scan(h: _ModHostSim) -> None:
@@ -1596,7 +1643,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim4.set_shutter(1, 100, valid=1)
         sim4.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
         self.assertEqual(sim4.call_on(), 0)
-        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 1), 0)
+        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 3), 0)
         sim4.uc.mem_write(sim4.bss_base + OFF_S1_HELD, struct.pack("<I", 1))
         ticks4 = [0]
 
@@ -1616,7 +1663,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim4.uc.mem_write(sim4.bss_base + OFF_WORKER_RUN, struct.pack("<I", 1))
         sim4.set_liro(movrec=1)
         self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 0), 0)
-        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 1), 0)
+        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 3), 0)
         ticks4[0] = 0
         sim4.run_worker(stop_short)
         self.assertEqual(sim4.read_state_u32(OFF_SCAN_REQ), 0)
@@ -1628,19 +1675,19 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         struct.pack_into("<II", sim4.ae_ptrs_page, AE_RING_PTRS_OFF, 0, 0)
         sim4.uc.mem_write(sim4.bss_base + OFF_WORKER_RUN, struct.pack("<I", 1))
         self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 0), 0)
-        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 1), 0)
+        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 3), 0)
         ticks4[0] = 0
         sim4.run_worker(stop_short)
         self.assertEqual(sim4.read_state_u32(OFF_VAR_DENOM_X1000), 100000)
         self.assertEqual(sim4.read_state_u32(OFF_SCAN_RUNNING), 0)
         self.assertEqual(sim4.read_state_u32(OFF_SCAN_REQ), 0)
-        self.assertEqual(sim4.read_state_u32(OFF_LAST_CFG6), 1)
-        # Unrelated cfg edit while core.c still mirrors cfg[6]==1 must NOT re-trigger scan_req
-        self.assertEqual(sim4.call_cfg(0, 4, 0, 1, 0, 0, 1), 0)
+        self.assertEqual(sim4.read_state_u32(OFF_LAST_CFG6), 3)
+        # Unrelated cfg edit while core.c still mirrors cfg[6]==3 must NOT re-trigger scan_req
+        self.assertEqual(sim4.call_cfg(0, 4, 0, 1, 0, 0, 3), 0)
         self.assertEqual(sim4.read_state_u32(OFF_SCAN_REQ), 0)
 
         # Long-press UP (>= 600 ms) while armed triggers scan_req
-        self.assertEqual(sim4.call_cfg(0, 1, 0, 0, 0, 0, 0), 0)
+        self.assertEqual(sim4.call_cfg(0, 1, 0, 0, 0, 0, 1), 0)
         sim4.live_view = 1
         sim4.mono_ms = 10000
         self.assertEqual(sim4.send_bus_event(KEY_UP_PRESS), 1)
@@ -1650,7 +1697,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim4.read_state_u32(OFF_VAR_ARMED), 0)
 
         # Direct Hold UP (>= 600 ms) from LOCKED Live View triggers scan_req when cfg[4] == 0
-        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 0, 0), 0)
+        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 0, 0, 1, 0), 0)
         sim4.uc.mem_write(sim4.bss_base + OFF_SCAN_REQ, struct.pack("<I", 0))
         sim4.mono_ms = 12000
         self.assertEqual(sim4.send_bus_event(KEY_UP_PRESS), 0)
@@ -1659,7 +1706,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(sim4.read_state_u32(OFF_SCAN_REQ), 1)
 
         # Menu Only (cfg[4] == 1) disables Hold UP from locked Live View
-        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 1, 0, 0, 0), 0)
+        self.assertEqual(sim4.call_cfg(0, 4, 0, 0, 1, 0, 1, 0), 0)
         sim4.uc.mem_write(sim4.bss_base + OFF_SCAN_REQ, struct.pack("<I", 0))
         sim4.mono_ms = 14000
         self.assertEqual(sim4.send_bus_event(KEY_UP_PRESS), 0)
@@ -1676,7 +1723,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim4.uc.mem_write(sim4.bss_base + OFF_SCAN_RUNNING, struct.pack("<I", 0))
         self.assertEqual(sim4.call_off(), 0)
 
-        # E10: Scan Range = +-10% (Fast, cfg[7]=1) runs 11 steps with progress bar & green LOCK flash
+        # E10: Run +-10% (Fast, cfg[6]=4) runs 11 steps with progress bar & green LOCK flash
         sim_fast = _ModHostSim(self.mod_bytes, self.avcam_orig)
         sim_fast.set_shutter(1, 100, valid=1)
         sim_fast.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
@@ -1689,7 +1736,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim_fast.ae_noise_sd = 0.008
         sim_fast.ae_rng = random.Random(42)
         self.assertEqual(sim_fast.call_on(), 0)
-        self.assertEqual(sim_fast.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        self.assertEqual(sim_fast.call_cfg(0, 1, 0, 0, 0, 0, 4, 0), 0)
         seen_prog = []
 
         def track_fast(h: _ModHostSim) -> None:
@@ -1712,13 +1759,13 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertEqual(dump_start_us, 2560000)  # 1/100.0 s in Q8 us
         self.assertEqual(dump_rows, 9)
         self.assertEqual(len(sim_fast.scan_dump), 52 + dump_n * 36)
-        self.assertEqual(sim_fast.read_state_u32(OFF_LAST_CFG6), 1)
+        self.assertEqual(sim_fast.read_state_u32(OFF_LAST_CFG6), 4)
         self.assertEqual(sim_fast.read_state_u32(OFF_SCAN_RESULT_KIND), 1)
         self.assertGreater(sim_fast.read_state_u32(OFF_SCAN_RESULT_UNTIL_MS), 0)
         px_lock = struct.unpack("<H", sim_fast.uc.mem_read(sim_fast.OSD_A_VA + (434 * 640 + 76) * 2, 2))[0]
         self.assertEqual(px_lock, 0x4F6F)  # green LOCK border (RGBA4444)
-        # Changing another row while cfg[6] stays 1 must NOT re-trigger Auto Scan
-        self.assertEqual(sim_fast.call_cfg(0, 1, 0, 1, 0, 0, 1, 1), 0)
+        # Changing another row while cfg[6] stays 4 must NOT re-trigger Auto Scan
+        self.assertEqual(sim_fast.call_cfg(0, 1, 0, 1, 0, 0, 4, 0), 0)
         self.assertEqual(sim_fast.read_state_u32(OFF_SCAN_REQ), 0)
         self.assertEqual(sim_fast.call_off(), 0)
 
@@ -1893,7 +1940,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim_frz.ae_synth_mode = "pulse"
         sim_frz.ae_freeze_idx = True
         self.assertEqual(sim_frz.call_on(), 0)
-        self.assertEqual(sim_frz.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        self.assertEqual(sim_frz.call_cfg(0, 1, 0, 0, 0, 0, 4, 0), 0)
         sim_frz.run_worker(lambda h: h.stop_worker() if h.read_state_u32(OFF_SCAN_REQ) == 0 else None)
         self.assertEqual(sim_frz.read_state_u32(OFF_VAR_DENOM_X1000), 100000)
         self.assertTrue(any(ln.startswith("es_scan_abort ") for ln in sim_frz.logs), sim_frz.logs)
@@ -1910,7 +1957,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
                 for c in range(AE_COLS):
                     struct.pack_into("<III", sim_rep.ae_buf, slot_off + r * AE_ROW_STRIDE + c * AE_CELL_STRIDE, 5000, 5000, 5000)
         self.assertEqual(sim_rep.call_on(), 0)
-        self.assertEqual(sim_rep.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        self.assertEqual(sim_rep.call_cfg(0, 1, 0, 0, 0, 0, 4, 0), 0)
         sim_rep.run_worker(lambda h: h.stop_worker() if h.read_state_u32(OFF_SCAN_REQ) == 0 else None)
         self.assertEqual(sim_rep.read_state_u32(OFF_VAR_DENOM_X1000), 100000)
         self.assertTrue(any(ln.startswith("es_scan_abort ") for ln in sim_rep.logs), sim_rep.logs)
@@ -2116,7 +2163,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim_h6a.ae_rng = random.Random(42)
         self.assertEqual(sim_h6a.call_on(), 0)
         sim_h6a.enable_ae_tear(2)
-        self.assertEqual(sim_h6a.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        self.assertEqual(sim_h6a.call_cfg(0, 1, 0, 0, 0, 0, 4, 0), 0)
         sim_h6a.run_worker(
             lambda h: h.stop_worker()
             if h.read_state_u32(OFF_SCAN_COUNT) >= 1 and h.read_state_u32(OFF_SCAN_RUNNING) == 0
@@ -2139,7 +2186,7 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         sim_h6b.ae_drift = 0.25
         self.assertEqual(sim_h6b.call_on(), 0)
         sim_h6b.enable_ae_tear(100)
-        self.assertEqual(sim_h6b.call_cfg(0, 1, 0, 0, 0, 0, 1, 1), 0)
+        self.assertEqual(sim_h6b.call_cfg(0, 1, 0, 0, 0, 0, 4, 0), 0)
         sim_h6b.run_worker(
             lambda h: h.stop_worker()
             if h.read_state_u32(OFF_SCAN_REQ) == 0 and h.read_state_u32(OFF_SCAN_RUNNING) == 0
@@ -2165,6 +2212,172 @@ class TestEShutterSpeedUnicorn(unittest.TestCase):
         self.assertNotEqual(sim_h8.read_state_u32(OFF_SCAN_RESULT_KIND), 1, "H8 must not report LOCK")
         self.assertTrue(any(ln.startswith("es_scan_slow ") for ln in sim_h8.logs), f"H8 {sim_h8.logs}")
         self.assertEqual(sim_h8.call_off(), 0)
+
+    def test_part_i_wave2_180_auto_bokeh_guard_and_capture_owner(self) -> None:
+        def run_ticks(sim: _ModHostSim, n: int) -> None:
+            ticks = [0]
+
+            def on_sleep(h: _ModHostSim) -> None:
+                ticks[0] += 1
+                if ticks[0] > n:
+                    h.stop_worker()
+
+            sim.uc.mem_write(sim.bss_base + OFF_WORKER_RUN, struct.pack("<I", 1))
+            sim.run_worker(on_sleep)
+            sim.uc.mem_write(sim.bss_base + OFF_WORKER_RUN, struct.pack("<I", 1))
+
+        def cave_us(sim: _ModHostSim) -> int:
+            return struct.unpack_from("<I", sim.avcam_mem, CAVE_PA_OFF + CAVE_OFF_VAR_US_Q8)[0]
+
+        # I1: 180 Auto fail-closed until worker decodes a known FPS code, then /1.001-aware lock.
+        sim = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        sim.set_shutter(1, 100, valid=1)
+        sim.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        self.assertEqual(sim.call_on(), 0)
+        self.assertEqual(sim.call_cfg(0, 2, 0, 0, 0, 0, 0, 0), 0)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_ENABLED), 0)
+        self.assertEqual(cave_us(sim), 0)
+
+        for code, exp_den in [(24, 47952), (60, 119880), (120, 239760), (25, 50000), (30, 59940), (100, 200000)]:
+            sim.set_180_fps(code)
+            run_ticks(sim, 1)
+            self.assertEqual(sim.read_state_u32(OFF_VAR_ENABLED), 1, f"code={code}")
+            self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), exp_den, f"code={code}")
+            self.assertEqual(sim.read_state_u32(OFF_FPS_US_Q8_180), (256000000000 + exp_den // 2) // exp_den, f"code={code}")
+            self.assertNotEqual(cave_us(sim), 0)
+
+        # Unknown byte or failed Bkup_Read must fail closed to stock shutter (var_us_q8=0).
+        for bad in (None, 7, 0):
+            sim.set_180_fps(bad)
+            run_ticks(sim, 1)
+            self.assertEqual(sim.read_state_u32(OFF_VAR_ENABLED), 0, f"bad={bad}")
+            self.assertEqual(cave_us(sim), 0, f"bad={bad}")
+            self.assertTrue(any(ln.startswith("es_180_fail ") for ln in sim.logs), sim.logs)
+        sim.set_180_fps(24)
+        run_ticks(sim, 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 47952)
+        self.assertTrue(any(ln.startswith("es_180_ok ") for ln in sim.logs) or any(ln.startswith("es_180_on ") for ln in sim.logs))
+
+        # I2: BUS1 v3 capture_owner freezes 180 re-lock and hybrid worker actions.
+        sim.capture_owner = 0x1234
+        sim.set_180_fps(60)
+        run_ticks(sim, 2)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 47952)
+        self.assertEqual(sim.read_state_u32(OFF_FPS_US_Q8_180), (256000000000 + 47952 // 2) // 47952)
+        sim.capture_owner = 0
+        run_ticks(sim, 1)
+        self.assertEqual(sim.read_state_u32(OFF_VAR_DENOM_X1000), 119880)
+        self.assertEqual(sim.call_off(), 0)
+
+        # I3: Bokeh Guard blocks Auto Silent at wide aperture + >1/1000 s, reverts
+        #     hybrid-owned Silent, fails closed on invalid Av, and allows at f/4.
+        def make_bokeh_sim(guard: int) -> _ModHostSim:
+            sb = _ModHostSim(self.mod_bytes, self.avcam_orig)
+            sb.set_shutter(1, 4000, valid=1)  # seed var 1/4000 (faster than 1/1000 s)
+            sb.set_av(200, valid=1)           # f/2.0
+            sb.set_liro(silent=0, stlmov=0, movrec=0, hotshoe=0, extstrobe=0, cwb=0)
+            sb.live_view = 1
+            self.assertEqual(sb.call_on(), 0)
+            self.assertEqual(sb.call_cfg(0, 1, 0, 0, 0, 0, 0, guard), 0)
+            self.assertEqual(sb.read_state_u32(OFF_VAR_ENABLED), 1)
+            return sb
+
+        # Guard Off -> wide open fast still allows Auto Silent (control)
+        s_off = make_bokeh_sim(0)
+        run_ticks(s_off, 3)
+        self.assertEqual(s_off.silent_ui_calls, [2])
+        self.assertEqual(s_off.read_state_u32(OFF_HYBRID_OWNS), 1)
+        self.assertEqual(s_off.call_off(), 0)
+
+        # Guard <=f/2.0 -> blocks Auto Silent on fresh silent=0
+        s_g1 = make_bokeh_sim(1)
+        run_ticks(s_g1, 3)
+        self.assertEqual(s_g1.silent_ui_calls, [])
+        self.assertEqual(s_g1.read_state_u32(OFF_HYBRID_OWNS), 0)
+        self.assertEqual(s_g1.read_state_u32(OFF_BOKEH_ACTIVE), 1)
+
+        # Hybrid-owned Silent from before the guard turns on is reverted to EFCS/mechanical
+        s_g1.set_liro(silent=1)
+        s_g1.uc.mem_write(s_g1.bss_base + OFF_HYBRID_OWNS, struct.pack("<I", 1))
+        run_ticks(s_g1, 1)
+        self.assertEqual(s_g1.silent_ui_calls, [1])
+        self.assertEqual(s_g1.read_state_u32(OFF_HYBRID_OWNS), 0)
+        self.assertEqual(s_g1.read_state_u32(OFF_BOKEH_ACTIVE), 1)
+
+        # Narrow aperture f/4 (400 > 200) -> no violation, Auto Silent re-allowed
+        s_g1.set_av(400, valid=1)
+        s_g1.mono_us += 2_000_000
+        run_ticks(s_g1, 2)
+        self.assertEqual(s_g1.read_state_u32(OFF_BOKEH_ACTIVE), 0)
+        self.assertIn(2, s_g1.silent_ui_calls)
+        self.assertEqual(s_g1.read_state_u32(OFF_HYBRID_OWNS), 1)
+
+        # Invalid Av -> fail closed: blocks Auto Silent and reverts hybrid-owned Silent
+        s_g1.set_av(400, valid=0)
+        run_ticks(s_g1, 1)
+        self.assertEqual(s_g1.silent_ui_calls[-1], 1)
+        self.assertEqual(s_g1.read_state_u32(OFF_HYBRID_OWNS), 0)
+        calls_before = list(s_g1.silent_ui_calls)
+        run_ticks(s_g1, 2)
+        self.assertEqual(s_g1.silent_ui_calls, calls_before)
+        self.assertEqual(s_g1.call_off(), 0)
+
+        # Guard <=f/2.8 (cfg7=2) triggers at f/2.8 boundary (280) but not f/3.5 (350)
+        s_g2 = make_bokeh_sim(2)
+        s_g2.set_av(280, valid=1)
+        run_ticks(s_g2, 2)
+        self.assertEqual(s_g2.silent_ui_calls, [])
+        self.assertEqual(s_g2.read_state_u32(OFF_BOKEH_ACTIVE), 1)
+        s_g2.set_av(350, valid=1)
+        run_ticks(s_g2, 2)
+        self.assertEqual(s_g2.read_state_u32(OFF_BOKEH_ACTIVE), 0)
+        self.assertIn(2, s_g2.silent_ui_calls)
+        self.assertEqual(s_g2.call_off(), 0)
+
+        # Slow shutter (1/100 s) with wide aperture f/2.0 does NOT trigger Bokeh Guard
+        s_slow = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        s_slow.set_shutter(1, 100, valid=1)
+        s_slow.set_av(200, valid=1)
+        s_slow.set_liro(silent=0, stlmov=0, movrec=0, cwb=0)
+        s_slow.live_view = 1
+        self.assertEqual(s_slow.call_on(), 0)
+        self.assertEqual(s_slow.call_cfg(0, 4, 0, 0, 0, 0, 0, 1), 0)  # 1/100.0 preset, guard f/2.0
+        run_ticks(s_slow, 2)
+        self.assertEqual(s_slow.read_state_u32(OFF_BOKEH_ACTIVE), 0)
+        self.assertEqual(s_slow.silent_ui_calls, [2])
+        self.assertEqual(s_slow.call_off(), 0)
+
+        # I4: capture_owner freezes hybrid Auto Silent action
+        s_cap = make_bokeh_sim(0)
+        s_cap.capture_owner = 0x5678
+        run_ticks(s_cap, 3)
+        self.assertEqual(s_cap.silent_ui_calls, [])
+        self.assertEqual(s_cap.read_state_u32(OFF_HYBRID_OWNS), 0)
+        s_cap.capture_owner = 0
+        run_ticks(s_cap, 2)
+        self.assertEqual(s_cap.silent_ui_calls, [2])
+        self.assertEqual(s_cap.read_state_u32(OFF_HYBRID_OWNS), 1)
+        self.assertEqual(s_cap.call_off(), 0)
+
+        # I5: Auto Scan Off (cfg[6]=0) disables Hold UP scan trigger; Ready enables it.
+        s_scan = _ModHostSim(self.mod_bytes, self.avcam_orig)
+        s_scan.set_shutter(1, 100, valid=1)
+        s_scan.set_liro(silent=1, stlmov=0, movrec=0, cwb=0)
+        s_scan.live_view = 1
+        self.assertEqual(s_scan.call_on(), 0)
+        self.assertEqual(s_scan.call_cfg(0, 4, 0, 0, 0, 0, 0, 0), 0)
+        s_scan.mono_ms = 30000
+        self.assertEqual(s_scan.send_bus_event(KEY_UP_PRESS), 0)
+        s_scan.mono_ms = 30700
+        self.assertEqual(s_scan.send_bus_event(KEY_UP_REL), 0)
+        self.assertEqual(s_scan.read_state_u32(OFF_SCAN_REQ), 0)
+        self.assertEqual(s_scan.call_cfg(0, 4, 0, 0, 0, 0, 1, 0), 0)  # Ready 1 Oct
+        s_scan.mono_ms = 32000
+        self.assertEqual(s_scan.send_bus_event(KEY_UP_PRESS), 0)
+        s_scan.mono_ms = 32700
+        self.assertEqual(s_scan.send_bus_event(KEY_UP_REL), 1)
+        self.assertEqual(s_scan.read_state_u32(OFF_SCAN_REQ), 1)
+        self.assertEqual(s_scan.call_off(), 0)
 
 
 if __name__ == "__main__":

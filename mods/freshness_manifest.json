@@ -145,13 +145,13 @@
     },
     {
       "mod_path": "mods/ilce_7c_203/EShutterSpeed.mod",
-      "mod_sha256": "41e7eb735114c381affb2d8d7a8e5d72441dc1b95959f4cda46b08a2f1d12627",
+      "mod_sha256": "8118c0c1d41c76a0474c879913582072676e1c8eb56be2de7beb26577d998356",
       "sources": {
         "mods/eshutter_speed/cave_a7c_203.S": "e704c8de73abc4ee5485086e98131115caf80e7f55bbf0890638b2fd30564389",
         "mods/eshutter_speed/cave_a7c_203.ld": "02bc8f5411b3715385efc79f866e5e9f7c84879715ac79c9b6dee791a25b232e",
         "mods/eshutter_speed/gen_cave_header.py": "0b4e3ceb7a2828dd4c6e42022722cefc13dbbcc41915f89584566ceed64c8500",
-        "mods/eshutter_speed/eshutter_speed.c": "de6e9f6d6314457d216a88ce7fee067a0fd9ba26674e946e7734a3fc33c76369",
-        "mods/eshutter_speed/build_wsl.sh": "a876311f42a817fc13c06648be57a54d8d4eaf0d483031d0d272a224821cd7cd"
+        "mods/eshutter_speed/eshutter_speed.c": "7c5d2ec505c5ff67295a00f4747b13fe20901c5845b181db974ca83c85a902ac",
+        "mods/eshutter_speed/build_wsl.sh": "3746676666993a7a24eb92b404e81bd61eabaecc41c0789e1edd9e8d4b97005f"
       },
       "rebuild_cmd": "bash mods/eshutter_speed/build_wsl.sh /tmp/eshutter_build --install"
     },
@@ -201,19 +201,19 @@
     },
     {
       "mod_path": "mods/cine_hud/CineHUD.mod",
-      "mod_sha256": "c4741655e9106723e066e15d959833bc0e1fbadbae332ee8c80dc1eec781d37f",
+      "mod_sha256": "4afd0306042fff5277c0d7f842740f371bb2c1fdb228912449cf45d45f310e5d",
       "sources": {
-        "mods/cine_hud/cine_hud.c": "2b5f2a89b9840b306b7cd587fb8c284e2542c95c8e8ee3e3a75212aa5dd97ff1",
-        "mods/cine_hud/build_macos.sh": "9305e1ee9255aa2c09341a2e624919feccb13b3320e188414ef9ac25c6fa8b7c"
+        "mods/cine_hud/cine_hud.c": "8dca863860765c68c2c30c2954c701e0c900a334d0b2e482bb1e67f62064fea3",
+        "mods/cine_hud/build_macos.sh": "6710e25aadff0eb365ae5776ef4a93a6b585e8d927175fa0b06029d550e20437"
       },
       "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"
     },
     {
       "mod_path": "mods/ilce_7c_203/CineHUD.mod",
-      "mod_sha256": "c4741655e9106723e066e15d959833bc0e1fbadbae332ee8c80dc1eec781d37f",
+      "mod_sha256": "4afd0306042fff5277c0d7f842740f371bb2c1fdb228912449cf45d45f310e5d",
       "sources": {
-        "mods/cine_hud/cine_hud.c": "2b5f2a89b9840b306b7cd587fb8c284e2542c95c8e8ee3e3a75212aa5dd97ff1",
-        "mods/cine_hud/build_macos.sh": "9305e1ee9255aa2c09341a2e624919feccb13b3320e188414ef9ac25c6fa8b7c"
+        "mods/cine_hud/cine_hud.c": "8dca863860765c68c2c30c2954c701e0c900a334d0b2e482bb1e67f62064fea3",
+        "mods/cine_hud/build_macos.sh": "6710e25aadff0eb365ae5776ef4a93a6b585e8d927175fa0b06029d550e20437"
       },
       "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"
     },
@@ -320,6 +320,42 @@
         "mods/focus_zoom/build_macos.sh": "289f84ea84fe4d9b5b3f8bdee006c228cd5c82973082255b9eb38fd0393e513e"
       },
       "rebuild_cmd": "bash mods/focus_zoom/build_macos.sh /tmp/focus-zoom-build"
+    },
+    {
+      "mod_path": "mods/quick_drawer/QuickDrawer.mod",
+      "mod_sha256": "0c8b62785cb8043bee0692d9a6d136831250065baf4b45776956124fd8bfce8d",
+      "sources": {
+        "mods/quick_drawer/quick_drawer.c": "9939c9d28e230f9ca93e8a09656aeec258d3ae2f73b3d67d1a9129c3475536df",
+        "mods/quick_drawer/build_macos.sh": "b7e7ca05a4fa57e30b81a79817c362bf61cb613b1722a6aa4d408d7bf42c68f2"
+      },
+      "rebuild_cmd": "bash mods/quick_drawer/build_macos.sh /tmp/qd-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/QuickDrawer.mod",
+      "mod_sha256": "0c8b62785cb8043bee0692d9a6d136831250065baf4b45776956124fd8bfce8d",
+      "sources": {
+        "mods/quick_drawer/quick_drawer.c": "9939c9d28e230f9ca93e8a09656aeec258d3ae2f73b3d67d1a9129c3475536df",
+        "mods/quick_drawer/build_macos.sh": "b7e7ca05a4fa57e30b81a79817c362bf61cb613b1722a6aa4d408d7bf42c68f2"
+      },
+      "rebuild_cmd": "bash mods/quick_drawer/build_macos.sh /tmp/qd-build"
+    },
+    {
+      "mod_path": "mods/button_shift/ButtonShift.mod",
+      "mod_sha256": "67062837ea4aacef960b06b1f35045b37f4aaac771928887d4a833619407716f",
+      "sources": {
+        "mods/button_shift/button_shift.c": "b4f7b034b57ec52771a43ff96117e4e94dc1b8f70b4ee03402fca909f355c946",
+        "mods/button_shift/build_macos.sh": "4ce66ec78c368e248801670e31e352b6cb6158416a5cea4912f6112d8e810ff7"
+      },
+      "rebuild_cmd": "bash mods/button_shift/build_macos.sh /tmp/bs-build"
+    },
+    {
+      "mod_path": "mods/ilce_7c_203/ButtonShift.mod",
+      "mod_sha256": "67062837ea4aacef960b06b1f35045b37f4aaac771928887d4a833619407716f",
+      "sources": {
+        "mods/button_shift/button_shift.c": "b4f7b034b57ec52771a43ff96117e4e94dc1b8f70b4ee03402fca909f355c946",
+        "mods/button_shift/build_macos.sh": "4ce66ec78c368e248801670e31e352b6cb6158416a5cea4912f6112d8e810ff7"
+      },
+      "rebuild_cmd": "bash mods/button_shift/build_macos.sh /tmp/bs-build"
     }
   ]
 }

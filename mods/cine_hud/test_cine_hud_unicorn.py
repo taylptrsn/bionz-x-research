@@ -1,4 +1,6 @@
-"""Dual-base Unicorn 2.1.4 verification for CineHUD.mod Phase 1 (Z0 Tally, Z3 HudDock, Z9 Framelines)."""
+"""Dual-base Unicorn 2.1.4 verification for CineHUD.mod Phase 1 + Phase 2
+(Z0 Tally, Z3 HudDock/FLK, Z4 Exposure Scope, Z5 Wake Card, Z8 Portrait Strip, Z9 Framelines,
+OSD themes, fail-closed Telemetry Z3)."""
 import os
 import struct
 import sys
@@ -15,6 +17,67 @@ from tools.research.pack_mod import extract_elf_text  # noqa: E402
 
 MOD_PATH = ROOT / "mods" / "cine_hud" / "CineHUD.mod"
 ELF_PATH = Path(os.environ.get("CINE_HUD_ELF", "/tmp/cine-hud-build/cine_hud.elf"))
+
+# Verified ILCE-7C FW 2.03 9x11 AE OPD ring pages (same layout used by EShutterSpeed tests)
+OPD_PTRS_PA = 0x0447AAA4
+OPD_IDX_PA = 0x0447CB38
+OPD_PTRS_PAGE = 0x0447A000
+OPD_IDX_PAGE = 0x0447C000
+OPD_LO_PAGE = 0x04494000
+OPD_HI_PAGE = 0x04495000
+OPD_SLOT0_VA = 0x64494E04
+OPD_SLOT1_VA = 0x64495668
+OPD_IDX_VA = 0x62000000
+OPD_PTRS_VA = 0x62001000
+OPD_LO_VA = 0x62002000
+OPD_HI_VA = 0x62003000
+OPD_ROW_STRIDE = 0x84
+OPD_CELL_STRIDE = 12
+
+UIPC_POOL = 0x63000000
+UIPC_POOL_SZ = 0x100000
+
+# Phase 2 CineHudState offsets
+OFF_CFG = 0x04
+OFF_MOVREC = 0x20
+OFF_DOCK_MASK = 0x34
+OFF_FLK_ACTIVE = 0x144
+OFF_Z4_HITS = 0x214
+OFF_Z5_HITS = 0x218
+OFF_Z8_HITS = 0x21C
+OFF_Z5_WAKE_ACTIVE = 0x220
+OFF_Z5_POWEROFF_EDGE = 0x224
+OFF_Z5_DISMISS_CNT = 0x234
+OFF_UIPC_FD = 0x238
+OFF_UIPC_OK = 0x240
+OFF_ACCEL_VALID = 0x24C
+OFF_ACCEL_X = 0x250
+OFF_ACCEL_Y = 0x252
+OFF_ACCEL_Z = 0x254
+OFF_ACCEL_ORIENT = 0x258
+OFF_NO_DISP_INFO = 0x264
+
+
+def _luma8(w2: int) -> int:
+    if w2 >= 462735:
+        return 255
+    return min(255, (w2 * 144) >> 18)
+
+
+def _fc_color(l8: int) -> int:
+    if l8 < 13:
+        return 0x000F
+    if l8 < 38:
+        return 0x33AF
+    if l8 < 77:
+        return 0x3FFF
+    if l8 < 128:
+        return 0x3F3F
+    if l8 < 179:
+        return 0xFF2F
+    if l8 < 217:
+        return 0xF94F
+    return 0xF11F
 
 
 class CineHudHarness:
@@ -49,6 +112,26 @@ class CineHudHarness:
             ).encode()
         }
 
+        # Phase 2 hardware/state knobs
+        self.mem_ok = True
+        self.mem_open_flags = []
+        self.mmaps = []
+        self.munmaps = []
+        self.closes = {}
+        self.opd_ptr_vas = (OPD_SLOT0_VA, OPD_SLOT1_VA)
+        self.uipc_avail = True
+        self.uipc_open_flags = []
+        self.uipc_connect_ok = True
+        self.uipc_geom = [0x100000, 0, 0, 0]
+        self.uipc_connect_calls = 0
+        self.uipc_msg_calls = 0
+        self.uipc_queues = []
+        self.uipc_msg_ops = []
+        self.accel_valid = 1
+        self.accel_xyz = (800, 0, -1000)
+        self.mono_ms = 100000
+        self.boot_offset_ms = 0
+
         self.m = m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
         raw = MOD_PATH.read_bytes()
         info = parse_smod(raw, require_align8=True)
@@ -68,6 +151,8 @@ class CineHudHarness:
             (self.OSD, 0x96000),
             (self.RECS, 0x1000),
             (self.STUB, 0x1000),
+            (OPD_IDX_VA, 0x4000),
+            (UIPC_POOL, UIPC_POOL_SZ),
         ):
             m.mem_map(addr, sz, uc.UC_PROT_ALL)
 
@@ -93,6 +178,10 @@ class CineHudHarness:
         struct.pack_into("<HHh", rec, 8, self.H, self.W, 2)
         struct.pack_into("<I", rec, 20, self.OSD_PA)
         m.mem_write(self.RECS, bytes(rec))
+
+        # OPD ring defaults: ptr table -> verified slot VAs, active idx 0
+        self.set_opd_ptr_vas()
+        self.set_opd_idx(0)
 
         m.hook_add(uc.UC_HOOK_INTR, self._on_svc)
         m.hook_add(uc.UC_HOOK_CODE, self._on_code)
@@ -141,12 +230,34 @@ class CineHudHarness:
         elif nm == "query_fn":
             self._ret(self.fn_menu)
 
+    def _fd_path(self, fd):
+        f = self.fds.get(fd)
+        return f[0] if f else None
+
     def _on_svc(self, m, intno, _):
         r = [m.reg_read(getattr(A, f"UC_ARM_REG_R{i}")) for i in range(8)]
         n = r[7]
         if n == 5:
             p = self._cstr(r[0])
-            if p in self.files or (r[1] & 0x40):
+            if p == "/dev/mem":
+                self.mem_open_flags.append(r[1])
+                if not self.mem_ok:
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFFE)
+                    return
+                fd = self.nfd
+                self.nfd += 1
+                self.fds[fd] = [p, 0]
+                m.reg_write(A.UC_ARM_REG_R0, fd)
+            elif p == "/dev/uipc":
+                self.uipc_open_flags.append(r[1])
+                if not self.uipc_avail:
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFFE)
+                    return
+                fd = self.nfd
+                self.nfd += 1
+                self.fds[fd] = [p, 0]
+                m.reg_write(A.UC_ARM_REG_R0, fd)
+            elif p in self.files or (r[1] & 0x40):
                 if r[1] & 0x200:
                     self.files[p] = b""
                 fd = self.nfd
@@ -169,12 +280,79 @@ class CineHudHarness:
                 self.files[f[0]] = self.files.get(f[0], b"") + bytes(m.mem_read(r[1], r[2]))
             m.reg_write(A.UC_ARM_REG_R0, r[2])
         elif n == 6:
+            path = self._fd_path(r[0])
+            if path:
+                self.closes[path] = self.closes.get(path, 0) + 1
             self.fds.pop(r[0], None)
             m.reg_write(A.UC_ARM_REG_R0, 0)
         elif n == 19:
             f = self.fds.get(r[0])
             end = len(self.files.get(f[0], b"")) if f else 0
             m.reg_write(A.UC_ARM_REG_R0, end)
+        elif n == 192:  # mmap2(addr, len, prot, flags, fd, pgoff)
+            addr, length, prot, flags, fd, pgoff = r[0], r[1], r[2], r[3], r[4], r[5]
+            path = self._fd_path(fd)
+            self.mmaps.append((path, length, prot, flags, pgoff))
+            if path == "/dev/mem":
+                table = {
+                    OPD_IDX_PAGE >> 12: OPD_IDX_VA,
+                    OPD_PTRS_PAGE >> 12: OPD_PTRS_VA,
+                    OPD_LO_PAGE >> 12: OPD_LO_VA,
+                    OPD_HI_PAGE >> 12: OPD_HI_VA,
+                }
+                if length != 4096 or prot != 1 or pgoff not in table:
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFEA)
+                else:
+                    m.reg_write(A.UC_ARM_REG_R0, table[pgoff])
+            elif path == "/dev/uipc":
+                if length != UIPC_POOL_SZ:
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFEA)
+                else:
+                    m.reg_write(A.UC_ARM_REG_R0, UIPC_POOL)
+            else:
+                m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFEA)
+        elif n == 91:  # munmap
+            self.munmaps.append((r[0], r[1]))
+            m.reg_write(A.UC_ARM_REG_R0, 0)
+        elif n == 54:  # ioctl
+            fd, req, arg = r[0], r[1], r[2]
+            path = self._fd_path(fd)
+            if path != "/dev/uipc":
+                m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFF7)  # -EBADF
+            elif req == 0x80000010:
+                self.uipc_connect_calls += 1
+                msg_ptr = struct.unpack("<I", m.mem_read(arg + 4, 4))[0]
+                if self.uipc_connect_ok:
+                    m.mem_write(msg_ptr, struct.pack("<4I", *self.uipc_geom))
+                    m.reg_write(A.UC_ARM_REG_R0, 0)
+                else:
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFFF)
+            elif req == 0x80000006:
+                self.uipc_msg_calls += 1
+                queue = struct.unpack("<I", m.mem_read(arg, 4))[0]
+                msg_ptr = struct.unpack("<I", m.mem_read(arg + 4, 4))[0]
+                self.uipc_queues.append(queue)
+                op = struct.unpack("<I", m.mem_read(msg_ptr + 16, 4))[0]
+                out_ptr = struct.unpack("<I", m.mem_read(msg_ptr + 20, 4))[0]
+                self.uipc_msg_ops.append(op)
+                if queue != 0x00A30281 or op != 5:
+                    m.mem_write(msg_ptr + 32, struct.pack("<I", 1))
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFFF)
+                    return
+                out = bytearray(16)
+                if self.accel_valid:
+                    out[0] = 1
+                    struct.pack_into("<hhh", out, 8, *self.accel_xyz)
+                m.mem_write(out_ptr, bytes(out))
+                m.mem_write(msg_ptr + 32, struct.pack("<I", 0))
+                m.reg_write(A.UC_ARM_REG_R0, 0)
+            else:
+                m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFF9)
+        elif n == 263:  # clock_gettime(clk, ts)
+            clk, ts_ptr = r[0], r[1]
+            ms = self.mono_ms + (self.boot_offset_ms if clk == 7 else 0)
+            m.mem_write(ts_ptr, struct.pack("<II", ms // 1000, (ms % 1000) * 1000000))
+            m.reg_write(A.UC_ARM_REG_R0, 0)
         else:
             m.reg_write(A.UC_ARM_REG_R0, 0)
 
@@ -201,10 +379,22 @@ class CineHudHarness:
         self.m.mem_write(self.OSD + y * self.STRIDE + x * 2, struct.pack("<H", v))
 
     def set_cfg(self, vals):
-        self.m.mem_write(self.bss + 4, bytes(vals))
+        self.m.mem_write(self.bss + OFF_CFG, bytes(vals))
+
+    def get_cfg(self):
+        return list(self.m.mem_read(self.bss + OFF_CFG, 8))
 
     def set_u32(self, off, val):
-        self.m.mem_write(self.bss + off, struct.pack("<I", val))
+        self.m.mem_write(self.bss + off, struct.pack("<I", val & 0xFFFFFFFF))
+
+    def state_u32(self, off):
+        return struct.unpack("<I", self.m.mem_read(self.bss + off, 4))[0]
+
+    def state_i16(self, off):
+        return struct.unpack("<h", self.m.mem_read(self.bss + off, 2))[0]
+
+    def call_cfg(self, reason=2):
+        return self.call(self.base + (self.syms["ch_cfg"] & ~1), reason)
 
     def render(self):
         _owner, _phase, _prio, cb, user = next(iter(self.rnd_subs.values()))
@@ -213,6 +403,47 @@ class CineHudHarness:
     def send_ev(self, eid):
         _owner, _prio, cb, user = next(iter(self.ev_subs.values()))
         return self.call(cb, eid, 0, 0, 0, user)
+
+    def log_text(self):
+        return self.files.get("/tmp_bt/mods/cine_hud.log", b"").decode(errors="replace")
+
+    def advance_time(self, ms, boot_jump=0):
+        self.mono_ms += ms
+        self.boot_offset_ms += boot_jump
+
+    # ---- OPD ring helpers ----
+    def set_opd_ptr_vas(self, va0=OPD_SLOT0_VA, va1=OPD_SLOT1_VA):
+        self.opd_ptr_vas = (va0, va1)
+        self.m.mem_write(OPD_PTRS_VA + (OPD_PTRS_PA & 0xFFF), struct.pack("<II", va0, va1))
+
+    def set_opd_idx(self, idx):
+        self.m.mem_write(OPD_IDX_VA + (OPD_IDX_PA & 0xFFF), struct.pack("<I", idx))
+
+    def _opd_slot_base(self, idx):
+        va = self.opd_ptr_vas[idx]
+        pa = va - 0x60000000
+        page = pa & ~0xFFF
+        if page == OPD_LO_PAGE:
+            return OPD_LO_VA + (pa & 0xFFF)
+        if page == OPD_HI_PAGE:
+            return OPD_HI_VA + (pa & 0xFFF)
+        return None
+
+    def set_opd_cell(self, r, c, w2):
+        for idx in (0, 1):
+            base = self._opd_slot_base(idx)
+            if base is not None:
+                self.m.mem_write(base + r * OPD_ROW_STRIDE + c * OPD_CELL_STRIDE + 8,
+                                 struct.pack("<I", w2 & 0xFFFFFFFF))
+
+    def set_opd_uniform(self, w2):
+        for r in range(9):
+            for c in range(11):
+                self.set_opd_cell(r, c, w2)
+
+    def clear_opd(self):
+        self.m.mem_write(OPD_LO_VA, b"\x00" * 0x1000)
+        self.m.mem_write(OPD_HI_VA, b"\x00" * 0x1000)
 
 
 class TestCineHudUnicorn(unittest.TestCase):
@@ -223,6 +454,15 @@ class TestCineHudUnicorn(unittest.TestCase):
         self.assertEqual(info.auto_on, False)
         self.assertTrue(info.has_submenu)
         self.assertEqual(raw[68 + info.code_size + 4], 8)
+        self.assertEqual(info.bss_size, 1024)
+        # SMNU defaults: Framelines=0, Guide=0, Tally=1, HudDock=1, all Phase 2 rows Off
+        smnu = 68 + info.code_size
+        self.assertEqual(raw[smnu:smnu + 4], b"SMNU")
+        defaults = []
+        for i in range(8):
+            item = smnu + 12 + i * 136
+            defaults.append(raw[item + 1])
+        self.assertEqual(defaults, [0, 0, 1, 1, 0, 0, 0, 0])
 
     def test_dual_base_lifecycle_and_priorities(self):
         for base in (0x40000000, 0x48123000):
@@ -316,6 +556,463 @@ class TestCineHudUnicorn(unittest.TestCase):
         self.assertEqual(h.px(176, 396), 0x0000)
         h.classic_disp = 0
         self.assertEqual(h.send_ev(0x15010012), 0)  # KEY_POWER_OFF never swallowed
+
+    # ---- Phase 2 tests ----
+    def test_z4_exposure_scope_modes_and_fail_closed(self):
+        h = CineHudHarness(0x40000000)
+        h.call(h.base + (h.syms["ch_on"] & ~1), 0)
+        h.mem_open_flags.clear()
+
+        # Fail-closed when /dev/mem is unavailable (no ring => 0 px)
+        h.mem_ok = False
+        h.set_cfg([0, 0, 0, 0, 1, 0, 0, 0])  # 11-Col WFM
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(436, 304), 0x0000)
+        self.assertEqual(h.px(440, 340), 0x0000)
+        self.assertIn("ch_opd_open", h.log_text())
+        h.mem_ok = True
+        h.mem_open_flags.clear()
+        h.mmaps.clear()
+
+        # Ring open: O_RDONLY|O_SYNC (=0x101000), 4 KiB RO pages (ptrs, idx, lo, hi)
+        h.set_cfg([0, 0, 0, 0, 1, 0, 0, 0])
+        self.assertEqual(h.call_cfg(2), 0)
+        h.set_opd_uniform(231368)  # luma 127
+        for c in range(11):
+            for r in range(9):
+                h.set_opd_cell(r, c, 462735 if c == 0 else (231368 if c == 1 else 46273))
+        h.clear_osd()
+        h.render()
+        self.assertIn(0x101000, h.mem_open_flags)
+        mem_mmaps = [mm for mm in h.mmaps if mm[0] == "/dev/mem"]
+        pages = sorted(mm[4] for mm in mem_mmaps)
+        self.assertIn(OPD_IDX_PAGE >> 12, pages)
+        self.assertIn(OPD_LO_PAGE >> 12, pages)
+        self.assertIn(OPD_HI_PAGE >> 12, pages)
+        for mm in mem_mmaps:
+            self.assertEqual(mm[1], 4096)
+            self.assertEqual(mm[2], 1)  # PROT_READ
+        # Mode 1 WFM: col 0 peak=255 -> red bar from y=309; col 1 peak=127 -> yellow from y=341
+        self.assertEqual(h.px(436, 304), 0xFF2F)   # accent border (stock yellow)
+        self.assertEqual(h.px(440, 309), 0xF11F)   # col 0 clipped red top
+        self.assertEqual(h.px(440, 372), 0x0000)   # below bar
+        self.assertEqual(h.px(451, 341), 0xFF2F)   # col 1 accent bar top
+        self.assertEqual(h.state_u32(OFF_Z4_HITS), 1)
+
+        # dest_alpha == 0 preserve inside Z4
+        h.set_cfg([0, 0, 0, 0, 2, 0, 0, 0])  # Mini 9x11 FC
+        h.clear_osd()
+        h.set_px(438, 307, 0xBEEF)
+        h.set_opd_cell(0, 0, 462735)  # red
+        h.set_opd_cell(0, 1, 231368)  # green
+        h.set_opd_cell(0, 2, 46273)   # blue
+        h.set_opd_cell(0, 3, 0)       # black
+        h.render()
+        self.assertEqual(h.px(438, 307), 0xBEEF)          # Sony icon preserved
+        self.assertEqual(h.px(449, 307), _fc_color(_luma8(231368)))
+        self.assertEqual(h.px(460, 307), _fc_color(_luma8(46273)))
+        self.assertEqual(h.px(471, 307), _fc_color(0))
+        self.assertEqual(h.px(482, 307), _fc_color(_luma8(46273)))
+
+        # Mode 3 Sparse FC: active video only, <= 40 KiB dirty writes, EVF clips to y=26..453
+        h.set_cfg([0, 0, 0, 0, 3, 0, 0, 0])
+        h.set_opd_uniform(462735)  # all red
+        h.panel_dev = 1
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(0, 0), 0xF11F)
+        self.assertEqual(h.px(12, 12), 0xF11F)
+        self.assertEqual(h.px(1, 1), 0x0000)
+        buf = bytes(h.m.mem_read(h.OSD, h.STRIDE * h.H))
+        nonzero = sum(1 for i in range(0, len(buf), 2) if buf[i] or buf[i + 1])
+        self.assertLessEqual(nonzero * 2, 40 * 1024)
+        h.panel_dev = 2
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(0, 26), 0xF11F)
+        self.assertEqual(h.px(0, 10), 0x0000)    # above EVF active video
+        self.assertEqual(h.px(0, 479), 0x0000)   # below EVF active video
+        h.panel_dev = 1
+
+        # Mode 4 ETTR: luma 127 -> +1.0 EV headroom green bar; clipped -> red pip marker
+        h.set_cfg([0, 0, 0, 0, 4, 0, 0, 0])
+        h.set_opd_uniform(231368)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(440, 332), 0x3F3F)
+        self.assertEqual(h.px(459, 332), 0x3F3F)
+        self.assertEqual(h.px(460, 332), 0x0000)
+        self.assertEqual(h.px(440, 312), 0x0000)
+        h.set_opd_uniform(462735)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(440, 332), 0x0000)  # 0 headroom => 0-width bar
+        self.assertEqual(h.px(440, 312), 0xF11F)  # clipped-cell marker
+
+        # Mode 5 Spot IRE: center zone (row 4, col 5)
+        h.set_cfg([0, 0, 0, 0, 5, 0, 0, 0])
+        h.clear_opd()
+        h.set_opd_cell(4, 5, 231368)  # luma 127 -> IRE 50 -> yellow, 59 px bar
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(440, 332), 0xFF2F)
+        self.assertEqual(h.px(498, 332), 0xFF2F)
+        self.assertEqual(h.px(499, 332), 0x0000)
+        h.clear_opd()
+        h.set_opd_cell(4, 5, 462735)  # IRE 100 -> red, full 118 px
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(440, 332), 0xF11F)
+        self.assertEqual(h.px(557, 332), 0xF11F)
+
+        # Unknown/invalid OPD pointer VA -> fail closed (0 px)
+        h2 = CineHudHarness(0x40000000)
+        h2.call(h2.base + (h2.syms["ch_on"] & ~1), 0)
+        h2.set_cfg([0, 0, 0, 0, 1, 0, 0, 0])
+        h2.set_opd_ptr_vas(0, OPD_SLOT1_VA)
+        h2.clear_osd()
+        h2.render()
+        self.assertEqual(h2.px(436, 304), 0x0000)
+        self.assertIn("ch_opd_va", h2.log_text())
+
+        # All-zero (absent) ring -> fail closed; no Z4 border drawn
+        h3 = CineHudHarness(0x40000000)
+        h3.call(h3.base + (h3.syms["ch_on"] & ~1), 0)
+        h3.set_cfg([0, 0, 0, 0, 1, 0, 0, 0])
+        h3.clear_opd()
+        h3.clear_osd()
+        h3.render()
+        self.assertEqual(h3.px(436, 304), 0x0000)
+
+    def test_z3_flk_badge_and_full_shelf(self):
+        h = CineHudHarness(0x40000000)
+        h.call(h.base + (h.syms["ch_on"] & ~1), 0)
+        h.set_cfg([0, 0, 0, 2, 0, 0, 0, 0])  # HudDock Auto+FLK
+        # Frame A: static -> first snapshot, no FLK
+        h.set_opd_uniform(462735)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 0)
+        self.assertEqual(h.px(176, 396), 0x0000)  # mask==0 and no FLK => 0 px
+
+        # Frame B/C: large temporal swing -> FLK asserts after 2 consecutive frames
+        h.set_opd_uniform(46273)
+        h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 0)
+        h.set_opd_uniform(462735)
+        h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 1)
+        # Badge draws even with dock_pill_mask == 0 in Auto+FLK mode
+        self.assertEqual(h.px(176, 396), 0x88AF)   # dock border
+        self.assertEqual(h.px(180, 397), 0xFF2F)   # amber top accent
+        self.assertEqual(h.px(330, 402), 0xFF2F)   # "FLK" glyph F top row
+        self.assertNotEqual(h.px(362, 402), 0x0000)  # "UP" prompt glyph
+
+        # Decay: 3 low-score frames clear FLK; Auto+FLK returns to 0 px with mask==0
+        for _ in range(2):
+            h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 1)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 0)
+        self.assertEqual(h.px(176, 396), 0x0000)
+
+        # Re-arm FLK in Auto+FLK (2), then switch to Auto (1): badge must be ignored
+        h.set_cfg([0, 0, 0, 2, 0, 0, 0, 0])
+        h.set_opd_uniform(46273)
+        h.render()
+        h.set_opd_uniform(462735)
+        h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 1)
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_FLK_ACTIVE), 1)
+        self.assertEqual(h.px(176, 396), 0x0000)
+
+        # Full+FLK (3) always draws the shelf (even mask==0 / no FLK) on LCD & EVF
+        h.set_cfg([0, 0, 0, 3, 0, 0, 0, 0])
+        h.clear_osd()
+        h.panel_dev = 1
+        h.render()
+        self.assertEqual(h.px(176, 396), 0x88AF)
+        self.assertEqual(h.px(180, 400), 0x112E)
+        h.clear_osd()
+        h.panel_dev = 2
+        h.render()
+        self.assertEqual(h.px(282, 428), 0x88AF)
+        self.assertEqual(h.px(290, 436), 0x112E)
+        h.panel_dev = 1
+        # Off (0) draws nothing
+        h.set_cfg([0, 0, 0, 0, 0, 0, 0, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(176, 396), 0x0000)
+
+    def test_z5_wake_card_timing_and_s1_dismiss(self):
+        h = CineHudHarness(0x40000000)
+        h.call(h.base + (h.syms["ch_on"] & ~1), 0)
+        h.set_cfg([0, 0, 0, 0, 0, 1, 0, 0])  # Wake Card
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 0)
+        self.assertEqual(h.px(160, 124), 0x0000)
+
+        # BOOTTIME - MONOTONIC jump > 50 ms => suspend wake
+        h.advance_time(100, boot_jump=200)
+        h.clear_osd()
+        h.set_px(200, 150, 0x123F)  # Sony icon preserve inside card
+        h.render()
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 1)
+        self.assertEqual(h.px(160, 124), 0xFF2F)   # 2px accent border
+        self.assertEqual(h.px(200, 140), 0x000E)   # panel bg
+        self.assertEqual(h.px(180, 134), 0xFFFF)   # "C" glyph (CINEHUD)
+        self.assertEqual(h.px(200, 150), 0x123F)   # dest_alpha == 0 preserve
+        self.assertEqual(h.px(172, 164), 0xFF2F)   # full progress bar
+        self.assertEqual(h.state_u32(OFF_Z5_HITS), 1)
+
+        # At 1000 ms still visible, bar shrinks to 98 px
+        h.advance_time(1000)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(160, 124), 0xFF2F)
+        self.assertEqual(h.px(269, 164), 0xFF2F)
+        self.assertEqual(h.px(270, 164), 0x000E)  # panel bg beyond shrunken bar
+
+        # At 1500 ms the card expires
+        h.advance_time(500)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 0)
+        self.assertEqual(h.px(160, 124), 0x0000)
+
+        # S1 press dismisses instantly (card was active before S1)
+        h.advance_time(50, boot_jump=300)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 1)
+        self.assertEqual(h.send_ev(0x15010022), 0)  # S1 press
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 0)
+        self.assertEqual(h.state_u32(OFF_Z5_DISMISS_CNT), 1)
+        self.assertEqual(h.send_ev(0x15010021), 0)  # S1 release
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(160, 124), 0x0000)
+
+        # POWER_OFF edge wakes the card; it expires after 1.5 s
+        self.assertEqual(h.send_ev(0x15010012), 0)
+        self.assertEqual(h.state_u32(OFF_Z5_POWEROFF_EDGE), 1)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 1)
+        self.assertEqual(h.state_u32(OFF_Z5_POWEROFF_EDGE), 0)
+        self.assertEqual(h.px(160, 124), 0xFF2F)
+        h.advance_time(1500)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(160, 124), 0x0000)
+
+        # Disabled (cfg[5]=0): wake edges never draw the card
+        h.set_cfg([0, 0, 0, 0, 0, 0, 0, 0])
+        h.advance_time(50, boot_jump=300)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_Z5_WAKE_ACTIVE), 0)
+        self.assertEqual(h.px(160, 124), 0x0000)
+
+    def test_z8_portrait_strip_uipc_and_fail_closed(self):
+        h = CineHudHarness(0x40000000)
+        h.call(h.base + (h.syms["ch_on"] & ~1), 0)
+        h.set_cfg([0, 0, 0, 0, 0, 2, 0, 0])  # Portrait
+        h.clear_osd()
+        h.render()
+        # no_disp_info == 0 -> fail-closed: no UIPC open, no ioctl, no strip
+        self.assertEqual(h.uipc_connect_calls, 0)
+        self.assertEqual(h.uipc_msg_calls, 0)
+        self.assertEqual(h.px(4, 64), 0x0000)
+
+        # Opt-in state no_disp_info=1 opens /dev/uipc, connects, mmaps 1 MiB, polls op 5
+        h.set_u32(OFF_NO_DISP_INFO, 1)
+        h.accel_xyz = (800, 0, -1000)
+        h.accel_valid = 1
+        h.clear_osd()
+        h.set_px(4, 64, 0xBEEF)  # Sony icon preserve at strip edge
+        h.render()
+        self.assertEqual(h.uipc_connect_calls, 1)
+        self.assertEqual(h.uipc_msg_calls, 1)
+        self.assertEqual(h.uipc_open_flags, [2])  # O_RDWR
+        self.assertEqual(h.uipc_queues[0], 0x00A30281)
+        self.assertEqual(h.uipc_msg_ops[0], 5)
+        uipc_mmaps = [mm for mm in h.mmaps if mm[0] == "/dev/uipc"]
+        self.assertEqual(len(uipc_mmaps), 1)
+        self.assertEqual(uipc_mmaps[0][1], 0x100000)
+        self.assertEqual(uipc_mmaps[0][2], 3)  # PROT_READ|PROT_WRITE
+        self.assertEqual(uipc_mmaps[0][3], 1)  # MAP_SHARED
+        self.assertEqual(h.state_u32(OFF_UIPC_OK), 1)
+        self.assertEqual(h.state_u32(OFF_ACCEL_VALID), 1)
+        self.assertEqual(h.state_i16(OFF_ACCEL_X), 800)
+        self.assertEqual(h.state_i16(OFF_ACCEL_Z), -1000)
+        self.assertEqual(h.state_u32(OFF_ACCEL_ORIENT), 1)
+        self.assertEqual(h.px(4, 64), 0xBEEF)    # dest_alpha == 0 preserve
+        self.assertEqual(h.px(5, 65), 0xFF2F)    # 2px accent border
+        self.assertEqual(h.px(24, 66), 0x88AF)   # center tick / guide line
+        self.assertEqual(h.px(620, 64), 0x0000)  # right strip not drawn
+        self.assertEqual(h.state_u32(OFF_Z8_HITS), 1)
+
+        # Poll throttle: < 15 frames does not re-issue ioctl
+        h.accel_xyz = (-800, 0, -1000)
+        h.render()
+        self.assertEqual(h.uipc_msg_calls, 1)
+        # After 15 rendered frames the poll runs and flips to the right strip
+        for _ in range(14):
+            h.render()
+        self.assertEqual(h.uipc_msg_calls, 2)
+        self.assertEqual(h.state_u32(OFF_ACCEL_ORIENT), 2)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(596, 64), 0xFF2F)
+        self.assertEqual(h.px(24, 66), 0x0000)
+        self.assertEqual(h.state_i16(OFF_ACCEL_X), -800)
+
+        # Invalid accel sample -> no strip; small |X| -> no strip
+        h.accel_valid = 0
+        for _ in range(15):
+            h.render()
+        self.assertEqual(h.state_u32(OFF_ACCEL_VALID), 0)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(596, 64), 0x0000)
+        self.assertEqual(h.px(4, 64), 0x0000)
+        h.accel_valid = 1
+        h.accel_xyz = (0, 0, -1000)
+        for _ in range(15):
+            h.render()
+        self.assertEqual(h.state_u32(OFF_ACCEL_ORIENT), 0)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(4, 64), 0x0000)
+        self.assertEqual(h.px(596, 64), 0x0000)
+
+        # no_disp_info toggled off: valid accel still draws nothing
+        h.accel_xyz = (800, 0, -1000)
+        for _ in range(15):
+            h.render()
+        self.assertEqual(h.state_u32(OFF_ACCEL_ORIENT), 1)
+        h.set_u32(OFF_NO_DISP_INFO, 0)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(4, 64), 0x0000)
+
+        # Disabling portrait via live SMNU edit closes /dev/uipc and unmaps the pool
+        self.assertEqual(h.call_cfg(2), 0)
+        h.set_cfg([0, 0, 0, 0, 0, 1, 0, 0])
+        self.assertEqual(h.call_cfg(2), 0)
+        self.assertEqual(h.state_u32(OFF_UIPC_OK), 0)
+        self.assertGreaterEqual(h.closes.get("/dev/uipc", 0), 1)
+        self.assertTrue(any(va == UIPC_POOL for va, _ in h.munmaps))
+        self.assertEqual(h.state_u32(OFF_UIPC_FD) & 0xFFFFFFFF, 0xFFFFFFFF)
+
+        # Open failure (no /dev/uipc) fails closed, logs once, never crashes
+        h2 = CineHudHarness(0x40000000)
+        h2.call(h2.base + (h2.syms["ch_on"] & ~1), 0)
+        h2.uipc_avail = False
+        h2.set_cfg([0, 0, 0, 0, 0, 2, 0, 0])
+        h2.set_u32(OFF_NO_DISP_INFO, 1)
+        h2.clear_osd()
+        h2.render()
+        h2.render()
+        self.assertEqual(h2.px(4, 64), 0x0000)
+        self.assertEqual(h2.state_u32(OFF_UIPC_OK), 0)
+        self.assertEqual(h2.log_text().count("ch_uipc_open"), 1)
+
+        # Pool geometry mismatch -> fail closed (connect rejected), logs once
+        h3 = CineHudHarness(0x40000000)
+        h3.call(h3.base + (h3.syms["ch_on"] & ~1), 0)
+        h3.uipc_geom = [0x800, 0, 0, 0]
+        h3.set_cfg([0, 0, 0, 0, 0, 2, 0, 0])
+        h3.set_u32(OFF_NO_DISP_INFO, 1)
+        h3.clear_osd()
+        h3.render()
+        self.assertEqual(h3.px(4, 64), 0x0000)
+        self.assertEqual(h3.state_u32(OFF_UIPC_OK), 0)
+        self.assertIn("ch_uipc_conn", h3.log_text())
+
+    def test_osd_theme_palettes_and_telemetry_fail_closed(self):
+        h = CineHudHarness(0x40000000)
+        h.call(h.base + (h.syms["ch_on"] & ~1), 0)
+
+        # Guide Style Yellow (16:9) recolors with High-Con / Astro Red themes
+        h.set_cfg([1, 2, 0, 0, 0, 0, 0, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(100, 37), 0xFF2F)  # Stock yellow
+        h.set_cfg([1, 2, 0, 0, 0, 0, 1, 0])  # High-Con
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(100, 37), 0xFF0F)
+        h.set_cfg([1, 2, 0, 0, 0, 0, 2, 0])  # Astro Red
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(100, 37), 0xF33F)
+
+        # Matte 50% off-white alpha differs per theme
+        h.set_cfg([1, 3, 0, 0, 0, 0, 0, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(20, 10), 0x0008)
+        h.set_cfg([1, 3, 0, 0, 0, 0, 1, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(20, 10), 0x000A)
+        h.set_cfg([1, 3, 0, 0, 0, 0, 2, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(20, 10), 0x1008)
+
+        # REC tally + HudDock border/bg palette
+        h.set_cfg([0, 0, 1, 1, 0, 0, 0, 0])
+        h.set_u32(OFF_MOVREC, 1)
+        h.set_u32(OFF_DOCK_MASK, 1)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(0, 0), 0xF11F)
+        self.assertEqual(h.px(176, 396), 0x88AF)
+        self.assertEqual(h.px(180, 400), 0x112E)
+        h.set_cfg([0, 0, 1, 1, 0, 0, 1, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(0, 0), 0xF00F)
+        self.assertEqual(h.px(176, 396), 0xFFFF)
+        self.assertEqual(h.px(180, 400), 0x000F)
+        h.set_cfg([0, 0, 1, 1, 0, 0, 2, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(0, 0), 0xF00F)
+        self.assertEqual(h.px(176, 396), 0xF22F)
+        self.assertEqual(h.px(180, 400), 0x100E)
+
+        # Telemetry Z3 (cfg[7]): unresolved Phase 3 source => fail-closed, 0 px, log once
+        for val in (1, 2, 3):
+            ht = CineHudHarness(0x40000000)
+            ht.call(ht.base + (ht.syms["ch_on"] & ~1), 0)
+            ht.set_cfg([0, 0, 0, 0, 0, 0, 0, val])
+            ht.clear_osd()
+            ht.render()
+            buf = bytes(ht.m.mem_read(ht.OSD, ht.STRIDE * ht.H))
+            self.assertEqual(buf.count(0), len(buf), f"telemetry {val} drew pixels")
+            self.assertIn(f"ch_tel_skip 0000000{val}", ht.log_text())
+
+        # Invalid SMNU cfg values sanitize to 0 via ch_cfg
+        h.set_cfg([9, 9, 9, 9, 9, 9, 9, 9])
+        self.assertEqual(h.call_cfg(2), 0)
+        self.assertEqual(h.get_cfg(), [0] * 8)
+        h.set_u32(OFF_MOVREC, 0)
+        h.set_u32(OFF_DOCK_MASK, 0)
+        h.clear_osd()
+        h.render()
+        buf = bytes(h.m.mem_read(h.OSD, h.STRIDE * h.H))
+        self.assertEqual(buf.count(0), len(buf))
 
 
 if __name__ == "__main__":

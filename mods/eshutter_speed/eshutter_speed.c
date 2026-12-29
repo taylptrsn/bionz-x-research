@@ -15,14 +15,14 @@
  *
  * 8-row SMNU submenu (cfg[0..7] at __smod_bss + 4):
  *   cfg[0] Max E-Shutter: 0=1/8000 s, 1=1/16000 s, 2=1/25000 s, 3=Stock (1/4000)
- *   cfg[1] Var. Shutter:  0=Off, 1=On (Live Tune), 2=1/48.0 (24p), 3=1/47.95 (23.98),
- *                         4=1/100.0 (50Hz), 5=1/120.0 (60Hz)
+ *   cfg[1] Var. Shutter:  0=Off, 1=On (Live Tune), 2=180 Auto (worker FPS read,
+ *                         fail-closed), 3=1/50.0 (50Hz), 4=1/100.0 (50Hz), 5=1/120.0 (60Hz)
  *   cfg[2] Auto Silent:   0=On (default), 1=Off (Warn VS MECH!)
  *   cfg[3] Fine Step:     0=0.1 Fine, 1=0.5 Medium, 2=Exact 1H
  *   cfg[4] Live HUD/Key:  0=Menu+Dpad (DN=Tune, UP=Scan), 1=Menu Only, 2=HUD Off
  *   cfg[5] Dial Sync:     0=On (Harmonic), 1=Off
- *   cfg[6] Auto Scan:     0=Ready, 1=Run Now
- *   cfg[7] Scan Range:    0=1 Oct (All), 1=+-10% (Fast)
+ *   cfg[6] Auto Scan:     0=Off, 1=Ready 1 Oct, 2=Ready +-10%, 3=Run 1 Oct, 4=Run +-10%
+ *   cfg[7] Bokeh Guard:   0=Off, 1=<=f/2.0, 2=<=f/2.8 (Av via worker ds_read(0))
  *
  * RAM-only patch in av-cam.bin (ORIL 0x64588400, size 0x000CA5C4):
  *   - 640-byte executable code cave at PA 0x035c6600 (VA 0x635c6600, v4)
@@ -104,12 +104,19 @@
 
 #define VIEW_SET_SILENT_UI_OFF    0x006D75CBu /* Thumb entry: int (*)(void *, int) 1=OFF, 2=ON */
 #define LIBOBJ_DS_READ_OFF        0x0012E611u /* Thumb entry: void (*)(int id, void *buf) */
+#define LIBOBJ_BKUP_READ_OFF      0x00168141u /* Thumb entry: int (*)(int id, void *buf) */
 #define LIBOBJ_PTHREAD_CREATE_OFF 0x0010C600u /* ARM PLT */
 #define LIBOBJ_PTHREAD_DETACH_OFF 0x00109FECu /* ARM PLT */
 #define LIBOBJ_USLEEP_OFF         0x0010FB50u /* ARM PLT */
 
+#define DM_DATAID_AV        0
 #define DM_DATAID_SHUTTER   1
 #define DM_DATAID_MM        2
+
+/* Movie recording setting BK4 IDs read by viewUnified2.so +0x006AEF89 / +0x006AD9D0.
+ * 0x01071459 is a 1-byte frame-rate code; literal nominal fps values are accepted
+ * and any other byte fails closed (see es_180_denom_x1000_from_code). */
+#define BKID_MOVIE_FPS_1459 0x01071459
 
 /* Verified ILCE-7C FW 2.03 av-cam.bin live double-buffered 9x11 AE OPD linear luma ring
  * (EC_DetectGetIDT 0x63bf7d42 -> getter 0x63b80844, verified on physical silicon):
@@ -216,12 +223,29 @@ typedef struct {
     void    *uxc_register_override;
     void    *uxc_unregister_override;
     uint32_t (*cleanup_owner)(uint32_t owner);
+    void    *ui_drain_register;     /* +0x58 (BUS1 v2) */
+    void    *ui_drain_unregister;   /* +0x5C (BUS1 v2) */
+    void    *raw_input_subscribe;   /* +0x60 (BUS1 v3) */
+    void    *raw_input_unsubscribe; /* +0x64 (BUS1 v3) */
+    void    *bkup_ovr_set;          /* +0x68 (BUS1 v3) */
+    void    *bkup_ovr_clear;        /* +0x6C (BUS1 v3) */
+    void    *modal_try_acquire;     /* +0x70 (BUS1 v3) */
+    void    *modal_release;         /* +0x74 (BUS1 v3) */
+    void    *modal_get_owner;       /* +0x78 (BUS1 v3) */
+    void    *capture_try_acquire;   /* +0x7C (BUS1 v3) */
+    void    *capture_release;       /* +0x80 (BUS1 v3) */
+    uint32_t (*capture_get_owner)(void); /* +0x84 (BUS1 v3) */
+    void    *query_panel_dev;       /* +0x88 (BUS1 v3) */
+    void    *query_classic_disp;    /* +0x8C (BUS1 v3) */
+    void    *query_fn_menu;         /* +0x90 (BUS1 v3) */
 } es_bus_api_t;
 
 _Static_assert(__builtin_offsetof(es_shim_state_t, bus_api_magic) == 0x34u, "ShimState ABI");
 _Static_assert(__builtin_offsetof(es_shim_state_t, bus_api) == 0x38u, "ShimState ABI");
 _Static_assert(__builtin_offsetof(es_bus_api_t, query_live_view) == 0x3cu, "MlBusApi ABI");
 _Static_assert(__builtin_offsetof(es_bus_api_t, cleanup_owner) == 0x54u, "MlBusApi ABI");
+_Static_assert(__builtin_offsetof(es_bus_api_t, capture_get_owner) == 0x84u, "MlBusApi v3 ABI");
+_Static_assert(__builtin_offsetof(es_bus_api_t, query_fn_menu) == 0x90u, "MlBusApi v3 ABI");
 
 struct es_state {
     uint32_t magic;                 /* +0x00 */
@@ -283,7 +307,11 @@ struct es_state {
     uint32_t scan_result_until_ms;      /* +0xE0 (224): LOCK / OK flash deadline */
     uint32_t scan_result_kind;          /* +0xE4 (228): 0=none, 1=LOCK (green), 2=OK (slate) */
     uint32_t swallow_down_rel;          /* +0xE8 (232): swallow release after Hold-DOWN auto-arm */
-    uint32_t reserved[5];               /* +0xEC..0xFF */
+    uint32_t fps_us_q8_180;             /* +0xEC (236): cached 180 Auto shutter us_q8, 0=unknown */
+    uint32_t av_f100;                   /* +0xF0 (240): last valid Av F-number x100 (ds_read(0)) */
+    uint32_t bokeh_active;              /* +0xF4 (244): 1=Bokeh Guard violation (EFCS/mech) */
+    uint32_t fps_raw_code;              /* +0xF8 (248): last raw BKID 0x01071459 FPS byte */
+    uint32_t reserved0;                 /* +0xFC (252) */
 };
 
 _Static_assert(sizeof(struct es_state) == 256u, "state size must match --bss 256");
@@ -442,9 +470,27 @@ static int is_valid_tv(uint32_t v) {
            v == ES_TV_1_16000 || v == ES_TV_1_25000;
 }
 
+/* 180 Auto: decode movie frame-rate code -> 180-degree shutter denominator (1/1000 s).
+ * Accepts literal nominal fps codes; 23.976/29.97/59.94/119.88 (/1.001) families map to
+ * exact half-frame periods. Unknown values return 0 and fail closed (stock shutter). */
+static uint32_t es_180_denom_x1000_from_code(uint32_t code) {
+    if (code == 23u || code == 24u) return 47952u;    /* 23.976p -> 1/47.952 s */
+    if (code == 25u) return 50000u;                   /* 25.00p  -> 1/50.000 s */
+    if (code == 29u || code == 30u) return 59940u;    /* 29.97p  -> 1/59.940 s */
+    if (code == 50u) return 100000u;                  /* 50.00p  -> 1/100.000 s */
+    if (code == 59u || code == 60u) return 119880u;   /* 59.94p  -> 1/119.880 s */
+    if (code == 100u) return 200000u;                 /* 100p    -> 1/200.000 s */
+    if (code == 119u || code == 120u) return 239760u; /* 119.88p -> 1/239.760 s */
+    return 0u;
+}
+
+static uint32_t es_180_us_q8_from_code(uint32_t code) {
+    uint32_t d = es_180_denom_x1000_from_code(code);
+    return d ? es_var_us_q8_for_denom(d) : 0u;
+}
+
 static uint32_t var_preset_us_q8(uint8_t cfg1) {
-    if (cfg1 == 2u) return 5333333u; /* 1/48.0 (24p 180 deg) */
-    if (cfg1 == 3u) return 5338672u; /* 1/47.952 (23.976p 180 deg) */
+    if (cfg1 == 3u) return 5120000u; /* 1/50.0 (50 Hz) */
     if (cfg1 == 4u) return 2560000u; /* 1/100.0 (50 Hz) */
     if (cfg1 == 5u) return 2133333u; /* 1/120.0 (60 Hz) */
     return 0u;
@@ -1194,6 +1240,7 @@ static void es_render_hud_to(volatile uint16_t *fb, const volatile struct es_sta
 }
 
 static int es_query_lv(const volatile struct es_state *st);
+static uint32_t es_capture_owned(const volatile struct es_state *st);
 
 static void es_render_hud_all(volatile struct es_state *st) {
     int show = (st->var_enabled && st->cfg[4] != 2u && es_query_lv(st)) ? 1 : 0;
@@ -1239,6 +1286,29 @@ static int es_set_silent_ui(volatile struct es_state *st, int on) {
     return 0;
 }
 
+/* Bokeh Guard (cfg[7]): block auto-Silent / revert hybrid-owned Silent when the
+ * aperture is wide open and shutter speed exceeds 1/1000 s. Returns:
+ *   0 = no block, 1 = violation (force EFCS/mechanical), 2 = Av invalid (fail closed). */
+static uint32_t es_bokeh_violation(
+    const volatile struct es_state *st,
+    uint32_t ss_num,
+    uint32_t ss_den,
+    uint32_t ss_valid
+) {
+    uint8_t g = st->cfg[7];
+    if (g == 0u) return 0u;
+    uint32_t thr = (g == 1u) ? 200u : 280u;
+    int fast_var = 0;
+    if (st->var_enabled) {
+        uint32_t us = es_cur_var_us_q8(st);
+        fast_var = (us != 0u && us < 256000u) ? 1 : 0; /* faster than 1/1000 s */
+    }
+    int fast_dial = (ss_valid && ss_num == 1u && ss_den > 1000u && ss_den <= 25000u) ? 1 : 0;
+    if (st->av_f100 == 0u) return 2u; /* fail closed: unknown Av blocks hybrid auto-Silent */
+    if (st->av_f100 <= thr && (fast_var || fast_dial)) return 1u;
+    return 0u;
+}
+
 static int es_hybrid_step(
     volatile struct es_state *st,
     uint32_t silent,
@@ -1250,7 +1320,8 @@ static int es_hybrid_step(
     uint32_t cwb,
     uint32_t in_movie,
     uint32_t live_view_ok,
-    uint32_t now_ms
+    uint32_t now_ms,
+    uint32_t bokeh_block
 ) {
     /* Never call SetSilentUI in Movie/S&Q or while Movie REC is active */
     if (in_movie) {
@@ -1274,6 +1345,15 @@ static int es_hybrid_step(
         if (st->hyb_fail_count < ES_HYBRID_MAX_FAILS) {
             st->hyb_fail_count++;
         }
+    }
+
+    /* Bokeh Guard: never auto-enable Silent (and revert our own hybrid Silent)
+     * when Av is wide open at > 1/1000 s; fail closed when Av is unreadable. */
+    if (bokeh_block != 0u) {
+        st->over_ticks = 0u;
+        st->low_ticks = 0u;
+        if (st->hybrid_owns_silent) return -1;
+        return 0;
     }
 
     if (!live_view_ok || st->s1_held) {
@@ -1900,14 +1980,14 @@ static void es_run_auto_scan(
     };
     static const int8_t full_s3_h[6] = { -3, -2, -1, 1, 2, 3 };
 
-    /* Fast +-10% local sweep (cfg[7] == 1): 7 + 2 + 2 = 11 candidates */
+    /* Fast +-10% local sweep (cfg[6] == 2 or 4): 7 + 2 + 2 = 11 candidates */
     static const uint16_t fast_t_pm[ES_SCAN_FAST_N] = {
         909u, 938u, 968u, 1000u, 1034u, 1071u, 1111u
     };
     static const uint16_t fast_s2_pm[2] = { 985u, 1015u };
     static const int8_t fast_s3_h[2] = { -1, 1 };
 
-    int fast_mode = (st->cfg[7] == 1u) ? 1 : 0;
+    int fast_mode = (st->cfg[6] == 2u || st->cfg[6] == 4u) ? 1 : 0;
     uint32_t s1_n = fast_mode ? ES_SCAN_FAST_N : ES_SCAN_STAGE1_N;
     uint32_t s1_start = fast_mode ? ES_SCAN_FAST_START : ES_SCAN_STAGE1_START;
     uint32_t s2_n = fast_mode ? 2u : 8u;
@@ -2225,8 +2305,10 @@ static void *es_hybrid_worker(void *arg) {
     }
 
     typedef void (*ds_read_fn_t)(int, void *);
+    typedef int (*bkup_read_fn_t)(int, void *);
     typedef int (*usleep_fn_t)(uint32_t);
     ds_read_fn_t ds_read = (ds_read_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_DS_READ_OFF);
+    bkup_read_fn_t bkup_read = (bkup_read_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_BKUP_READ_OFF);
     usleep_fn_t usleep_fn = (usleep_fn_t)(uintptr_t)(st->libobj_base + LIBOBJ_USLEEP_OFF);
     uint32_t scan_wait_ticks = 0u;
     uint32_t osd_retry_ticks = 0u;
@@ -2266,9 +2348,50 @@ static void *es_hybrid_worker(void *arg) {
         for (uint32_t i = 0u; i < 16u; i++) ss[i] = 0u;
         uint8_t mm[32];
         for (uint32_t i = 0u; i < 32u; i++) mm[i] = 0u;
+        uint8_t av[32];
+        for (uint32_t i = 0u; i < 32u; i++) av[i] = 0u;
 
         ds_read(DM_DATAID_SHUTTER, ss);
         ds_read(DM_DATAID_MM, mm);
+        ds_read(DM_DATAID_AV, av);
+        uint32_t av_valid = ((uint32_t)av[0x0Au] | ((uint32_t)av[0x0Bu] << 8)) != 0u;
+        uint32_t av_f100 = (uint32_t)av[0] | ((uint32_t)av[1] << 8);
+        st->av_f100 = (av_valid && av_f100 >= 50u && av_f100 <= 9000u) ? av_f100 : 0u;
+
+        uint32_t cap_owned = es_capture_owned(st);
+
+        /* 180 Auto (cfg[1] == 2): read BKID 0x01071459 fps byte on the worker only;
+         * decode /1.001-aware half-frame period, or fail closed to stock shutter. */
+        if (st->cfg[1] == 2u && !cap_owned) {
+            uint8_t fps_b = 0u;
+            int rc = bkup_read((int)BKID_MOVIE_FPS_1459, (void *)&fps_b);
+            uint32_t code = (rc >= 0) ? (uint32_t)fps_b : 0u;
+            uint32_t us180 = es_180_us_q8_from_code(code);
+            st->fps_raw_code = code;
+            st->fps_us_q8_180 = us180;
+            if (us180 != 0u) {
+                uint32_t cu = es_clamp_us_q8(us180, st->cfg[0]);
+                if (!st->var_enabled) {
+                    es_set_var_us_q8(st, cu, 1);
+                    st->var_enabled = 1u;
+                    st->var_armed = 0u;
+                    (void)es_commit_cave_params(st);
+                    es_render_hud_all(st);
+                    write_log("es_180_on", st->var_denom_x1000, 0u, st->active);
+                } else if (!st->var_armed && st->var_us_q8_lo != cu) {
+                    es_set_var_us_q8(st, cu, 1);
+                    (void)es_commit_cave_params(st);
+                    es_render_hud_all(st);
+                    write_log("es_180_ok", st->var_denom_x1000, 0u, st->active);
+                }
+            } else if (st->var_enabled) {
+                st->var_enabled = 0u;
+                st->var_armed = 0u;
+                (void)es_commit_cave_params(st);
+                es_render_hud_all(st);
+                write_log("es_180_fail", code, 0u, st->active);
+            }
+        }
 
         uint32_t live_view_ok = es_query_lv(st) ? 1u : 0u;
         if (!live_view_ok) {
@@ -2294,23 +2417,33 @@ static void *es_hybrid_worker(void *arg) {
             es_render_hud_all(st);
         }
 
+        uint32_t bokeh_block = es_bokeh_violation(st, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u));
+        st->bokeh_active = (bokeh_block == 1u) ? 1u : 0u;
+
         /* Active 0.6s hold-key timer in worker tick so Hold DOWN / Hold UP fire while held. */
-        if (st->var_enabled && live_view_ok && !st->s1_held && !st->scan_running) {
+        if (!cap_owned && st->var_enabled && live_view_ok && !st->s1_held && !st->scan_running) {
             uint32_t dp = st->down_press_ms;
             uint32_t up = st->up_press_ms;
             if (!st->var_armed && st->cfg[4] == 0u && dp != 0u && (now_ms - dp) >= ES_DOWN_HOLD_MS) {
                 es_arm_live_tune(st, 1);
-            } else if (up != 0u && (st->var_armed || st->cfg[4] == 0u) && (now_ms - up) >= ES_UP_HOLD_MS) {
+            } else if (st->cfg[6] != 0u && up != 0u && (st->var_armed || st->cfg[4] == 0u) &&
+                       (now_ms - up) >= ES_UP_HOLD_MS) {
                 es_trigger_auto_scan(st);
             }
         }
-        (void)es_dial_sync_step(
-            st, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u),
-            movrec, live_view_ok, now_ms);
+        if (!cap_owned) {
+            (void)es_dial_sync_step(
+                st, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u),
+                movrec, live_view_ok, now_ms);
+        }
 
-        int act = es_hybrid_step(
-            st, silent, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u),
-            (int32_t)(int8_t)mm[7], flash_active, cwb, in_movie, live_view_ok, now_ms);
+        int act = 0;
+        if (!cap_owned) {
+            act = es_hybrid_step(
+                st, silent, (uint32_t)ss[0], (uint32_t)ss[1], (uint32_t)(ss[7] == 1u),
+                (int32_t)(int8_t)mm[7], flash_active, cwb, in_movie, live_view_ok, now_ms,
+                bokeh_block);
+        }
 
         if (act == 1) {
             if (es_set_silent_ui(st, 1) == 0) {
@@ -2328,7 +2461,7 @@ static void *es_hybrid_worker(void *arg) {
             }
         }
 
-        if (st->scan_req) {
+        if (st->scan_req && !cap_owned) {
             if (st->s1_held || movrec != 0u || !st->var_enabled) {
                 st->scan_req = 0u;
                 st->last_cfg6 = st->cfg[6];
@@ -2384,6 +2517,8 @@ static void es_start_worker(volatile struct es_state *st) {
     st->last_dial_ss_den = 0u;
     st->scan_running = 0u;
     st->up_press_ms = 0u;
+    st->av_f100 = 0u;
+    st->bokeh_active = 0u;
     if (st->view_base >= 0x00100000u && st->libobj_base >= 0x00100000u && !st->worker_alive) {
         typedef int (*pthread_create_fn_t)(uint32_t *, void *, void *(*)(void *), void *);
         typedef int (*pthread_detach_fn_t)(uint32_t);
@@ -2438,6 +2573,19 @@ static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1, int fro
             st->var_armed = 0u;
             st->skip_first_menu = 0u;
         }
+    } else if (cfg1 == 2u) {
+        /* 180 Auto: apply cached worker FPS decode if present; otherwise stay fail-closed
+         * (stock shutter) until the worker reads a valid BKID 0x01071459 code. */
+        st->var_armed = 0u;
+        st->skip_first_menu = 0u;
+        st->down_press_ms = 0u;
+        st->up_press_ms = 0u;
+        if (st->fps_us_q8_180 != 0u) {
+            es_set_var_us_q8(st, st->fps_us_q8_180, 1);
+            st->var_enabled = 1u;
+        } else {
+            st->var_enabled = 0u;
+        }
     } else {
         uint32_t pu = var_preset_us_q8(cfg1);
         if (pu != 0u) {
@@ -2452,8 +2600,11 @@ static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1, int fro
     st->var_last_cfg1 = cfg1;
     st->hyb_fail_count = 0u;
 
-    /* Edge-trigger Auto Scan when SMNU row 6 switches Ready (0) -> Run Once (1) */
-    if (st->cfg[6] == 1u && st->last_cfg6 == 0u) {
+    /* Edge-trigger Auto Scan when row 6 switches into Run 1 Oct (3) or Run +-10% (4). */
+    uint8_t c6 = st->cfg[6];
+    int run_now = (c6 == 3u || c6 == 4u) ? 1 : 0;
+    int was_run = (st->last_cfg6 == 3u || st->last_cfg6 == 4u) ? 1 : 0;
+    if (run_now && !was_run) {
         if (!st->var_enabled) {
             es_seed_var_from_camera(st);
             st->var_enabled = 1u;
@@ -2463,7 +2614,7 @@ static void es_apply_var_cfg(volatile struct es_state *st, uint8_t cfg1, int fro
         st->down_press_ms = 0u;
         st->up_press_ms = 0u;
     }
-    st->last_cfg6 = st->cfg[6];
+    st->last_cfg6 = c6;
 }
 
 static int es_query_lv(const volatile struct es_state *st) {
@@ -2474,6 +2625,16 @@ static int es_query_lv(const volatile struct es_state *st) {
         }
     }
     return 1;
+}
+
+static uint32_t es_capture_owned(const volatile struct es_state *st) {
+    if (es_valid_va(st->bus_api_va)) {
+        es_bus_api_t *bus = (es_bus_api_t *)(uintptr_t)st->bus_api_va;
+        if (bus->magic == MLV2_BUS_API_MAGIC && bus->version >= 3u && bus->capture_get_owner) {
+            return bus->capture_get_owner() != 0u;
+        }
+    }
+    return 0u;
 }
 
 static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify, void *user) {
@@ -2571,7 +2732,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         if (event_id == ES_KEY_UP_REL) {
             uint32_t up = st->up_press_ms;
             st->up_press_ms = 0u;
-            if (st->cfg[4] == 0u && es_query_lv(st) && !st->s1_held && !st->scan_running &&
+            if (st->cfg[4] == 0u && st->cfg[6] != 0u && es_query_lv(st) && !st->s1_held && !st->scan_running &&
                 up != 0u && (es_now_ms() - up) >= ES_UP_HOLD_MS) {
                 es_trigger_auto_scan(st);
                 return MLV2_EVT_SWALLOW;
@@ -2589,7 +2750,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
             } else if (event_id == ES_KEY_UP_PRESS) {
                 if (st->up_press_ms == 0u) {
                     st->up_press_ms = es_now_ms();
-                } else if ((es_now_ms() - st->up_press_ms) >= ES_UP_HOLD_MS) {
+                } else if (st->cfg[6] != 0u && (es_now_ms() - st->up_press_ms) >= ES_UP_HOLD_MS) {
                     es_trigger_auto_scan(st);
                     return MLV2_EVT_SWALLOW;
                 }
@@ -2662,7 +2823,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
         uint32_t now_ms = es_now_ms();
         if (st->up_press_ms == 0u) {
             st->up_press_ms = now_ms;
-        } else if ((now_ms - st->up_press_ms) >= ES_UP_HOLD_MS) {
+        } else if (st->cfg[6] != 0u && (now_ms - st->up_press_ms) >= ES_UP_HOLD_MS) {
             es_trigger_auto_scan(st);
         }
         return MLV2_EVT_SWALLOW;
@@ -2670,7 +2831,7 @@ static int es_bus_ev_cb(uint32_t event_id, void *mgr, void *ev, uint32_t notify,
     if (event_id == ES_KEY_UP_REL) {
         if (st->up_press_ms != 0u) {
             uint32_t now_ms = es_now_ms();
-            if ((now_ms - st->up_press_ms) >= ES_UP_HOLD_MS) {
+            if (st->cfg[6] != 0u && (now_ms - st->up_press_ms) >= ES_UP_HOLD_MS) {
                 es_trigger_auto_scan(st);
             } else {
                 es_set_var_us_q8(st, es_harmonic_us_q8(st->var_us_q8_lo, 1, st->cfg[0]), 1);
@@ -2812,6 +2973,8 @@ int es_off(void) {
     st->swallow_enter_rel = 0u;
     st->swallow_down_rel = 0u;
     st->skip_first_menu = 0u;
+    st->bokeh_active = 0u;
+    st->av_f100 = 0u;
     es_stop_worker(st);
     if (st->bus_ev_handle > 0 || st->bus_render_handle > 0 || st->bus_ppf_handle > 0) {
         es_bus_api_t *bus = es_discover_runtime(st);

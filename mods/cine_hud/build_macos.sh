@@ -24,6 +24,7 @@ MD=mods/cine_hud
 FLAGS=(--target=thumbv7-linux-gnueabi -mthumb -mcpu=cortex-a5 -mno-unaligned-access
        -mfpu=vfpv3-d16 -mfloat-abi=softfp -mno-movt -Os -ffreestanding -fno-builtin
        -nostdlib -fno-stack-protector -fomit-frame-pointer -fno-tree-vectorize
+       -fno-slp-vectorize -mllvm -arm-load-store-opt=false
        -fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror
        -fpie -fvisibility=hidden)
 
@@ -46,8 +47,12 @@ PY
 )
 "$LD" --build-id=none --defsym=_ch_bss_end="$CODE_END" -T tools/native_camera/mlv2/mod_v2.ld "$OUT/cine_hud.o" -o "$OUT/cine_hud.elf"
 
-if "$OBJDUMP" -d "$OUT/cine_hud.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*div[a-z]*)>"; then
+if "$OBJDUMP" -d "$OUT/cine_hud.elf" | grep -qE "<(memcpy|memset|__aeabi_[a-z]*)>"; then
   echo "unexpected runtime helper in cine_hud.elf" >&2
+  exit 1
+fi
+if "$OBJDUMP" -d "$OUT/cine_hud.elf" | grep -qE '\b(vldr|vstr|vmov|vadd|vsub|vmul|vdiv|vpush|vpop|vld1|vst1|vadd\.|vmul\.)'; then
+  echo "unexpected VFP/NEON instruction in cine_hud.elf" >&2
   exit 1
 fi
 
@@ -56,7 +61,7 @@ fi
   --name "CineHUD" \
   --on ch_on \
   --off ch_off \
-  --bss 512 \
+  --bss 1024 \
   --submenu-bss-off 4 \
   --submenu-cfg ch_cfg \
   --submenu-item "Framelines:0:Off|16:9|9:16|Dual 16:9+9:16|2.39:1|4:3+1:1" \
