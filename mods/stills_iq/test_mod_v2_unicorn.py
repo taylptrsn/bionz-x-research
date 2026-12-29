@@ -136,6 +136,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
         mounts: list[str] = []
         logs = bytearray()
         clone_info: dict[str, int] = {}
+        clone_fail: list[bool] = [False]
         sleep_hook: list[object] = []
         fake_maps: list[bytes] = []
         fail_sd_open: list[bool] = [False]
@@ -182,6 +183,9 @@ class TestStillsIQUnicorn(unittest.TestCase):
                 else:
                     uc_.reg_write(UC_ARM_REG_R0, pgoff << 12)
             elif nr == 120:  # SYS_clone (CLONE_CHILD_CLEARTID)
+                if clone_fail[0]:
+                    uc_.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
+                    return
                 clone_info["flags"] = r0
                 clone_info["ctid"] = uc_.reg_read(UC_ARM_REG_R4)
                 clone_info["fn"] = uc_.reg_read(UC_ARM_REG_R5)
@@ -213,6 +217,85 @@ class TestStillsIQUnicorn(unittest.TestCase):
             return struct.unpack("<i", struct.pack("<I", uc.reg_read(UC_ARM_REG_R0) & 0xFFFFFFFF))[0]
 
         return uc, code, on_off, off_off, smnu[2], call, mounts, logs, clone_info, sleep_hook, fake_maps, fail_sd_open, log_size, log_trunc_flags
+
+    def _setup_ext(self, max_w2: int = 8000):
+        raw = MOD_PATH.read_bytes()
+        mod, code, on_off, off_off, smnu = _parse(raw)
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.mem_map(CODE_BASE, 0x10000)
+        uc.mem_map(STACK_TOP - 0x4000, 0x8000)
+        uc.mem_map(IDX_PAGE_PA, 0x1000)
+        uc.mem_map(BUF_PAGE_PA, 0x2000)
+        uc.mem_map(IMX_PAGE_PA, 0x1000)
+        uc.mem_map(YDET_PAGE_PA, 0x2000)
+        uc.mem_map(EB_PAGE_PA, 0x1000)
+        uc.mem_write(CODE_BASE, code)
+        uc.mem_write(CODE_BASE + len(code), bytes(mod.bss_size))
+        uc.mem_write(IDX_PAGE_PA + IDX_OFF, struct.pack("<I", 1))
+        uc.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", max_w2))
+        uc.mem_write(IMX_PAGE_PA + OFF_S1, S1_STOCK)
+        uc.mem_write(IMX_PAGE_PA + OFF_S2, S2_STOCK)
+        uc.mem_write(IMX_PAGE_PA + OFF_S3, S3_STOCK)
+        uc.mem_write(IMX_PAGE_PA + OFF_AD - 2, AD_STOCK_CTX)
+        uc.mem_write(YDET_PAGE_PA + YDET_IDX_OFF, struct.pack("<I", 0))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 50274))
+        uc.mem_write(EB_PAGE_PA + EB_SW_OFF, b"\x01\x00")
+        uc.mem_write(EB_PAGE_PA + EB_STEP_OFF, struct.pack("<I", 1))
+        anon_stack_base = 0x0E180000
+        uc.mem_map(anon_stack_base, 0x8000)
+        state = {"clone_fail": False, "maps": b"", "maps_read": False, "clone": {}, "sleep": None}
+
+        def on_intr(uc_: Uc, intno: int, _data: object) -> None:
+            if intno != 2:
+                return
+            nr = uc_.reg_read(UC_ARM_REG_R7)
+            r0 = uc_.reg_read(UC_ARM_REG_R0)
+            r1 = uc_.reg_read(UC_ARM_REG_R1)
+            r2 = uc_.reg_read(UC_ARM_REG_R2)
+            if nr == 5:
+                path = _read_cstr(uc_, r0)
+                if path == "/proc/self/maps":
+                    state["maps_read"] = False
+                    uc_.reg_write(UC_ARM_REG_R0, 7 if state["maps"] else -2)
+                else:
+                    uc_.reg_write(UC_ARM_REG_R0, 3)
+            elif nr == 3:
+                if r0 == 7 and state["maps"] and not state["maps_read"]:
+                    data = state["maps"][:r2]
+                    uc_.mem_write(r1, data)
+                    state["maps_read"] = True
+                    uc_.reg_write(UC_ARM_REG_R0, len(data))
+                else:
+                    uc_.reg_write(UC_ARM_REG_R0, 0)
+            elif nr == 192:
+                flags = uc_.reg_read(UC_ARM_REG_R3)
+                pgoff = uc_.reg_read(UC_ARM_REG_R5)
+                uc_.reg_write(UC_ARM_REG_R0, anon_stack_base if (flags & 0x20) else (pgoff << 12))
+            elif nr == 120:
+                if state["clone_fail"]:
+                    uc_.reg_write(UC_ARM_REG_R0, 0xFFFFFFFF)
+                else:
+                    state["clone"]["fn"] = uc_.reg_read(UC_ARM_REG_R5)
+                    state["clone"]["gen"] = uc_.reg_read(UC_ARM_REG_R6)
+                    uc_.reg_write(UC_ARM_REG_R0, 4242)
+            elif nr == 162:
+                if state["sleep"] is not None:
+                    state["sleep"](uc_)
+                uc_.reg_write(UC_ARM_REG_R0, 0)
+            elif nr == 4:
+                uc_.reg_write(UC_ARM_REG_R0, r2)
+            else:
+                uc_.reg_write(UC_ARM_REG_R0, 0)
+
+        uc.hook_add(UC_HOOK_INTR, on_intr)
+
+        def call(off: int) -> int:
+            uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+            uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+            uc.emu_start((CODE_BASE + off) | 1, STOP_ADDR)
+            return struct.unpack("<i", struct.pack("<I", uc.reg_read(UC_ARM_REG_R0) & 0xFFFFFFFF))[0]
+
+        return uc, code, on_off, off_off, smnu[2], call, state
 
     def test_auto_hcg_lcg_calibrated_and_clean_off_restore(self):
         uc, code, on_off, off_off, cfg_off, call, mounts, logs, clone_info, _, _, _, _, _ = self._setup(max_w2=80000)
@@ -504,6 +587,105 @@ class TestStillsIQUnicorn(unittest.TestCase):
         uc.mem_write(IMX_PAGE_PA + OFF_S2, bytes.fromhex("deadbeef0000"))
         self.assertEqual(call(on_off), -1)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), bytes.fromhex("deadbeef0000"))
+
+    def test_stock_opd_steps_up_and_clamps_plus6(self):
+        uc, code, on_off, off_off, _, call, st = self._setup_ext(max_w2=40000)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 0, bytes([1]))  # DualGain = Stock
+        uc.mem_write(bss + 4, bytes([3]))  # Auto-ETTR = On (OPD)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 5))
+        self.assertEqual(call(on_off), 0)
+        t = [0]
+        def on_sleep(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] >= 8:  # 3 ticks -> +6; ticks 4..8 must stay clamped at +6
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 6)
+        st["sleep"] = None
+        uc.mem_write(bss + 0x68, struct.pack("<I", 0))
+        self.assertEqual(call(off_off), 0)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 5)
+
+    def test_out_of_range_user_orig_eb_not_snapped(self):
+        uc, code, on_off, _, _, call, st = self._setup_ext(max_w2=40000)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 0, bytes([1]))  # DualGain = Stock
+        uc.mem_write(bss + 4, bytes([3]))  # Auto-ETTR = On (OPD)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 8))  # outside [-9, +6]
+        self.assertEqual(call(on_off), 0)
+        t = [0]
+        def on_sleep(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] >= 4:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        self.assertEqual(struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0], 8)
+
+    def test_ydet_05pct_threshold_boundary(self):
+        uc, code, on_off, _, _, call, st = self._setup_ext(max_w2=80000)
+        bss = CODE_BASE + len(code)
+        uc.mem_write(bss + 4, bytes([2]))  # Auto-ETTR = On (0.5% Sp)
+        # 0.4% (200 / 50000) must NOT trip
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 49800))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + YDET_CLIP_BIN * 4, struct.pack("<I", 200))
+        self.assertEqual(call(on_off), 0)
+        t = [0]
+        def on_sleep(uc_: Uc) -> None:
+            t[0] += 1
+            if t[0] == 2:
+                self.assertEqual(struct.unpack("<I", uc_.mem_read(bss + 0x5C, 4))[0], 0)
+                # Bump to 0.6% (300 / 50000) -> MUST trip
+                uc_.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 49700))
+                uc_.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + YDET_CLIP_BIN * 4, struct.pack("<I", 300))
+            if t[0] >= 4:
+                uc_.mem_write(bss + 8, struct.pack("<I", 0))
+        st["sleep"] = on_sleep
+        uc.reg_write(UC_ARM_REG_R0, st["clone"]["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(st["clone"]["fn"] | 1, STOP_ADDR)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x5C, 4))[0], 1)
+
+    def test_forced_dualgain_and_maps_shared_filter(self):
+        uc, code, on_off, _, cfg_off, call, st = self._setup_ext(max_w2=80000)
+        bss = CODE_BASE + len(code)
+        # Non-shared and non-/dev/stream mappings MUST be ignored
+        st["maps"] = (
+            b"10000000-10096000 rw-p 22ab2000 00:05 123 /dev/stream\n"
+            b"11000000-11096000 rw-s 22ab2000 00:05 124 /dev/other\n"
+        )
+        uc.mem_write(bss + 0, bytes([2]))  # Force HCG
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x40, 4))[0], 0)
+        uc.mem_write(bss + 0, bytes([3]))  # Force LCG
+        self.assertEqual(call(cfg_off), 0)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_LCG)
+        uc.mem_write(bss + 0, bytes([1]))  # Stock
+        self.assertEqual(call(cfg_off), 0)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
+
+    def test_siq_off_lock_timeout_and_clone_failure(self):
+        uc, code, on_off, off_off, _, call, st = self._setup_ext(max_w2=80000)
+        bss = CODE_BASE + len(code)
+        st["clone_fail"] = True
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x2C, 4))[0], 0)  # worker_running == 0
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x68, 4))[0], 0)  # worker_tid == 0
+        # Lock held during siq_off() -> must fail closed (-1) without touching IMX410!
+        uc.mem_write(bss + 0x50, struct.pack("<I", 1))
+        self.assertEqual(call(off_off), -1)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss + 0x20, 4))[0], 13)  # last_err == 13
 
     def test_fails_closed_on_foreign_imx_bytes(self):
         uc, _, on_off, _, _, call, _, _, clone_info, _, _, _, _, _ = self._setup(max_w2=40000)
