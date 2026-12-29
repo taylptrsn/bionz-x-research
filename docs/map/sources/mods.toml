@@ -64,6 +64,7 @@ records = [
   "E2600043",
   "E2600044",
   "E2600045",
+  "E2600046",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1277,3 +1278,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Fixed hands-free Sony ILCE-7C FW 2.03 PC Remote shutter capture (taylptrsn; ILCE-6400/other bodies untested): controlled A/B proved fresh SDIO_Connect sessions require (1) waiting for 0xD221==1 (LiveView ready), (2) explicit 2-byte <H pre-release (S2=1, S1=1) to guarantee a rising edge, and (3) a 2-attempt wake-retry pulse (first pulse wakes S1/S2 without setting 0xD215; subsequent pulses fire in ~2.2-2.5 s). Added PtpLinkSession._set_ctrl_u16(), wait_liveview_ready(), shoot_still(), and shoot_and_pull() in tools/research/prism_link.py (updating shoot CLI) and pre-release in tools/research/filmsim_auto_eval.py. Live-verified 3/3 back-to-back hands-free Silent .ARW captures (DSC03305..3307.ARW, 24.8 MB each, dt=6.72s/2.19s/2.24s, PA 0x044B641C==1, pid=162, plu0_errs=0, cmd_drops=0)."
 evidence = ["E2600045"]
+
+[[claim]]
+id = "C2600046"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Upgraded mods/stills_iq/StillsIQ.mod to v2 (taylptrsn; ILCE-7C FW 2.03 only; 3,876 B, code_bytes=3,384, bss=60, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 dbe2f0f2..., Unicorn 4/4 PASS) with a bare-metal SYS_clone 5 Hz (200 ms) background OPD watcher thread + 3-tick (600 ms) debounce and gain-compensated hysteresis (SIQ_LCG_TO_HCG_W2=16,000 after live sweep measured a 5.14x HCG/LCG OPD step 265,274/51,612). Live hands-free 0x9207 shutter sweep verified zero oscillation (sw_count=2: exact HCG->LCG across 2.5 s bright soak + 1.5 s deadband hold -> HCG -> OFF stock restore across PA 0x037b12b6/0x037b1d60/0x037b1e46, err=0). Hands-free 6000x4000 StillDetail SOOC JPEG A/B (DSC06377..79.JPG, Silent Shooting PA 0x044B641C==1, dt=1.74-1.78 s) proved strictly monotonic softening across Stock / Natural 75% / Soft 50%: size 6.578->6.491->6.433 MB, lap_var 21.881->20.614 (-5.8%)->19.939 (-8.9%), overshoot_p95 12.598->12.136 (-3.7%)->12.000 (-4.7%), flat_y_p20 1.576->1.554->1.528."
+evidence = ["E2600046"]

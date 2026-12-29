@@ -47,7 +47,7 @@ fi
   --name "StillsIQ" \
   --on siq_on \
   --off siq_off \
-  --bss 36 \
+  --bss 60 \
   --submenu-bss-off 0 \
   --submenu-cfg siq_cfg_changed \
   --submenu-item 'DualGain:0:Auto (OPD)|Stock|Force HCG|Force LCG' \

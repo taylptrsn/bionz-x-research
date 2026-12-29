@@ -5964,7 +5964,8 @@
         "C2600042",
         "C2600043",
         "C2600044",
-        "C2600045"
+        "C2600045",
+        "C2600046"
       ],
       "inactive_claims": [
         "C18",
@@ -38212,6 +38213,15 @@
         "kind": "claim",
         "id": "C2600045",
         "file": "2600045-a7c-handsfree-pc-remote-shutter-fix.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600046": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600046",
+        "file": "2600046-a7c-stillsiq-v2-5hz-watcher-and-stilldetail-jpeg-ab.md",
         "status": "verified-physical"
       }
     ],
@@ -70839,6 +70849,9 @@
       "mods"
     ],
     "2600045-a7c-handsfree-pc-remote-shutter-fix.md": [
+      "mods"
+    ],
+    "2600046-a7c-stillsiq-v2-5hz-watcher-and-stilldetail-jpeg-ab.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

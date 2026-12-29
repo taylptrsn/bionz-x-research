@@ -17,6 +17,9 @@ from unicorn.arm_const import (
     UC_ARM_REG_R0,
     UC_ARM_REG_R1,
     UC_ARM_REG_R2,
+    UC_ARM_REG_R3,
+    UC_ARM_REG_R5,
+    UC_ARM_REG_R6,
     UC_ARM_REG_R7,
     UC_ARM_REG_SP,
 )
@@ -79,7 +82,7 @@ class TestStillsIQFormat(unittest.TestCase):
         self.assertEqual(mod.name, "StillsIQ")
         self.assertEqual(mod.flags, SMOD_V2_FLAG_SUBMENU)
         self.assertEqual(mod.flags & 4, 0)
-        self.assertEqual(mod.bss_size, 36)
+        self.assertEqual(mod.bss_size, 60)
         self.assertEqual(smnu[0], 3)
         self.assertEqual(smnu[1], 0)
         self.assertTrue(on_off & 1)
@@ -111,6 +114,10 @@ class TestStillsIQUnicorn(unittest.TestCase):
 
         mounts: list[str] = []
         logs = bytearray()
+        clone_info: dict[str, int] = {}
+        sleep_hook: list[object] = []
+        anon_stack_base = 0x0E180000
+        uc.mem_map(anon_stack_base, 0x8000)
 
         def on_intr(uc_: Uc, intno: int, _data: object) -> None:
             if intno != 2:
@@ -122,11 +129,21 @@ class TestStillsIQUnicorn(unittest.TestCase):
             if nr == 5:
                 uc_.reg_write(UC_ARM_REG_R0, 3)
             elif nr == 192:
-                off_pg = uc_.reg_read(UC_ARM_REG_R1)
-                # mmap2 arg6 is in r5
-                from unicorn.arm_const import UC_ARM_REG_R5
+                flags = uc_.reg_read(UC_ARM_REG_R3)
                 pgoff = uc_.reg_read(UC_ARM_REG_R5)
-                uc_.reg_write(UC_ARM_REG_R0, pgoff << 12)
+                if flags & 0x20:  # MAP_ANONYMOUS (worker stack)
+                    uc_.reg_write(UC_ARM_REG_R0, anon_stack_base)
+                else:
+                    uc_.reg_write(UC_ARM_REG_R0, pgoff << 12)
+            elif nr == 120:  # SYS_clone
+                clone_info["fn"] = uc_.reg_read(UC_ARM_REG_R5)
+                clone_info["gen"] = uc_.reg_read(UC_ARM_REG_R6)
+                uc_.reg_write(UC_ARM_REG_R0, 4242)
+            elif nr == 162:  # SYS_nanosleep
+                if sleep_hook:
+                    cb = sleep_hook[0]
+                    cb(uc_)
+                uc_.reg_write(UC_ARM_REG_R0, 0)
             elif nr == 4:
                 logs.extend(uc_.mem_read(r1, r2))
                 uc_.reg_write(UC_ARM_REG_R0, r2)
@@ -147,12 +164,13 @@ class TestStillsIQUnicorn(unittest.TestCase):
             uc.emu_start((CODE_BASE + off) | 1, STOP_ADDR)
             return struct.unpack("<i", struct.pack("<I", uc.reg_read(UC_ARM_REG_R0) & 0xFFFFFFFF))[0]
 
-        return uc, code, on_off, off_off, smnu[2], call, mounts, logs
+        return uc, code, on_off, off_off, smnu[2], call, mounts, logs, clone_info, sleep_hook
 
     def test_auto_hcg_lcg_calibrated_and_clean_off_restore(self):
-        uc, code, on_off, off_off, cfg_off, call, mounts, logs = self._setup(max_w2=40000)
+        uc, code, on_off, off_off, cfg_off, call, mounts, logs, clone_info, _ = self._setup(max_w2=40000)
         # ON with defaults: Auto OPD (max=40000 < 58352 -> HCG), Still Detail=Stock
         self.assertEqual(call(on_off), 0)
+        self.assertIn("fn", clone_info)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_HCG)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_HCG)
@@ -177,10 +195,51 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertEqual(mounts, [])
         self.assertIn("siq_off", logs.decode("ascii"))
 
+    def test_worker_5hz_debounce_and_hysteresis(self):
+        uc, code, on_off, off_off, _, call, _, logs, clone_info, sleep_hook = self._setup(max_w2=40000)
+        bss_base = CODE_BASE + len(code)
+        self.assertEqual(call(on_off), 0)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_HCG)
+
+        # Script 10 ticks: 1 bright glint -> deadband reset -> 3 bright ticks (switches to LCG!)
+        # -> 3 ticks at 51,612 (5.14x LCG gain drop: MUST HOLD LCG, zero oscillation!) -> stop
+        seq = [150000, 80000, 150000, 150000, 150000, 51612, 51612, 51612, 51612, None]
+        seen_s1: list[bytes] = []
+        tick = [0]
+
+        def on_sleep(uc_: Uc) -> None:
+            i = tick[0]
+            tick[0] += 1
+            if i > 0:
+                seen_s1.append(bytes(uc_.mem_read(IMX_PAGE_PA + OFF_S1, 6)))
+            if i >= len(seq) or seq[i] is None:
+                uc_.mem_write(bss_base + 4, struct.pack("<I", 0))  # enabled = 0
+                return
+            uc_.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", seq[i]))
+
+        sleep_hook.append(on_sleep)
+        uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(clone_info["fn"] | 1, STOP_ADDR)
+
+        # After ticks 0..3 (glint, deadband reset, bright #1, #2): still HCG!
+        # After tick 4 (bright #3) and ticks 5..8 (51,612 LCG gain drop): stays LCG with zero oscillation!
+        self.assertEqual(seen_s1[:4], [S1_HCG, S1_HCG, S1_HCG, S1_HCG])
+        self.assertEqual(seen_s1[4:9], [S1_LCG] * 5)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x28, 4))[0], 0)  # worker_running == 0
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x38, 4))[0], 1)  # sw_count == 1
+        self.assertEqual(logs.decode("ascii").count("siq_sw"), 1)
+
+        sleep_hook.clear()
+        self.assertEqual(call(off_off), 0)
+        self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
+
     def test_fails_closed_on_foreign_imx_bytes(self):
-        uc, _, on_off, _, _, call, _, _ = self._setup(max_w2=40000)
+        uc, _, on_off, _, _, call, _, _, clone_info, _ = self._setup(max_w2=40000)
         uc.mem_write(IMX_PAGE_PA + OFF_S2, bytes.fromhex("deadbeef0000"))
         self.assertEqual(call(on_off), -1)
+        self.assertNotIn("fn", clone_info)  # must NOT spawn worker on fail-closed
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), bytes.fromhex("deadbeef0000"))
 

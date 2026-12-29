@@ -11,7 +11,7 @@ Fail-closed `SMOD v2` (`SMNU`, no `RLC1`, `ALIGN(8)`, `AUTO_ON=0`, zero embedded
 
 | # | Item | Options | Target / Calibration |
 | :-: | :--- | :--- | :--- |
-| **0** | `DualGain` | `Auto (OPD)` \| `Stock` \| `Force HCG` \| `Force LCG` | `PA 0x037b12b6`, `0x037b1d60`, `0x037b1e46` (pixel-verified `E2600037`; hysteresis `< 58,352` HCG, `> 116,704` LCG) |
+| **0** | `DualGain` | `Auto (OPD)` \| `Stock` \| `Force HCG` \| `Force LCG` | `PA 0x037b12b6`, `0x037b1d60`, `0x037b1e46` (pixel-verified `E2600037`; live 5 Hz OPD watcher with 3-tick `600 ms` debounce + gain-compensated hysteresis: `> 116,704` → LCG, `< 16,000` from LCG / `< 58,352` from Stock → HCG) |
 | **1** | `ETTR Margin` | `-0.5 EV` \| `-1.0 EV` \| `0.0 EV` | `9×11` linear AE OPD ring (`PA 0x0447cb38` + `0x04494e04`/`0x04495668`), VD-atomic double-read, `√2 = 1.4140625×`. **Physically calibrated `w2 @ raw_p999=1.0 = 233,408 ± 1.5%`** (`E2600044`). |
 | **2** | `Still Detail` | `Stock` \| `Natural 75%` \| `Soft 50%` \| `Subtle 87.5%` | `MS_BIND` `/usr/sabin/dcv_psf_table_still.bin` (`57,848 B`, `IMX157`, `5×4`, `11×7`, stride `1600`, stock FNV `0x550a9864`, `E2600042`). |
 
@@ -21,9 +21,9 @@ Diagnostics log: `/tmp_bt/mods/stills_iq.log`.
 
 ## Artifact
 
-- File: `mods/stills_iq/StillsIQ.mod` (`3,116 B`, `code_bytes=2,624`, `bss=36`, `flags=0x20`)
+- File: `mods/stills_iq/StillsIQ.mod` (`3,876 B`, `code_bytes=3,384`, `bss=60`, `flags=0x20`)
 - SD filename: `STILLSIQ.MOD`
-- SHA-256: `1f8795a0b8da782f196ea6138f9f25df598b7e0a2a0a380bb91b383e551b3974`
+- SHA-256: `dbe2f0f29305db12085742be4856d220f0e7ec5647213cb4239e39c553f04d1f`
 
 ## Build & Offline Verification
 
