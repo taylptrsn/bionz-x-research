@@ -47,13 +47,15 @@ fi
   --name "StillsIQ" \
   --on siq_on \
   --off siq_off \
-  --bss 80 \
+  --excl-group 2 \
+  --bss 104 \
   --submenu-bss-off 0 \
   --submenu-cfg siq_cfg_changed \
   --submenu-item 'DualGain:0:Auto (OPD)|Stock|Force HCG|Force LCG' \
   --submenu-item 'ETTR Margin:0:-0.5 EV|-1.0 EV|0.0 EV' \
   --submenu-item 'Still Detail:0:Stock|Natural 75%|Soft 50%|Subtle 87.5%' \
   --submenu-item 'ETTR HUD:0:On|Off' \
+  --submenu-item 'Auto-ETTR:0:Off (HUD)|On (0.2% Sp)|On (0.5% Sp)|On (OPD)' \
   --out "$OUT/StillsIQ.mod"
 
 cp "$OUT/StillsIQ.mod" "$DIR/StillsIQ.mod"

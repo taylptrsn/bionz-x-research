@@ -41,6 +41,17 @@ BUF1_OFF = 0x1668
 IMX_PAGE_PA = 0x037B1000
 OFF_S1, OFF_S2, OFF_S3, OFF_AD = 0x2B6, 0xD60, 0xE46, 0xE4E
 
+YDET_PAGE_PA = 0x044B9000
+YDET_B0_OFF = 0x0F40
+YDET_STRIDE = 0x0148
+YDET_IDX_OFF = 0x11D0
+YDET_CLIP_BIN = 31
+
+EB_PAGE_PA = 0x044B6000
+EB_SW_OFF = 0x035F
+EB_VAL_OFF = 0x0360
+EB_STEP_OFF = 0x0364
+
 S1_STOCK = bytes.fromhex("b37884f81834")
 S2_STOCK = bytes.fromhex("b379d4f88402")
 S3_STOCK = bytes.fromhex("b279002362f3")
@@ -80,11 +91,12 @@ class TestStillsIQFormat(unittest.TestCase):
         mod, _, on_off, off_off, smnu = _parse(raw)
         self.assertEqual(mod.version, 2)
         self.assertEqual(mod.name, "StillsIQ")
-        self.assertEqual(mod.flags, SMOD_V2_FLAG_SUBMENU)
+        self.assertEqual(mod.flags, SMOD_V2_FLAG_SUBMENU | 0x80)  # SMNU | EXCL_GROUP
         self.assertEqual(mod.flags & 4, 0)
-        self.assertEqual(mod.bss_size, 80)
-        self.assertEqual(smnu[0], 4)
+        self.assertEqual(mod.bss_size, 104)
+        self.assertEqual(smnu[0], 5)
         self.assertEqual(smnu[1], 0)
+        self.assertEqual(mod.excl_group, 2)
         self.assertTrue(on_off & 1)
         self.assertTrue(off_off & 1)
         if README_PATH.exists():
@@ -103,6 +115,8 @@ class TestStillsIQUnicorn(unittest.TestCase):
         uc.mem_map(IDX_PAGE_PA, 0x1000)
         uc.mem_map(BUF_PAGE_PA, 0x2000)
         uc.mem_map(IMX_PAGE_PA, 0x1000)
+        uc.mem_map(YDET_PAGE_PA, 0x2000)
+        uc.mem_map(EB_PAGE_PA, 0x1000)
         uc.mem_write(CODE_BASE, code)
         uc.mem_write(CODE_BASE + len(code), bytes(mod.bss_size))
         uc.mem_write(IDX_PAGE_PA + IDX_OFF, struct.pack("<I", 1))
@@ -111,6 +125,12 @@ class TestStillsIQUnicorn(unittest.TestCase):
         uc.mem_write(IMX_PAGE_PA + OFF_S2, S2_STOCK)
         uc.mem_write(IMX_PAGE_PA + OFF_S3, S3_STOCK)
         uc.mem_write(IMX_PAGE_PA + OFF_AD - 2, AD_STOCK_CTX)
+        # Default Ydet: write idx=0 -> completed read bank=1 (50,274 px in bin 10, 0 clip)
+        uc.mem_write(YDET_PAGE_PA + YDET_IDX_OFF, struct.pack("<I", 0))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 50274))
+        # Default LiroSeq ExposureBias: SW=1, sc_ExposureBias=0, Step=1 (1/3 EV)
+        uc.mem_write(EB_PAGE_PA + EB_SW_OFF, b"\x01\x00")
+        uc.mem_write(EB_PAGE_PA + EB_STEP_OFF, struct.pack("<I", 1))
 
         mounts: list[str] = []
         logs = bytearray()
@@ -238,7 +258,7 @@ class TestStillsIQUnicorn(unittest.TestCase):
             if i > 0:
                 seen_s1.append(bytes(uc_.mem_read(IMX_PAGE_PA + OFF_S1, 6)))
             if i >= len(seq) or seq[i] is None:
-                uc_.mem_write(bss_base + 4, struct.pack("<I", 0))  # enabled = 0
+                uc_.mem_write(bss_base + 8, struct.pack("<I", 0))  # enabled = 0
                 return
             uc_.mem_write(BUF_PAGE_PA + BUF1_OFF + 8, struct.pack("<I", seq[i]))
 
@@ -252,8 +272,8 @@ class TestStillsIQUnicorn(unittest.TestCase):
         # After tick 4 (bright #3) and ticks 5..8 (51,612 LCG gain drop): stays LCG with zero oscillation!
         self.assertEqual(seen_s1[:4], [S1_HCG, S1_HCG, S1_HCG, S1_HCG])
         self.assertEqual(seen_s1[4:9], [S1_LCG] * 5)
-        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x28, 4))[0], 0)  # worker_running == 0
-        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x38, 4))[0], 1)  # sw_count == 1
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x2C, 4))[0], 0)  # worker_running == 0
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x3C, 4))[0], 1)  # sw_count == 1
         self.assertEqual(logs.decode("ascii").count("siq_sw"), 1)
 
         sleep_hook.clear()
@@ -305,8 +325,8 @@ class TestStillsIQUnicorn(unittest.TestCase):
         fail_sd_open[0] = True
         self.assertEqual(call(on_off), -1)
         self.assertNotIn("fn", clone_info)  # worker not spawned on failed enable
-        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 4, 4))[0], 0)  # enabled == 0
-        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 8, 4))[0], 0)  # cur_dg == STOCK
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 8, 4))[0], 0)  # enabled == 0
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x0C, 4))[0], 0)  # cur_dg == STOCK
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S2, 6)), S2_STOCK)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S3, 6)), S3_STOCK)
@@ -316,8 +336,8 @@ class TestStillsIQUnicorn(unittest.TestCase):
         bss_base = CODE_BASE + len(code)
         # Pretend Still Detail = Natural 75% is already bound (sd_mounted=1, cur_sd=1)
         uc.mem_write(bss_base + 2, bytes([1]))  # cfg_detail = 1
-        uc.mem_write(bss_base + 0x0C, struct.pack("<I", 1))  # sd_mounted = 1
-        uc.mem_write(bss_base + 0x48, struct.pack("<I", 1))  # cur_sd = 1
+        uc.mem_write(bss_base + 0x10, struct.pack("<I", 1))  # sd_mounted = 1
+        uc.mem_write(bss_base + 0x4C, struct.pack("<I", 1))  # cur_sd = 1
         self.assertEqual(call(on_off), 0)
         # Must NOT have unmounted/re-mounted Still Detail!
         self.assertEqual(mounts, [])
@@ -335,10 +355,46 @@ class TestStillsIQUnicorn(unittest.TestCase):
         self.assertTrue(any(f & 0x200 for f in log_trunc_flags))
 
         # If state_lock is already held, siq_on() fails closed (-1) without touching IMX410
-        uc.mem_write(bss_base + 0x4C, struct.pack("<I", 1))
+        uc.mem_write(bss_base + 0x50, struct.pack("<I", 1))
         uc.mem_write(IMX_PAGE_PA + OFF_S1, S1_STOCK)
         self.assertEqual(call(on_off), -1)
         self.assertEqual(bytes(uc.mem_read(IMX_PAGE_PA + OFF_S1, 6)), S1_STOCK)
+
+    def test_ydet_specular_override_pulls_ec_down_and_restores(self):
+        uc, code, on_off, off_off, _, call, _, logs, clone_info, sleep_hook, _, _, _, _ = self._setup(max_w2=80000)
+        bss_base = CODE_BASE + len(code)
+        # Enable Auto-ETTR = On (0.2% Sp) (cfg_ettr = 1 at +0x04)
+        uc.mem_write(bss_base + 4, bytes([1]))
+        # Set low block OPD (80,000 -> positive headroom > +1.5 EV), BUT inject 1.0% clipped Ydet bin 31!
+        uc.mem_write(YDET_PAGE_PA + YDET_IDX_OFF, struct.pack("<I", 0))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + 10 * 4, struct.pack("<I", 49500))
+        uc.mem_write(YDET_PAGE_PA + YDET_B0_OFF + YDET_STRIDE + YDET_CLIP_BIN * 4, struct.pack("<I", 500))
+        # Pre-mod sc_ExposureBias = +1 (+0.3 EV)
+        uc.mem_write(EB_PAGE_PA + EB_VAL_OFF, struct.pack("<b", 1))
+
+        self.assertEqual(call(on_off), 0)
+        tick = [0]
+        def on_sleep(uc_: Uc) -> None:
+            tick[0] += 1
+            if tick[0] >= 5:  # 2 ticks -> step -1, 4 ticks -> step -2
+                uc_.mem_write(bss_base + 8, struct.pack("<I", 0))
+        sleep_hook.append(on_sleep)
+        uc.reg_write(UC_ARM_REG_R0, clone_info["gen"])
+        uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+        uc.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
+        uc.emu_start(clone_info["fn"] | 1, STOP_ADDR)
+
+        # Specular guard overrode positive OPD headroom and stepped EC down from +1 -> -1
+        eb_after = struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0]
+        self.assertEqual(eb_after, -1)
+        self.assertEqual(struct.unpack("<I", uc.mem_read(bss_base + 0x5C, 4))[0], 1)  # sp_trip == 1
+        self.assertIn("siq_ec ", logs.decode("ascii"))
+
+        # OFF restores user's exact pre-mod sc_ExposureBias (+1)
+        sleep_hook.clear()
+        self.assertEqual(call(off_off), 0)
+        eb_restored = struct.unpack("<b", uc.mem_read(EB_PAGE_PA + EB_VAL_OFF, 1))[0]
+        self.assertEqual(eb_restored, 1)
 
     def test_fails_closed_on_foreign_imx_bytes(self):
         uc, _, on_off, _, _, call, _, _, clone_info, _, _, _, _, _ = self._setup(max_w2=40000)
