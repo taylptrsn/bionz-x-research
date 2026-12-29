@@ -5967,7 +5967,8 @@
         "C2600045",
         "C2600046",
         "C2600047",
-        "C2600048"
+        "C2600048",
+        "C2600049"
       ],
       "inactive_claims": [
         "C18",
@@ -38242,6 +38243,15 @@
         "kind": "claim",
         "id": "C2600048",
         "file": "2600048-a7c-stillsiq-v22-live-ettr-hud-pill.md",
+        "status": "verified-physical"
+      }
+    ],
+    "E2600049": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600049",
+        "file": "2600049-a7c-stillsiq-v23-hardening.md",
         "status": "verified-physical"
       }
     ],
@@ -70878,6 +70888,9 @@
       "mods"
     ],
     "2600048-a7c-stillsiq-v22-live-ettr-hud-pill.md": [
+      "mods"
+    ],
+    "2600049-a7c-stillsiq-v23-hardening.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

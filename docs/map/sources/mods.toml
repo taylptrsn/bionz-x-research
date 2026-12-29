@@ -67,6 +67,7 @@ records = [
   "E2600046",
   "E2600047",
   "E2600048",
+  "E2600049",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1301,3 +1302,10 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Added live 5 Hz on-screen ETTR + Gain HUD pill (Option 1A, submenu item 3 ETTR HUD: On|Off) to mods/stills_iq/StillsIQ.mod v2.2 (taylptrsn; ILCE-7C FW 2.03 only; 5,492 B, code_bytes=4,864, bss=76, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 7773c855..., Unicorn 5/5 PASS). Draws compact color-coded RGBA4444 pill (+X.Y HCG/LCG/STK or CLIP) strictly inside (472, 10, 156, 26) on /dev/stream 0x22AB2000/0x22B48000 with 5 s /proc/self/maps rescan. Live shot --buf pixel diff verified 0->4,056 opaque px (changed_in=4,056, changed_out=0, bbox=[472,10,627,35]) -> 0 on ETTR HUD=Off -> 0 on StillsIQ OFF (pid=162, plu0_errs=0, cmd_drops=0, err=0)."
 evidence = ["E2600048"]
+
+[[claim]]
+id = "C2600049"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Hardened mods/stills_iq/StillsIQ.mod to v2.3 (taylptrsn; ILCE-7C FW 2.03 only; 6,052 B, code_bytes=5,424, bss=80, flags=0x20 SMNU, no RLC1, ALIGN(8), AUTO_ON=0, sha256 d79156fc..., Unicorn 6/6 PASS): (1) atomic osd_a/osd_b publish in siq_probe_osd_maps(); (2) dmb barriers and tear-exhaustion error return in siq_read_opd_mapped(); (3) bounded atomic state_lock serializing UI and 5 Hz worker; (4) exit-wait in siq_start_worker() fixing quick OFF->ON re-enable race; (5) IMX410 stock rollback on partial siq_on() failure (verified via Unicorn -ENOSPC test) and checked umount2() return; (6) removed unused Readout14b defines and stale header comments. Live ILCE-7C FW 2.03 verification confirmed quick OFF->ON (50 ms gap) restarts worker cleanly (4,056 px at +0.5/+0.8 s, 0 px on OFF) with byte-exact IMX410 stock restore (pid=162, plu0_errs=0, cmd_drops=0, err=0)."
+evidence = ["E2600049"]

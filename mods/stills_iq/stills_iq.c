@@ -5,23 +5,27 @@
  * Target: Sony ILCE-7C FW 2.03 only (untested on ILCE-6400 / other bodies).
  * SD filename: STILLSIQ.MOD (AUTO_ON=0, ALIGN(8)).
  *
- * Combines three verified camera-side controls in one module with:
+ * Combines four verified camera-side controls in one module with:
  *   - Single 4 KiB /dev/mem mmap of PA 0x037b1000 covering the 3 IMX410 Mconv sites
  *   - Single dsb sy barrier per state transition
- *   - One clean OFF restore (all 3 Thumb-2 sites + Still Detail MNT_DETACH)
+ *   - Atomic spinlock serializing UI (siq_cfg_changed/siq_off) and 5 Hz worker
+ *   - One clean OFF restore (all 3 Thumb-2 sites + Still Detail MNT_DETACH + HUD clear)
  *
- * Submenu (SMNU, 3 items, live-reconfigurable):
+ * Submenu (SMNU, 4 items, live-reconfigurable):
  *   0. DualGain     : Auto (OPD) | Stock | Force HCG | Force LCG
  *      Sites: PA 0x037b12b6 (b3 78), 0x037b1d60 (b3 79), 0x037b1e46 (b2 79)
  *   1. ETTR Margin  : -0.5 EV | -1.0 EV | 0.0 EV
  *      Uses 9x11 linear AE OPD ring (PA 0x0447cb38 + 0x04494e04/0x04495668)
- *      with VD-atomic idx double-read and sqrt(2) = 1.4140625x (<0.0002 EV err).
+ *      with VD-atomic idx double-read (dmb + tear check) and sqrt(2) = 1.4140625x.
  *      Physically calibrated against ILCE-7C hard-clipped ARW2 (E2600047,
  *      DSC01496.ARW 55.80% clipped): w1_max=65,520, w2_max=462,735 (w2/w1=9.416),
  *      HCG < 115,684 (from Stock), return < 32,000 (from LCG), LCG > 231,368.
  *   2. Still Detail : Stock | Natural 75% | Soft 50% | Subtle 87.5%
  *      Zero-blob MS_BIND on /usr/sabin/dcv_psf_table_still.bin
  *      (verified E2600042: 57,848 B, IMX157, z=5x4, k=11x7, st=1600, FNV 0x550a9864).
+ *   3. ETTR HUD     : On | Off
+ *      Live 5 Hz top-right RGBA4444 OSD pill (472, 10, 156, 26) on /dev/stream
+ *      0x22AB2000/0x22B48000 (Stock-referenced ETTR headroom + active gain tag).
  *
  * Readout (ADnum PA 0x037b1e4e) intentionally pruned from StillsIQ after Silent
  * cRAW A/B (E2600044: DSC04242/43/44) showed identical mod-4 LSB distribution
@@ -56,12 +60,11 @@
 #define SIQ_CEIL_M10_EV     231368u     /* 462735 * 2^(-1.0) */
 #define SIQ_CEIL_00_EV      462735u     /* true 9x11 w2 hard-clip ceiling */
 
-/* ---- Single 4 KiB page PA 0x037b1000: DualGain + Readout14b ---- */
+/* ---- Single 4 KiB page PA 0x037b1000: DualGain ---- */
 #define SIQ_IMX_PAGE_PA     0x037b1000u
 #define SIQ_OFF_S1          0x2b6u      /* SetReadZ Mconv */
 #define SIQ_OFF_S2          0xd60u      /* SetRead  Mconv */
 #define SIQ_OFF_S3          0xe46u      /* SetRead  bit-3 */
-#define SIQ_OFF_AD          0xe4eu      /* SetRead  ADnum (bits [7:5]) */
 
 #define SIQ_S1_STOCK        0x78b3u
 #define SIQ_S1_CTX1         0xf884u
@@ -80,12 +83,6 @@
 #define SIQ_S3_CTX2         0xf362u
 #define SIQ_S3_HCG          0x2201u
 #define SIQ_S3_LCG          0x2200u
-
-#define SIQ_AD_STOCK        0x7ab2u     /* b2 7a: ldrb r2, [r6, #0xa] */
-#define SIQ_AD_PRE_CTX      0x03c3u     /* c3 03 */
-#define SIQ_AD_POST_CTX     0xf36fu     /* 6f f3 */
-#define SIQ_AD_1H2H         0x2202u     /* 02 22: movs r2, #2 */
-#define SIQ_AD_1H1H         0x2201u     /* 01 22: movs r2, #1 */
 
 /* ---- Still Detail MS_BIND table (physically verified E2600042) ---- */
 #define SIQ_SD_SRC_PATH     "/tmp_bt/mods/stills_iq/dcv_psf_table_still.bin"
@@ -106,10 +103,6 @@
 #define SIQ_CFG_DG_STOCK    1u
 #define SIQ_CFG_DG_HCG      2u
 #define SIQ_CFG_DG_LCG      3u
-
-#define SIQ_CFG_RO_STOCK    0u
-#define SIQ_CFG_RO_1H2H     1u
-#define SIQ_CFG_RO_1H1H     2u
 
 #define SIQ_CFG_SD_STOCK    0u
 #define SIQ_CFG_SD_NAT75    1u
@@ -142,7 +135,6 @@
 #define SIQ_STOP_MAX_POLLS  30u         /* up to 600 ms graceful join */
 
 #define SIQ_O_RDONLY        0
-#define SIQ_O_RDONLY_SYNC   (0 | 04010000)
 #define SIQ_O_RDWR_SYNC     (02 | 04010000)
 #define SIQ_O_WRONLY_CR     (1 | 0x40 | 0x200)
 #define SIQ_O_LOG           (1 | 0x40 | 0x400)
@@ -191,9 +183,10 @@ struct stills_iq_state {
     uint32_t osd_b;         /* +0x40 */
     uint32_t hud_drawn;     /* +0x44 */
     uint32_t hud_scan_ticks;/* +0x48 */
+    uint32_t state_lock;    /* +0x4c: atomic lock serializing UI & worker */
 };
 
-_Static_assert(sizeof(struct stills_iq_state) == 76u, "state size must match --bss 76");
+_Static_assert(sizeof(struct stills_iq_state) == 80u, "state size must match --bss 80");
 
 extern uint8_t __smod_bss[] __attribute__((visibility("hidden")));
 #define SIQ_ST ((volatile struct stills_iq_state *)__smod_bss)
@@ -317,13 +310,25 @@ static void siq_sleep_ms(uint32_t ms) {
     (void)siq_sc3(SIQ_SYS_NANOSLEEP, (long)(uintptr_t)&ts, 0, 0);
 }
 
-static uint32_t siq_read_opd_mapped(volatile uint8_t *m_idx, volatile uint8_t *m_buf) {
+static int siq_lock(volatile struct stills_iq_state *st) {
+    for (uint32_t i = 0u; i < 200u; i++) {
+        if (__sync_lock_test_and_set(&st->state_lock, 1u) == 0u) return 1;
+        siq_sleep_ms(1u);
+    }
+    return 0;
+}
+
+static void siq_unlock(volatile struct stills_iq_state *st) {
+    __sync_lock_release(&st->state_lock);
+}
+
+static int siq_read_opd_mapped(volatile uint8_t *m_idx, volatile uint8_t *m_buf, uint32_t *out_max) {
     volatile uint32_t *idx_p = (volatile uint32_t *)(m_idx + SIQ_IDX_OFF);
-    uint32_t max_w2 = 0u;
     for (uint32_t attempt = 0u; attempt < 3u; attempt++) {
         uint32_t idx = *idx_p & 1u;
+        __asm__ volatile("dmb" ::: "memory");
         volatile uint8_t *base = m_buf + (idx ? SIQ_BUF1_OFF : SIQ_BUF0_OFF);
-        max_w2 = 0u;
+        uint32_t max_w2 = 0u;
         for (uint32_t r = 0u; r < SIQ_OPD_ROWS; r++) {
             volatile uint8_t *row = base + r * SIQ_ROW_STRIDE;
             for (uint32_t c = 0u; c < SIQ_OPD_COLS; c++) {
@@ -331,9 +336,13 @@ static uint32_t siq_read_opd_mapped(volatile uint8_t *m_idx, volatile uint8_t *m
                 if (w2 > max_w2) max_w2 = w2;
             }
         }
-        if ((*idx_p & 1u) == idx) break;
+        __asm__ volatile("dmb" ::: "memory");
+        if ((*idx_p & 1u) == idx) {
+            *out_max = max_w2;
+            return 0;
+        }
     }
-    return max_w2;
+    return -1;
 }
 
 static int siq_read_opd(long fd, uint32_t *out_max) {
@@ -344,12 +353,12 @@ static int siq_read_opd(long fd, uint32_t *out_max) {
         (void)siq_sc3(SIQ_SYS_MUNMAP, m_idx, 4096, 0);
         return 2;
     }
-    uint32_t max_w2 = siq_read_opd_mapped((volatile uint8_t *)(uintptr_t)m_idx,
-                                          (volatile uint8_t *)(uintptr_t)m_buf);
+    int rerr = siq_read_opd_mapped((volatile uint8_t *)(uintptr_t)m_idx,
+                                   (volatile uint8_t *)(uintptr_t)m_buf,
+                                   out_max);
     (void)siq_sc3(SIQ_SYS_MUNMAP, m_buf, SIQ_BUF_MAP_LEN, 0);
     (void)siq_sc3(SIQ_SYS_MUNMAP, m_idx, 4096, 0);
-    *out_max = max_w2;
-    return 0;
+    return (rerr == 0) ? 0 : 6;
 }
 
 static uint32_t siq_choose_dg(uint8_t cfg_dg, uint32_t cur_dg, uint32_t max_w2) {
@@ -475,7 +484,8 @@ static int siq_sd_detach(volatile struct stills_iq_state *st) {
 
 static int siq_sd_apply(volatile struct stills_iq_state *st, uint8_t cfg_sd) {
     if (st->sd_mounted) {
-        (void)siq_sd_detach(st);
+        int um_rc = siq_sd_detach(st);
+        if (um_rc != 0) return um_rc;
     }
     if (cfg_sd == SIQ_CFG_SD_STOCK) {
         st->last_sd_rc = 0u;
@@ -573,43 +583,46 @@ static uint32_t siq_parse_hex(const char *s, int *consumed) {
 }
 
 static void siq_probe_osd_maps(volatile struct stills_iq_state *st) {
-    st->osd_a = 0u;
-    st->osd_b = 0u;
+    uint32_t new_a = 0u;
+    uint32_t new_b = 0u;
     long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)"/proc/self/maps", SIQ_O_RDONLY, 0);
-    if (fd < 0) return;
-
-    char rbuf[512];
-    char line[192];
-    int llen = 0;
-    for (;;) {
-        long r = siq_sc3(SIQ_SYS_READ, fd, (long)(uintptr_t)rbuf, (long)sizeof(rbuf));
-        if (r <= 0) break;
-        for (long i = 0; i < r; i++) {
-            char ch = rbuf[i];
-            if (ch != '\n') {
-                if (llen < (int)sizeof(line) - 1) line[llen++] = ch;
-                continue;
+    if (fd >= 0) {
+        char rbuf[512];
+        char line[192];
+        int llen = 0;
+        for (;;) {
+            long r = siq_sc3(SIQ_SYS_READ, fd, (long)(uintptr_t)rbuf, (long)sizeof(rbuf));
+            if (r <= 0) break;
+            for (long i = 0; i < r; i++) {
+                char ch = rbuf[i];
+                if (ch != '\n') {
+                    if (llen < (int)sizeof(line) - 1) line[llen++] = ch;
+                    continue;
+                }
+                line[llen] = '\0';
+                llen = 0;
+                int n1 = 0, n2 = 0, n3 = 0;
+                uint32_t lo = siq_parse_hex(line, &n1);
+                if (n1 <= 0 || line[n1] != '-') continue;
+                uint32_t hi = siq_parse_hex(line + n1 + 1, &n2);
+                if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
+                int p = n1 + 1 + n2;
+                while (line[p] == ' ') p++;
+                int perm_w = (line[p] && line[p + 1] == 'w') ? 1 : 0;
+                while (line[p] && line[p] != ' ') p++;
+                while (line[p] == ' ') p++;
+                uint32_t pgoff = siq_parse_hex(line + p, &n3);
+                if (n3 <= 0 || !perm_w || lo < 0x01000000u || lo >= 0xF0000000u || hi <= lo) continue;
+                if ((hi - lo) < SIQ_OSD_MIN_BYTES) continue;
+                if (pgoff == SIQ_OSD_A_PA) new_a = lo;
+                else if (pgoff == SIQ_OSD_B_PA) new_b = lo;
             }
-            line[llen] = '\0';
-            llen = 0;
-            int n1 = 0, n2 = 0, n3 = 0;
-            uint32_t lo = siq_parse_hex(line, &n1);
-            if (n1 <= 0 || line[n1] != '-') continue;
-            uint32_t hi = siq_parse_hex(line + n1 + 1, &n2);
-            if (n2 <= 0 || line[n1 + 1 + n2] != ' ') continue;
-            int p = n1 + 1 + n2;
-            while (line[p] == ' ') p++;
-            int perm_w = (line[p] && line[p + 1] == 'w') ? 1 : 0;
-            while (line[p] && line[p] != ' ') p++;
-            while (line[p] == ' ') p++;
-            uint32_t pgoff = siq_parse_hex(line + p, &n3);
-            if (n3 <= 0 || !perm_w || lo < 0x01000000u || lo >= 0xF0000000u || hi <= lo) continue;
-            if ((hi - lo) < SIQ_OSD_MIN_BYTES) continue;
-            if (pgoff == SIQ_OSD_A_PA) st->osd_a = lo;
-            else if (pgoff == SIQ_OSD_B_PA) st->osd_b = lo;
         }
+        (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
     }
-    (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+    st->osd_a = new_a;
+    st->osd_b = new_b;
+    __sync_synchronize();
 }
 
 static uint8_t siq_glyph_row(char c, uint32_t row) {
@@ -812,25 +825,33 @@ static void siq_worker_thread(uint32_t my_gen) {
         siq_sleep_ms(SIQ_POLL_MS);
         if (!st->enabled || st->thread_gen != my_gen) break;
 
-        uint32_t max_w2 = siq_read_opd_mapped(p_idx, p_buf);
-        int32_t ev10 = siq_headroom_ev10(siq_margin_ceil(st->cfg_margin), max_w2);
-        st->last_max_w2 = max_w2;
-        st->last_ev10 = ev10;
+        if (!siq_lock(st)) continue;
+        if (!st->enabled || st->thread_gen != my_gen) {
+            siq_unlock(st);
+            break;
+        }
 
-        if (st->cfg_dg == SIQ_CFG_DG_AUTO) {
-            uint32_t want_dg = siq_auto_step(st, max_w2);
-            if (want_dg != st->cur_dg) {
-                int werr = siq_write_imx_mapped(p_imx, want_dg);
-                st->last_err = (uint32_t)werr;
-                if (werr == 0) {
-                    st->cur_dg = want_dg;
-                    st->sw_count++;
+        uint32_t max_w2 = 0u;
+        if (siq_read_opd_mapped(p_idx, p_buf, &max_w2) == 0) {
+            int32_t ev10 = siq_headroom_ev10(siq_margin_ceil(st->cfg_margin), max_w2);
+            st->last_max_w2 = max_w2;
+            st->last_ev10 = ev10;
+
+            if (st->cfg_dg == SIQ_CFG_DG_AUTO) {
+                uint32_t want_dg = siq_auto_step(st, max_w2);
+                if (want_dg != st->cur_dg) {
+                    int werr = siq_write_imx_mapped(p_imx, want_dg);
+                    st->last_err = (uint32_t)werr;
+                    if (werr == 0) {
+                        st->cur_dg = want_dg;
+                        st->sw_count++;
+                    }
+                    siq_log("siq_sw ", max_w2, (uint32_t)ev10, want_dg, st->sw_count, st->last_sd_rc, (uint32_t)werr);
                 }
-                siq_log("siq_sw ", max_w2, (uint32_t)ev10, want_dg, st->sw_count, st->last_sd_rc, (uint32_t)werr);
+            } else {
+                st->pend_dg = 0u;
+                st->pend_cnt = 0u;
             }
-        } else {
-            st->pend_dg = 0u;
-            st->pend_cnt = 0u;
         }
 
         if (++st->hud_scan_ticks >= SIQ_HUD_RESCAN_TICKS || (!st->osd_a && !st->osd_b)) {
@@ -838,6 +859,7 @@ static void siq_worker_thread(uint32_t my_gen) {
             siq_probe_osd_maps(st);
         }
         siq_hud_render(st, (st->cfg_hud == 0u) ? 1 : 0);
+        siq_unlock(st);
     }
 
     (void)siq_sc3(SIQ_SYS_MUNMAP, m_imx, 4096, 0);
@@ -848,9 +870,29 @@ static void siq_worker_thread(uint32_t my_gen) {
     __sync_synchronize();
 }
 
+static void siq_restore_imx_stock(volatile struct stills_iq_state *st) {
+    long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
+    int werr = 0;
+    if (fd < 0) {
+        werr = 10;
+    } else {
+        werr = siq_write_imx_page(fd, SIQ_M_STOCK);
+        (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
+    }
+    st->cur_dg = SIQ_M_STOCK;
+    st->pend_dg = 0u;
+    st->pend_cnt = 0u;
+    st->last_err = (uint32_t)werr;
+}
+
 static void siq_start_worker(volatile struct stills_iq_state *st) {
+    /* Wait briefly for any exiting prior-generation worker so quick OFF->ON never loses its watcher. */
+    for (uint32_t i = 0u; i < SIQ_STOP_MAX_POLLS && st->worker_running; i++) {
+        siq_sleep_ms(SIQ_STOP_POLL_MS);
+    }
     if (st->worker_running) return;
     if (st->worker_stack != 0u) {
+        siq_sleep_ms(SIQ_STOP_POLL_MS);
         (void)siq_sc3(SIQ_SYS_MUNMAP, (long)st->worker_stack, SIQ_WORKER_STACK_SZ, 0);
         st->worker_stack = 0u;
     }
@@ -907,15 +949,21 @@ static void siq_stop_worker(volatile struct stills_iq_state *st) {
 __attribute__((visibility("default")))
 int siq_on(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
+    int locked = siq_lock(st);
     st->enabled = 1u;
     st->sw_count = 0u;
     st->hud_scan_ticks = 0u;
     siq_probe_osd_maps(st);
     int rc = siq_evaluate(st, "siq_on ");
+    if (rc != 0) {
+        st->enabled = 0u;
+        siq_hud_render(st, 0);
+        siq_restore_imx_stock(st);
+        (void)siq_sd_detach(st);
+    }
+    if (locked) siq_unlock(st);
     if (rc == 0) {
         siq_start_worker(st);
-    } else {
-        st->enabled = 0u;
     }
     return rc;
 }
@@ -924,7 +972,13 @@ __attribute__((visibility("default")))
 int siq_cfg_changed(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
     if (!st->enabled) return 0;
-    return siq_evaluate(st, "siq_cfg");
+    if (!siq_lock(st)) return -1;
+    int rc = 0;
+    if (st->enabled) {
+        rc = siq_evaluate(st, "siq_cfg");
+    }
+    siq_unlock(st);
+    return rc;
 }
 
 __attribute__((visibility("default")))
@@ -932,20 +986,12 @@ int siq_off(void) {
     volatile struct stills_iq_state *st = SIQ_ST;
     st->enabled = 0u;
     siq_stop_worker(st);
+    int locked = siq_lock(st);
     siq_hud_render(st, 0);
-    int werr = 0;
-    long fd = siq_sc3(SIQ_SYS_OPEN, (long)(uintptr_t)SIQ_DEVMEM_PATH, SIQ_O_RDWR_SYNC, 0);
-    if (fd < 0) {
-        werr = 10;
-    } else {
-        werr = siq_write_imx_page(fd, SIQ_M_STOCK);
-        (void)siq_sc3(SIQ_SYS_CLOSE, fd, 0, 0);
-    }
+    siq_restore_imx_stock(st);
+    int werr = (int)st->last_err;
     int sd_rc = siq_sd_detach(st);
-    st->cur_dg = SIQ_M_STOCK;
-    st->pend_dg = 0u;
-    st->pend_cnt = 0u;
-    st->last_err = (uint32_t)werr;
+    if (locked) siq_unlock(st);
     siq_log("siq_off", st->last_max_w2, (uint32_t)st->last_ev10, 0u, st->sw_count, (uint32_t)sd_rc, (uint32_t)werr);
     return (werr || sd_rc) ? -1 : 0;
 }

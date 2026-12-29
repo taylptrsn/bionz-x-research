@@ -22,9 +22,9 @@ Diagnostics log: `/tmp_bt/mods/stills_iq.log`.
 
 ## Artifact
 
-- File: `mods/stills_iq/StillsIQ.mod` (`5,492 B`, `code_bytes=4,864`, `bss=76`, `flags=0x20`)
+- File: `mods/stills_iq/StillsIQ.mod` (`6,052 B`, `code_bytes=5,424`, `bss=80`, `flags=0x20`)
 - SD filename: `STILLSIQ.MOD`
-- SHA-256: `7773c8551ab9e5d36bba563b4c8d6c0201c6d42f2d86848b54644b9a0dd77ded`
+- SHA-256: `d79156fca38ec45d35855ad933f279fecde2d3175bf60301563211f582cbaedd`
 
 ## Build & Offline Verification
 
