@@ -49,8 +49,8 @@ class TestMlv2ModsCfgPersistence(unittest.TestCase):
         self.assertNotIn("nm->invalid |= old->invalid;", self.src)
 
     def test_ui_thread_mutation_sites_call_mods_cfg_save(self) -> None:
-        # Must be invoked from core_before_enter, ui_toggle_mod, and ui_set_sub_val
-        self.assertGreaterEqual(self.src.count("mods_cfg_save(c);"), 4)
+        # Must cover radio off/select/toggle, submenu toggle/item, non-submenu toggle, ui_toggle_mod, and ui_set_sub_val
+        self.assertGreaterEqual(self.src.count("mods_cfg_save(c);"), 8)
 
 
 if __name__ == "__main__":

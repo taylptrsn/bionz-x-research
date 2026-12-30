@@ -2777,6 +2777,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
             if (idx == 1u) {
                 if (m->enabled) toggle(m);
                 m->sub_vals[0] = 0u;
+                mods_cfg_save(c);
                 refresh_rows(c, menu, 0);
                 if (m->sub_flags & SMOD_SUBMENU_FLAG_AUTO_CLOSE)
                     ml_log(post_menu_key(c) ? "radio_close" : "radio_close_unavail", 0u);
@@ -2797,6 +2798,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                     if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
                     ml_log("mod_cfg", r);
                 }
+                mods_cfg_save(c);
                 refresh_rows(c, menu, 0);
                 if ((m->sub_flags & SMOD_SUBMENU_FLAG_AUTO_CLOSE) && m->enabled)
                     ml_log(post_menu_key(c) ? "radio_close" : "radio_close_unavail", r);
@@ -2813,6 +2815,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                     if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
                     ml_log("mod_cfg", ((1u + t) << 8) | nxt);
                 }
+                mods_cfg_save(c);
                 uint32_t row = idx % 6u;
                 ((set_text_t)VIEW(MLV2_SET_TEXT))(
                     (void *)(menu + MLV2_MENU_ROWS + row * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), it->opts[nxt]);
@@ -2893,6 +2896,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
         if (is_action(m) && !was_on && m->enabled)
             ml_log(post_menu_key(c) ? "action_close" : "action_close_unavailable", m->addr);
     }
+    if (!is_action(m)) mods_cfg_save(c);
     refresh_rows(c, menu, 0);
     return 0;
 }
