@@ -3105,13 +3105,13 @@ static void bus_render_handler(void *cmd, const void *records, int count) {
     bus_unlock(b);
 
     for (uint32_t i = 0; i < n; i++)
-        if (snap[i].phase == MLV2_RENDER_BEFORE)
+        if (snap[i].phase == MLV2_RENDER_BEFORE && bus_valid_cb(snap[i].cb))
             ((MlBusRenderCb)snap[i].cb)(cmd, records, count, MLV2_RENDER_BEFORE, snap[i].user);
 
     ((void (*)(void *, const void *, int))((b->render_hook.tramp_va ? b->render_hook.tramp_va : (uint32_t)b->render_orig_tramp) | 1u))(cmd, records, count);
 
     for (uint32_t i = 0; i < n; i++)
-        if (snap[i].phase == MLV2_RENDER_AFTER)
+        if (snap[i].phase == MLV2_RENDER_AFTER && bus_valid_cb(snap[i].cb))
             ((MlBusRenderCb)snap[i].cb)(cmd, records, count, MLV2_RENDER_AFTER, snap[i].user);
 }
 
@@ -3124,7 +3124,8 @@ static uint32_t bus_ppf_handler(void *job) {
     bus_unlock(b);
 
     for (uint32_t i = 0; i < n; i++)
-        ((MlBusPpfCb)snap[i].cb)(job, snap[i].user);
+        if (bus_valid_cb(snap[i].cb))
+            ((MlBusPpfCb)snap[i].cb)(job, snap[i].user);
 
     return ((uint32_t (*)(void *))((b->ppf_hook.tramp_va ? b->ppf_hook.tramp_va : (uint32_t)b->ppf_orig_tramp) | 1u))(job);
 }
@@ -4023,6 +4024,13 @@ static void bus_init(ShimState *s, Ctx *c) {
         old_v2->ppf_entry_stub[1]         = (uint32_t)bus_ppf_handler | 1u;
         old_v2->uxc_entry_stub[1]         = (uint32_t)bus_uxc_handler | 1u;
         old_v2->ui_dispatch_entry_stub[1] = (uint32_t)bus_ui_dispatch_handler | 1u;
+        /* Redirect v2 function pointers cached by already-loaded mods (e.g. PrismLink)
+         * so they never invoke old v2 handlers against the shifted v3 MlBusState layout.
+         * Keep old_v2->version == 2 and mask caps to v2 bits (0x7f) since pub_v2 is 96 B. */
+        ml_memcpy(&old_v2->pub_v2[4], &b->pub.ev_subscribe,
+                  sizeof(old_v2->pub_v2) - 4u * sizeof(uint32_t));
+        old_v2->pub_v2[2] = b->pub.caps & 0x7fu;
+        __sync_synchronize();
         ml_flush_all((uint32_t)old_v2->ev_entry_stub, (uint32_t)&old_v2->ui_dispatch_entry_stub[2]);
         ml_log("bus_v2_migrated", b->pub.caps);
     }
