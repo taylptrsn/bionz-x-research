@@ -14,7 +14,7 @@ Skips Sony's 2-press Focus Magnifier dance ("orange box first, then zoom") by in
 | Row | Label | Options (Default First) |
 | :-: | :--- | :--- |
 | `0` | `Trigger` | `Trash/C Tap` · `Top REC (Still)` · `AF-ON Dbl-Tap` · `Off` |
-| `1` | `Zoom Mode` | `5.9x->11.7x->1x` · `5.9x <-> 1x` · `11.7x <-> 1x` |
+| `1` | `Zoom Mode` | `5.9x->11.7x->1x` · **`5.9x <-> 1x` (default)** · `11.7x <-> 1x` |
 | `2` | `Auto-Cancel` | `On S2 Release` · `On S1 Release` · `Off` |
 | `3` | `Display Gate` | `LCD + EVF` · `EVF Only` |
 | `4` | `Reset on MENU` | `On` · `Off` |

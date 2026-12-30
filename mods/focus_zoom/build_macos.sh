@@ -59,7 +59,7 @@ fi
   --submenu-bss-off 4 \
   --submenu-cfg fz_cfg \
   --submenu-item "Trigger:0:Trash/C Tap|Top REC (Still)|AF-ON Dbl-Tap|Off" \
-  --submenu-item "Zoom Mode:0:5.9x->11.7x->1x|5.9x <-> 1x|11.7x <-> 1x" \
+  --submenu-item "Zoom Mode:1:5.9x->11.7x->1x|5.9x <-> 1x|11.7x <-> 1x" \
   --submenu-item "Auto-Cancel:0:On S2 Release|On S1 Release|Off" \
   --submenu-item "Display Gate:0:LCD + EVF|EVF Only" \
   --submenu-item "Reset on MENU:0:On|Off" \
