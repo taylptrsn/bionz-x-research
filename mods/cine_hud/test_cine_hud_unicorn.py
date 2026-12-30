@@ -1,6 +1,6 @@
-"""Dual-base Unicorn 2.1.4 verification for CineHUD.mod Phase 1 + Phase 2
-(Z0 Tally, Z3 HudDock/FLK, Z4 Exposure Scope, Z5 Wake Card, Z8 Portrait Strip, Z9 Framelines,
-OSD themes, fail-closed Telemetry Z3)."""
+"""Dual-base Unicorn 2.1.4 verification for CineHUD.mod Phase 1 + Phase 2 + Phase 3
+(Z0 Tally, Z3 HudDock/FLK/thermal telemetry, Z4 Exposure Scope, Z5 Wake Card, Z8 Portrait Strip,
+Z9 Framelines, OSD themes, Phase 3 verified IMG:Env thermal pill + fail-closed unresolved fields)."""
 import os
 import struct
 import sys
@@ -37,7 +37,13 @@ OPD_CELL_STRIDE = 12
 UIPC_POOL = 0x63000000
 UIPC_POOL_SZ = 0x100000
 
-# Phase 2 CineHudState offsets
+# Verified ILCE-7C FW 2.03 IMG:Env thermal page (Astro.mod E2600054 / CineHUD Phase 3)
+TEL_PAGE_PA = 0x04651000
+TEL_VA = 0x62004000
+TEL_TENV_OFF = 0x0A3E
+TEL_TNOW_OFF = 0x0A40
+
+# Phase 2/3 CineHudState offsets
 OFF_CFG = 0x04
 OFF_MOVREC = 0x20
 OFF_DOCK_MASK = 0x34
@@ -56,6 +62,14 @@ OFF_ACCEL_Y = 0x252
 OFF_ACCEL_Z = 0x254
 OFF_ACCEL_ORIENT = 0x258
 OFF_NO_DISP_INFO = 0x264
+OFF_TEL_TRIED = 0x284
+OFF_TEL_OK = 0x288
+OFF_TEL_VA = 0x28C
+OFF_TEL_FAIL_LOGGED = 0x290
+OFF_TEL_TNOW = 0x294
+OFF_TEL_TENV = 0x296
+OFF_TEL_FRAMES = 0x298
+OFF_Z3_TEL_HITS = 0x29C
 
 
 def _luma8(w2: int) -> int:
@@ -131,6 +145,9 @@ class CineHudHarness:
         self.accel_xyz = (800, 0, -1000)
         self.mono_ms = 100000
         self.boot_offset_ms = 0
+        self.tel_map_ok = True
+        self.tel_tnow = 3700
+        self.tel_tenv = 3600
 
         self.m = m = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_THUMB)
         raw = MOD_PATH.read_bytes()
@@ -152,10 +169,13 @@ class CineHudHarness:
             (self.RECS, 0x1000),
             (self.STUB, 0x1000),
             (OPD_IDX_VA, 0x4000),
+            (TEL_VA, 0x1000),
             (UIPC_POOL, UIPC_POOL_SZ),
         ):
             m.mem_map(addr, sz, uc.UC_PROT_ALL)
 
+        m.mem_write(TEL_VA + TEL_TENV_OFF, struct.pack("<h", self.tel_tenv))
+        m.mem_write(TEL_VA + TEL_TNOW_OFF, struct.pack("<h", self.tel_tnow))
         m.mem_write(self.TC + 0x2800, struct.pack("<I", self.SHIM))
         # ShimState layout (mlv2.h): +0 magic ("M2SH"), +52 bus_api_magic ("BUS1"), +56 bus_api
         m.mem_write(self.SHIM, struct.pack("<15I", 0x4853324D, *([0] * 12), 0x31535542, self.BUS))
@@ -294,11 +314,15 @@ class CineHudHarness:
             path = self._fd_path(fd)
             self.mmaps.append((path, length, prot, flags, pgoff))
             if path == "/dev/mem":
+                if pgoff == (TEL_PAGE_PA >> 12) and not self.tel_map_ok:
+                    m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFEA)
+                    return
                 table = {
                     OPD_IDX_PAGE >> 12: OPD_IDX_VA,
                     OPD_PTRS_PAGE >> 12: OPD_PTRS_VA,
                     OPD_LO_PAGE >> 12: OPD_LO_VA,
                     OPD_HI_PAGE >> 12: OPD_HI_VA,
+                    TEL_PAGE_PA >> 12: TEL_VA,
                 }
                 if length != 4096 or prot != 1 or pgoff not in table:
                     m.reg_write(A.UC_ARM_REG_R0, 0xFFFFFFEA)
@@ -444,6 +468,18 @@ class CineHudHarness:
     def clear_opd(self):
         self.m.mem_write(OPD_LO_VA, b"\x00" * 0x1000)
         self.m.mem_write(OPD_HI_VA, b"\x00" * 0x1000)
+
+    # ---- Phase 3 thermal page helpers ----
+    def set_temp(self, tnow_centi, tenv_centi=None):
+        if tenv_centi is None:
+            tenv_centi = tnow_centi
+        self.tel_tnow = tnow_centi
+        self.tel_tenv = tenv_centi
+        self.m.mem_write(TEL_VA + TEL_TNOW_OFF, struct.pack("<h", tnow_centi))
+        self.m.mem_write(TEL_VA + TEL_TENV_OFF, struct.pack("<h", tenv_centi))
+
+    def has_munmap(self, addr, size=4096):
+        return (addr, size) in self.munmaps
 
 
 class TestCineHudUnicorn(unittest.TestCase):
@@ -992,15 +1028,19 @@ class TestCineHudUnicorn(unittest.TestCase):
         self.assertEqual(h.px(176, 396), 0xF22F)
         self.assertEqual(h.px(180, 400), 0x100E)
 
-        # Telemetry Z3 (cfg[7]): unresolved Phase 3 source => fail-closed, 0 px, log once
+        # Telemetry Z3 (cfg[7]): verified thermal pill in Batt+Temp/All; Card-Min unresolved => 0 px
         for val in (1, 2, 3):
             ht = CineHudHarness(0x40000000)
             ht.call(ht.base + (ht.syms["ch_on"] & ~1), 0)
-            ht.set_cfg([0, 0, 0, 0, 0, 0, 0, val])
+            ht.set_cfg([0, 0, 0, 1, 0, 0, 0, val])
             ht.clear_osd()
             ht.render()
             buf = bytes(ht.m.mem_read(ht.OSD, ht.STRIDE * ht.H))
-            self.assertEqual(buf.count(0), len(buf), f"telemetry {val} drew pixels")
+            if val == 2:
+                self.assertEqual(buf.count(0), len(buf), "Card-Min telemetry must stay fail-closed")
+            else:
+                self.assertLess(buf.count(0), len(buf), f"telemetry {val} drew no pixels")
+                self.assertEqual(ht.px(176, 396), 0x88AF)
             self.assertIn(f"ch_tel_skip 0000000{val}", ht.log_text())
 
         # Invalid SMNU cfg values sanitize to 0 via ch_cfg
@@ -1013,6 +1053,176 @@ class TestCineHudUnicorn(unittest.TestCase):
         h.render()
         buf = bytes(h.m.mem_read(h.OSD, h.STRIDE * h.H))
         self.assertEqual(buf.count(0), len(buf))
+
+    def test_phase3_telemetry_thermal_pill_palette_gating_and_fail_closed(self):
+        h = CineHudHarness(0x40000000)
+        h.call(h.base + (h.syms["ch_on"] & ~1), 0)
+        h.set_temp(3742, 3588)  # 37.42 C / 35.88 C -> T37/35C
+        h.mem_open_flags.clear()
+        h.mmaps.clear()
+        h.munmaps.clear()
+
+        # Row 7 Off: 0 px, never opens/maps thermal page
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 0])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_TEL_TRIED), 0)
+        self.assertEqual(bytes(h.m.mem_read(h.OSD, h.STRIDE * h.H)).count(0), h.STRIDE * h.H)
+        self.assertNotIn("ch_tel_skip", h.log_text())
+        self.assertEqual([mm for mm in h.mmaps if mm[0] == "/dev/mem"], [])
+
+        # Batt+Temp (1): O_RDONLY|O_SYNC 4 KiB RO thermal page; verified Tnow/Tenv drawn
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 1])
+        h.clear_osd()
+        h.render()
+        self.assertIn(0x101000, h.mem_open_flags)
+        mem_mmaps = [mm for mm in h.mmaps if mm[0] == "/dev/mem"]
+        self.assertEqual(len(mem_mmaps), 1)
+        self.assertEqual(mem_mmaps[0][1], 4096)
+        self.assertEqual(mem_mmaps[0][2], 1)  # PROT_READ
+        self.assertEqual(mem_mmaps[0][4], TEL_PAGE_PA >> 12)
+        self.assertEqual(h.state_u32(OFF_TEL_OK), 1)
+        self.assertEqual(h.state_u32(OFF_TEL_VA), TEL_VA)
+        self.assertEqual(h.state_i16(OFF_TEL_TNOW), 3742)
+        self.assertEqual(h.state_i16(OFF_TEL_TENV), 3588)
+        self.assertEqual(h.state_u32(OFF_TEL_FRAMES), 1)
+        self.assertEqual(h.state_u32(OFF_Z3_TEL_HITS), 1)
+        # Shelf drawn in Auto even with dock_pill_mask == 0; stock accent yellow glyph at (180,402)
+        self.assertEqual(h.px(176, 396), 0x88AF)
+        self.assertEqual(h.px(180, 400), 0x112E)
+        self.assertEqual(h.px(180, 402), 0xFF2F)  # 'T' top-left (row 0 = 111)
+        self.assertEqual(h.px(182, 404), 0xFF2F)  # 'T' stem (row 1 = 010)
+        self.assertEqual(h.px(180, 404), 0x112E)  # background beside stem
+        # Skip log once for unresolved battery voltage field only
+        h.render()
+        self.assertEqual(h.log_text().count("ch_tel_skip 00000001"), 1)
+        self.assertNotIn("ch_tel_skip 00000003", h.log_text())
+
+        # Live thermal refresh: read-only sample updates state fields each rendered frame
+        h.set_temp(4050, 3900)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_i16(OFF_TEL_TNOW), 4050)
+        self.assertEqual(h.state_i16(OFF_TEL_TENV), 3900)
+        self.assertEqual(h.state_u32(OFF_Z3_TEL_HITS), 3)
+
+        # OSD theme palettes recolor telemetry glyph + shelf
+        h.set_cfg([0, 0, 0, 1, 0, 0, 1, 1])  # High-Con
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(176, 396), 0xFFFF)
+        self.assertEqual(h.px(180, 400), 0x000F)
+        self.assertEqual(h.px(180, 402), 0xFF0F)
+        h.set_cfg([0, 0, 0, 1, 0, 0, 2, 1])  # Astro Red
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.px(176, 396), 0xF22F)
+        self.assertEqual(h.px(180, 400), 0x100E)
+        self.assertEqual(h.px(180, 402), 0xF22F)
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 1])  # back to Stock
+
+        # EVF geometry (282,428,120,24) and negative temperatures format without crash
+        h.panel_dev = 2
+        h.set_temp(-512, -300)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_i16(OFF_TEL_TNOW), -512)
+        self.assertEqual(h.state_i16(OFF_TEL_TENV), -300)
+        self.assertEqual(h.px(282, 428), 0x88AF)
+        self.assertEqual(h.px(290, 438), 0x112E)
+        self.assertEqual(h.px(286, 435), 0xFF2F)
+        h.panel_dev = 1
+        h.set_temp(3742, 3588)
+
+        # HudDock Z3 Off disables the pill; S1/menu/classic/live-view gating suppresses it
+        h.set_cfg([0, 0, 0, 0, 0, 0, 0, 1])
+        h.clear_osd()
+        h.render()
+        self.assertEqual(bytes(h.m.mem_read(h.OSD, h.STRIDE * h.H)).count(0), h.STRIDE * h.H)
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 1])
+        h.clear_osd()
+        h.send_ev(0x15010022)
+        h.render()
+        self.assertEqual(h.px(176, 396), 0x0000)
+        h.send_ev(0x15010021)
+        h.fn_menu = 1
+        h.render()
+        self.assertEqual(h.px(176, 396), 0x0000)
+        h.fn_menu = 0
+        h.classic_disp = 1
+        h.render()
+        self.assertEqual(h.px(176, 396), 0x0000)
+        h.classic_disp = 0
+        h.live_view = 0
+        h.render()
+        self.assertEqual(h.px(176, 396), 0x0000)
+        h.live_view = 1
+
+        # Card-Min (2): unresolved => 0 px, log once, ch_cfg closes/unmaps thermal page
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 2])
+        self.assertEqual(h.call_cfg(2), 0)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(bytes(h.m.mem_read(h.OSD, h.STRIDE * h.H)).count(0), h.STRIDE * h.H)
+        self.assertIn("ch_tel_skip 00000002", h.log_text())
+        self.assertEqual(h.state_u32(OFF_TEL_OK), 0)
+        self.assertEqual(h.state_u32(OFF_TEL_VA), 0)
+        self.assertTrue(h.has_munmap(TEL_VA))
+
+        # All (3): remaps thermal page, draws verified thermal only, logs battery+card mask once
+        h.set_cfg([0, 0, 0, 1, 0, 0, 0, 3])
+        self.assertEqual(h.call_cfg(2), 0)
+        h.clear_osd()
+        h.render()
+        self.assertEqual(h.state_u32(OFF_TEL_OK), 1)
+        self.assertEqual(h.state_u32(OFF_TEL_VA), TEL_VA)
+        self.assertEqual(h.px(176, 396), 0x88AF)
+        self.assertEqual(h.px(180, 402), 0xFF2F)
+        self.assertIn("ch_tel_skip 00000003", h.log_text())
+        self.assertEqual(h.log_text().count("ch_tel_skip 00000003"), 1)
+
+        # ch_off unmaps telemetry page and resets lifecycle flags
+        h.munmaps.clear()
+        h.call(h.base + (h.syms["ch_off"] & ~1), 0)
+        self.assertTrue(h.has_munmap(TEL_VA))
+        self.assertEqual(h.state_u32(OFF_TEL_OK), 0)
+        self.assertEqual(h.state_u32(OFF_TEL_VA), 0)
+        self.assertEqual(h.state_u32(OFF_TEL_TRIED), 0)
+
+        # Fail closed when /dev/mem open fails; retry works after ch_cfg reset
+        h2 = CineHudHarness(0x40000000)
+        h2.call(h2.base + (h2.syms["ch_on"] & ~1), 0)
+        h2.mem_ok = False
+        h2.set_cfg([0, 0, 0, 1, 0, 0, 0, 1])
+        h2.clear_osd()
+        h2.render()
+        self.assertEqual(h2.px(176, 396), 0x0000)
+        self.assertEqual(h2.state_u32(OFF_TEL_OK), 0)
+        self.assertEqual(h2.state_u32(OFF_Z3_TEL_HITS), 0)
+        self.assertIn("ch_tel_open 00000001", h2.log_text())
+        h2.mem_ok = True
+        self.assertEqual(h2.call_cfg(2), 0)
+        h2.clear_osd()
+        h2.render()
+        self.assertEqual(h2.state_u32(OFF_TEL_OK), 1)
+        self.assertEqual(h2.px(176, 396), 0x88AF)
+
+        # Fail closed when thermal page mmap fails; retry works after ch_cfg reset
+        h3 = CineHudHarness(0x40000000)
+        h3.call(h3.base + (h3.syms["ch_on"] & ~1), 0)
+        h3.tel_map_ok = False
+        h3.set_cfg([0, 0, 0, 1, 0, 0, 0, 1])
+        h3.clear_osd()
+        h3.render()
+        self.assertEqual(h3.px(176, 396), 0x0000)
+        self.assertEqual(h3.state_u32(OFF_TEL_OK), 0)
+        self.assertIn("ch_tel_open 00000002", h3.log_text())
+        h3.tel_map_ok = True
+        self.assertEqual(h3.call_cfg(2), 0)
+        h3.clear_osd()
+        h3.render()
+        self.assertEqual(h3.state_u32(OFF_TEL_OK), 1)
+        self.assertEqual(h3.px(176, 396), 0x88AF)
 
 
 if __name__ == "__main__":

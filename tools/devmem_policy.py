@@ -142,6 +142,7 @@ _ILCE7C_203_VERIFIED_ORIL_PAGES = {
     0x04494000: "ILCE-7C FW 2.03 9x11 AE OPD buffer 0 (0x04494E04, EShutterSpeed v3)",
     0x04495000: "ILCE-7C FW 2.03 9x11 AE OPD buffer 1 (0x04495668, EShutterSpeed v3)",
     0x044B6000: "ILCE-7C FW 2.03 LiroSeq / EShutterSpeed Sites 1-5 (E2600001)",
+    0x04651000: "ILCE-7C FW 2.03 IMG:Env Tnow/Tenv thermal page (0x04651a40/0x04651a3e, E2600054; CineHUD Phase 3)",
 }
 _ILCE7C_203_FORBIDDEN_PAGES = {
     0x0445C000: "Ydet 0x0445C27C has zero references in ILCE-7C FW 2.03 av-cam.bin; do not probe",

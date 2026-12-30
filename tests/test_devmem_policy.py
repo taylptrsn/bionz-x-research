@@ -98,7 +98,7 @@ class DevmemPolicyTests(unittest.TestCase):
 
     def test_body_mem_profiles_ilce7c_203_and_siblings(self):
         # Verified ILCE-7C FW 2.03 pages are ALLOWED only with catching=True.
-        for pa in (0x035C6000, 0x0447A000, 0x0447C000, 0x04494000, 0x04495000, 0x044B6000):
+        for pa in (0x035C6000, 0x0447A000, 0x0447C000, 0x04494000, 0x04495000, 0x044B6000, 0x04651000):
             self.assertEqual(p.classify(pa, catching=False, target="ilce_7c_203").level, "FORBIDDEN", hex(pa))
             self.assertEqual(p.classify(pa, catching=True, target="ilce_7c_203").level, "ALLOWED", hex(pa))
         # Unverified A7C ORIL pages stay GO.

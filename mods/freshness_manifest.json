@@ -201,18 +201,18 @@
     },
     {
       "mod_path": "mods/cine_hud/CineHUD.mod",
-      "mod_sha256": "4afd0306042fff5277c0d7f842740f371bb2c1fdb228912449cf45d45f310e5d",
+      "mod_sha256": "bd336dc4a011882ce00ae1353aae0d65235339f9fe81107e00c8a4d638320cba",
       "sources": {
-        "mods/cine_hud/cine_hud.c": "8dca863860765c68c2c30c2954c701e0c900a334d0b2e482bb1e67f62064fea3",
+        "mods/cine_hud/cine_hud.c": "fc2963ae55f153222767cea334eb7ec27d8f279a44976ecd120117e5e13e658f",
         "mods/cine_hud/build_macos.sh": "6710e25aadff0eb365ae5776ef4a93a6b585e8d927175fa0b06029d550e20437"
       },
       "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"
     },
     {
       "mod_path": "mods/ilce_7c_203/CineHUD.mod",
-      "mod_sha256": "4afd0306042fff5277c0d7f842740f371bb2c1fdb228912449cf45d45f310e5d",
+      "mod_sha256": "bd336dc4a011882ce00ae1353aae0d65235339f9fe81107e00c8a4d638320cba",
       "sources": {
-        "mods/cine_hud/cine_hud.c": "8dca863860765c68c2c30c2954c701e0c900a334d0b2e482bb1e67f62064fea3",
+        "mods/cine_hud/cine_hud.c": "fc2963ae55f153222767cea334eb7ec27d8f279a44976ecd120117e5e13e658f",
         "mods/cine_hud/build_macos.sh": "6710e25aadff0eb365ae5776ef4a93a6b585e8d927175fa0b06029d550e20437"
       },
       "rebuild_cmd": "bash mods/cine_hud/build_macos.sh /tmp/cine-hud-build"

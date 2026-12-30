@@ -1,9 +1,11 @@
-/* CineHUD.mod (Phase 1 + Phase 2) (SMOD v2 + 8-row SMNU, pure BUS1 v3) — taylptrsn
+/* CineHUD.mod (Phase 1 + Phase 2 + Phase 3) (SMOD v2 + 8-row SMNU, pure BUS1 v3) — taylptrsn
  *
  * Zero-hook, zero-/dev/mem-write, zero-backbuffer dirty-rect OSD compositor for:
  *   - Z0: Full-screen Red REC Tally border (LCD 3x4 px on 640x480; EVF 4 px on active 3:2 0,26..453)
  *   - Z3: HudDock secondary shelf (draws 0 px when dock_pill_mask == 0; LCD 176,396,200,22 / EVF 282,428,120,24)
  *         + passive FLK flicker badge on temporal 9x11 AE OPD score (cfg[3] Auto+FLK / Full+FLK)
+ *         + Phase 3 thermal telemetry pill (cfg[7] Batt+Temp/All: verified IMG:Env Tnow/Tenv only;
+ *           unresolved battery voltage / card-minutes fields are omitted and logged once)
  *   - Z4: Single-slot Exposure Scope (436,304,128,72) from the linear 9x11 AE OPD ring
  *         (11-Col WFM | Mini 9x11 False Color | Sparse Full-Frame FC | ETTR | Spot IRE)
  *   - Z5: Wake-Up Card (160,124,320,48), 1.5 s after wake/CLOCK_BOOTTIME delta or POWER_OFF edge, S1 dismiss
@@ -11,14 +13,15 @@
  *         (only when no_disp_info is set; DISP mode source unresolved => fail-closed 0 px)
  *   - Z9: PAR-compensated framelines & mattes (strict dest_alpha == 0 preserve so Sony icons stay above)
  *   - OSD Theme palettes (Stock | High-Con | Astro Red) applied to CineHUD's own overlays
- *   - Telemetry Z3 (cfg[7]): Phase 3 offsets unresolved => fail-closed (0 px, log once)
+ *   - Telemetry Z3 (cfg[7]): Card-Min remains fail-closed (0 px, log once); Batt+Temp/All draw only
+ *         verified IMG:Env thermal Tnow/Tenv (PA 0x04651a40/0x04651a3e, s16 0.01 C, RO 4 KiB page).
  *
  * Render priority tiers (-60 Framelines/Z0, -40 Z4/Z8, -20 Z3/FLK, +80 Z5) execute in that
  * order inside the single MLV2_RENDER_BEFORE subscription at prio -60 (Phase 1 subscription
  * contract preserved: one render handle, phase 0, prio -60; Z5 is drawn last = on top).
  *
- * All Phase 2 sub-features default OFF via SMNU defaults.
- * Verification status: Phase 1 physically verified; Phase 2 ILCE-7C FW 2.03 offline /
+ * All Phase 2 and Phase 3 sub-features default OFF via SMNU defaults.
+ * Verification status: Phase 1 physically verified; Phase 2 + Phase 3 ILCE-7C FW 2.03 offline /
  * Unicorn-verified only (physical camera test pending).
  */
 #include <stdint.h>
@@ -54,6 +57,13 @@
 #define CH_OPD_SLOT_BYTES   (9u * CH_OPD_ROW_STRIDE)
 /* Physically calibrated OPD hard-clip ceiling (E2600047, StillsIQ v2.1): w2_max = 462,735. */
 #define CH_OPD_CEIL_W2      462735u
+
+/* Verified ILCE-7C FW 2.03 live imager thermal page (E2600054, same read as Astro.mod):
+ *   - PA 0x04651000, RO O_RDONLY|O_SYNC 4 KiB page
+ *   - PA 0x04651a40 = Tnow, PA 0x04651a3e = Tenv, both int16_t in 0.01 C */
+#define CH_TEL_PAGE_PA      0x04651000u
+#define CH_TEL_TNOW_OFF     0x0a40u
+#define CH_TEL_TENV_OFF     0x0a3eu
 
 /* MMA8452Q UIPC access protocol (tools/native_camera/native_accel_read.c, E0828). */
 #define CH_UIPC_QUEUE       0x00a30281u
@@ -174,6 +184,15 @@ typedef struct {
     uint32_t z4_max_luma;        /* +0x278 */
     uint32_t z4_center_luma;     /* +0x27C */
     uint32_t theme_state;        /* +0x280 */
+    /* ---- Phase 3 state ---- */
+    uint32_t tel_tried;          /* +0x284 */
+    uint32_t tel_ok;             /* +0x288 */
+    uint32_t tel_va;             /* +0x28C: RO mapped PA 0x04651000 page */
+    uint32_t tel_fail_logged;    /* +0x290 */
+    int16_t  tel_tnow;           /* +0x294: 0.01 C */
+    int16_t  tel_tenv;           /* +0x296: 0.01 C */
+    uint32_t tel_frames;         /* +0x298 */
+    uint32_t z3_tel_hits;        /* +0x29C */
 } CineHudState;
 
 _Static_assert(__builtin_offsetof(CineHudState, cfg) == 0x04u, "cfg offset");
@@ -182,7 +201,13 @@ _Static_assert(__builtin_offsetof(CineHudState, dock_pill_mask) == 0x34u, "dock_
 _Static_assert(__builtin_offsetof(CineHudState, opd_tried) == 0x108u, "Phase 2 offset");
 _Static_assert(__builtin_offsetof(CineHudState, uipc_fd) == 0x238u, "Phase 2 offset");
 _Static_assert(__builtin_offsetof(CineHudState, no_disp_info) == 0x264u, "Phase 2 offset");
+_Static_assert(__builtin_offsetof(CineHudState, theme_state) == 0x280u, "Phase 2 offset");
+_Static_assert(__builtin_offsetof(CineHudState, tel_tried) == 0x284u, "Phase 3 offset");
+_Static_assert(__builtin_offsetof(CineHudState, tel_tnow) == 0x294u, "Phase 3 offset");
+_Static_assert(__builtin_offsetof(CineHudState, z3_tel_hits) == 0x29Cu, "Phase 3 offset");
 _Static_assert(sizeof(CineHudState) <= 1024u, "state fits --bss 1024");
+
+static void ch_tel_close(CineHudState *st);
 
 static inline long ch_sc3(long n, long a, long b, long c) {
     register long r0 __asm__("r0") = a;
@@ -231,10 +256,10 @@ static CineHudState *ch_bss(void) {
 
 /* Exported dummy symbol for pack_mod_v2 --submenu-cfg */
 __attribute__((visibility("default")))
-void ch_cfg(int idx) {
+int ch_cfg(int idx) {
     (void)idx;
     CineHudState *st = ch_bss();
-    if (!st || st->magic != CH_MAGIC) return;
+    if (!st || st->magic != CH_MAGIC) return 0;
     for (int i = 0; i < 8; i++) {
         static const uint8_t maxv[8] = { 5u, 4u, 2u, 3u, 5u, 3u, 2u, 3u };
         if (st->cfg[i] > maxv[i]) st->cfg[i] = 0u;
@@ -257,6 +282,14 @@ void ch_cfg(int idx) {
         st->uipc_tried = 0u;
     }
     if ((st->cfg[4] != 0u || st->cfg[3] >= 2u) && !st->opd_ok) st->opd_tried = 0u;
+    if (st->cfg[7] == 1u || st->cfg[7] == 3u) {
+        if (!st->tel_ok) st->tel_tried = 0u;
+    } else {
+        if (st->tel_va) ch_tel_close(st);
+        st->tel_tried = 0u;
+        if (st->cfg[7] == 0u) st->tel_skip_logged = 0u;
+    }
+    return 0;
 }
 
 static void ch_log(const char *tag, uint32_t val) {
@@ -597,6 +630,50 @@ static volatile uint32_t *ch_map_page_ro(long mem_fd, uint32_t pa) {
 
 static void ch_unmap_page(const volatile uint32_t *va) {
     if (va) ch_sc3(91 /* munmap */, (long)va, 4096, 0);
+}
+
+/* ---- Phase 3: verified IMG:Env thermal telemetry (RO 4 KiB page) ---- */
+static void ch_tel_close(CineHudState *st) {
+    if (st->tel_va) ch_unmap_page((const volatile uint32_t *)(uintptr_t)st->tel_va);
+    st->tel_va = 0u;
+    st->tel_ok = 0u;
+}
+
+static int ch_tel_open(CineHudState *st) {
+    if (st->tel_tried) return st->tel_ok ? 0 : -1;
+    st->tel_tried = 1u;
+    long fd = ch_open_devmem_ro();
+    if (fd < 0) {
+        if (!st->tel_fail_logged) { st->tel_fail_logged = 1u; ch_log("ch_tel_open", 1u); }
+        return -1;
+    }
+    const volatile uint32_t *pg = ch_map_page_ro(fd, CH_TEL_PAGE_PA);
+    ch_sc3(6 /* close */, fd, 0, 0); /* mapping survives close */
+    if (!pg) {
+        if (!st->tel_fail_logged) { st->tel_fail_logged = 1u; ch_log("ch_tel_open", 2u); }
+        return -1;
+    }
+    st->tel_va = (uint32_t)(uintptr_t)pg;
+    st->tel_ok = 1u;
+    return 0;
+}
+
+static int ch_tel_sample(CineHudState *st) {
+    if (!st->tel_ok || !st->tel_va) return -1;
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)st->tel_va;
+    uint16_t tn = (uint16_t)p[CH_TEL_TNOW_OFF] |
+                  ((uint16_t)p[CH_TEL_TNOW_OFF + 1u] << 8);
+    uint16_t te = (uint16_t)p[CH_TEL_TENV_OFF] |
+                  ((uint16_t)p[CH_TEL_TENV_OFF + 1u] << 8);
+    st->tel_tnow = (int16_t)tn;
+    st->tel_tenv = (int16_t)te;
+    st->tel_frames++;
+    return 0;
+}
+
+static int ch_tel_drawable(const CineHudState *st) {
+    if (!st->tel_ok) return 0;
+    return (st->cfg[7] == 1u || st->cfg[7] == 3u) ? 1 : 0;
 }
 
 static void ch_opd_close(CineHudState *st) {
@@ -1005,6 +1082,23 @@ static const char *ch_glyph(char c) {
     case 'L': return "\x80\x80\x80\x80\xE0";
     case 'K': return "\xA0\xA0\xC0\xA0\xA0";
     case 'P': return "\xE0\xA0\xE0\x80\x80";
+    case 'T': return "\xE0\x40\x40\x40\x40";
+    case 'B': return "\xC0\xA0\xC0\xA0\xC0";
+    case 'V': return "\xA0\xA0\xA0\xA0\x40";
+    case '0': return "\xE0\xA0\xA0\xA0\xE0";
+    case '1': return "\x40\xC0\x40\x40\xE0";
+    case '2': return "\xE0\x20\xE0\x80\xE0";
+    case '3': return "\xE0\x20\xE0\x20\xE0";
+    case '4': return "\xA0\xA0\xE0\x20\x20";
+    case '5': return "\xE0\x80\xE0\x20\xE0";
+    case '6': return "\xE0\x80\xE0\xA0\xE0";
+    case '7': return "\xE0\x20\x20\x20\x20";
+    case '8': return "\xE0\xA0\xE0\xA0\xE0";
+    case '9': return "\xE0\xA0\xE0\x20\xE0";
+    case '-': return "\x00\x00\xE0\x00\x00";
+    case '/': return "\x20\x20\x40\x80\x80";
+    case '.': return "\x00\x00\x00\x00\x40";
+    case ':': return "\x00\x40\x00\x40\x00";
     default:  return "";
     }
 }
@@ -1035,14 +1129,51 @@ static void ch_draw_text(uint32_t va, uint32_t stride, uint32_t w, uint32_t h,
     }
 }
 
-static void ch_draw_z3_dock(const CineHudState *st, const ChPalette *pal,
+/* Telemetry temperature: whole degrees C truncated toward zero, no divide helper. */
+static char *ch_put_centic_c(char *p, int16_t raw) {
+    int32_t v = (int32_t)raw;
+    if (v < 0) { *p++ = '-'; v = -v; }
+    uint32_t u = (uint32_t)v;
+    uint32_t c = 0u;
+    while (u >= 100u && c < 400u) { u -= 100u; c++; }
+    uint32_t hundreds = 0u, tens = 0u;
+    while (c >= 100u) { c -= 100u; hundreds++; }
+    while (c >= 10u) { c -= 10u; tens++; }
+    if (hundreds) *p++ = (char)('0' + hundreds);
+    if (hundreds || tens) *p++ = (char)('0' + tens);
+    *p++ = (char)('0' + c);
+    return p;
+}
+
+static void ch_format_tel(const CineHudState *st, int flk_on, uint32_t dw, char *buf) {
+    char *p = buf;
+    *p++ = 'T';
+    p = ch_put_centic_c(p, st->tel_tnow);
+    *p++ = '/';
+    p = ch_put_centic_c(p, st->tel_tenv);
+    *p++ = 'C';
+    *p = '\0';
+    uint32_t len = (uint32_t)(p - buf);
+    uint32_t avail = (dw > 8u) ? (dw - 8u) : 8u;
+    if (flk_on && avail > 48u) avail -= 48u;
+    if (len * 8u > avail) {
+        p = buf;
+        *p++ = 'T';
+        p = ch_put_centic_c(p, st->tel_tnow);
+        *p++ = 'C';
+        *p = '\0';
+    }
+}
+
+static void ch_draw_z3_dock(CineHudState *st, const ChPalette *pal,
                             uint32_t va, uint32_t stride,
                             uint32_t w, uint32_t h, uint32_t dev) {
     uint8_t mode = st->cfg[3];
     if (mode == 0u || mode > 3u) return;
     int flk_on = (mode == 2u || mode == 3u) && st->flk_active;
-    if (mode == 1u && !st->dock_pill_mask) return; /* Phase 1 Auto: 0 px when no pills */
-    if (mode == 2u && !st->dock_pill_mask && !flk_on) return;
+    int tel_on = ch_tel_drawable(st);
+    if (mode == 1u && !st->dock_pill_mask && !tel_on) return; /* Auto: 0 px when no pills */
+    if (mode == 2u && !st->dock_pill_mask && !flk_on && !tel_on) return;
     /* Full+FLK (3) draws the shelf unconditionally */
     uint32_t dx, dy, dw, dh;
     if (dev == 2u) { dx = 282u; dy = 428u; dw = 120u; dh = 24u; }
@@ -1053,6 +1184,14 @@ static void ch_draw_z3_dock(const CineHudState *st, const ChPalette *pal,
                                ? pal->dock_border : pal->dock_bg;
             ch_put_px_force(va, stride, w, h, x, y, col);
         }
+    }
+    if (tel_on) {
+        char tbuf[16];
+        ch_format_tel(st, flk_on, dw, tbuf);
+        uint32_t tx = dx + 4u;
+        uint32_t ty = dy + (dh - 10u) / 2u;
+        ch_draw_text(va, stride, w, h, tx, ty, tbuf, 2u, pal->accent, 2, pal->dock_bg);
+        st->z3_tel_hits++;
     }
     if (flk_on) {
         /* Amber top accent + FLK badge + UP prompt (Auto Scan on Hold UP). */
@@ -1196,10 +1335,21 @@ static void ch_render_cb(void *cmd, const void *records, int count, uint32_t pha
         }
     }
 
-    /* Telemetry Z3 (cfg[7]): Phase 3 offsets unresolved => fail-closed, log once. */
-    if (st->cfg[7] != 0u && !st->tel_skip_logged) {
-        st->tel_skip_logged = 1u;
-        ch_log("ch_tel_skip", st->cfg[7]);
+    /* Telemetry Z3 (cfg[7]): verified IMG:Env thermal (Batt+Temp / All); battery voltage
+     * and card-minutes sources are still unresolved, so those fields are omitted and logged
+     * once (Card-Min draws 0 px fail-closed). */
+    uint8_t tel_mode = (st->cfg[7] <= 3u) ? st->cfg[7] : 0u;
+    if (tel_mode == 1u || tel_mode == 3u) {
+        if (ch_tel_open(st) == 0) (void)ch_tel_sample(st);
+    }
+    if (tel_mode != 0u) {
+        uint32_t unres = 0u;
+        if (tel_mode == 1u || tel_mode == 3u) unres |= 1u; /* battery voltage unresolved */
+        if (tel_mode == 2u || tel_mode == 3u) unres |= 2u; /* card-minutes unresolved */
+        if (unres && st->tel_skip_logged != unres) {
+            st->tel_skip_logged = unres;
+            ch_log("ch_tel_skip", unres);
+        }
     }
 
     int lim = count > 8 ? 8 : count;
@@ -1289,7 +1439,10 @@ void ch_off(int arg) {
     st->rnd_h = -1;
     ch_uipc_close(st);
     ch_opd_close(st);
+    ch_tel_close(st);
     st->opd_tried = 0u;
     st->uipc_tried = 0u;
+    st->tel_tried = 0u;
+    st->tel_skip_logged = 0u;
     ch_log("ch_off", st->render_hits);
 }
