@@ -1,5 +1,7 @@
 # WiFiSync — camera-side `.JPG` / `.ARW` background transfer
 
+Author / contributor: `taylptrsn`
+
 ILCE-7C FW 2.03 graduation (trust row, Family-B `sd_drive`, USB teardown, `KEY_REMOTE_FORMAT` block), phone PWA and shared `starred.bin` work: `taylptrsn`.
 
 | | |
