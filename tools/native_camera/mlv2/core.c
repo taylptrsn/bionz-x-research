@@ -553,6 +553,39 @@ static int fsys_resolve_api(FsysApi *out) {
     return 1;
 }
 
+/* Optional write-path bindings (kept separate so read-only scanning never regresses). */
+typedef int (*fsys_write_t)(int handle, const void *buf, int32_t len);
+typedef int (*fsys_remove_t)(const char *path);
+typedef int (*fsys_rename_t)(const char *old_p, const char *new_p);
+
+typedef struct {
+    fsys_open_t   f_open;
+    fsys_write_t  f_write_flush;
+    fsys_close_t  f_close;
+    fsys_remove_t f_remove;
+    fsys_rename_t f_rename;
+} FsysWriteApi;
+
+static int fsys_resolve_write_api(FsysWriteApi *out) {
+    SmodRelocLib lib;
+    ml_memset(&lib, 0, sizeof(lib));
+    const char *ln = "libInfraFsys.so";
+    for (uint32_t i = 0; ln[i]; i++) lib.name[i] = ln[i];
+    uint32_t base = 0u;
+    if (!maps_bases(&lib, 1u, &base) || !base) return 0;
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001e57cu), 6u) != 0xff2623ddu) return 0; /* Fsys_Open */
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001939cu), 6u) != 0x487c5b98u) return 0; /* Fsys_WriteAndFlush */
+    if (ml_fnv1a((const uint8_t *)(base + 0x00018fc0u), 8u) != 0xa0fd0e8cu) return 0; /* Fsys_Close */
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001a1dcu), 6u) != 0xee864f85u) return 0; /* Fsys_Remove */
+    if (ml_fnv1a((const uint8_t *)(base + 0x0001a6c4u), 8u) != 0x7fa70338u) return 0; /* Fsys_Rename */
+    out->f_open        = (fsys_open_t)((base + 0x0001e57cu) | 1u);
+    out->f_write_flush = (fsys_write_t)((base + 0x0001939cu) | 1u);
+    out->f_close       = (fsys_close_t)((base + 0x00018fc0u) | 1u);
+    out->f_remove      = (fsys_remove_t)((base + 0x0001a1dcu) | 1u);
+    out->f_rename      = (fsys_rename_t)((base + 0x0001a6c4u) | 1u);
+    return 1;
+}
+
 typedef struct {
     int          is_fsys;
     int          fd;
@@ -1207,9 +1240,19 @@ static void scan_sd_mods_via_fsys(Ctx *c) {
 }
 #endif
 
-/* Read optional /tmp_bt/mlv2/mods.cfg (or <drv>:/MODS/MODS.CFG fallback, <=1023 B):
- * returns 1 if Name=1, 0 if Name=0, -1 if absent. */
-static int mods_cfg_lookup(Ctx *c, const char *mod_name) {
+static int is_action(const Mod *m);
+static int has_submenu(const Mod *m);
+static int is_radio_submenu(const Mod *m);
+static uint32_t sub_cfg_len(const Mod *m);
+static const SmodSubmenuItem *radio_toggle_item(const Mod *m, uint32_t t);
+static int sd_disabled(Ctx *c);
+
+/* Read optional /tmp_bt/mlv2/mods.cfg (or <drv>:/MODS/MODS.CFG fallback, <=2047 B).
+ * Supports both legacy `NAME=1` / `NAME=0` and extended `NAME=1:v0,v1,...`.
+ * Bounds-checks submenu values against option counts before applying to nm->sub_vals[].
+ * Returns 1 if Name=1, 0 if Name=0, -1 if absent. */
+static int mods_cfg_apply(Ctx *c, Mod *nm) {
+    const char *mod_name = base_name(nm->path);
     MlFile mf;
     int opened = mlf_open(&mf, "/tmp_bt/mlv2/mods.cfg");
 #ifdef MLV2_TARGET_A7C_203
@@ -1225,7 +1268,7 @@ static int mods_cfg_lookup(Ctx *c, const char *mod_name) {
 #endif
     (void)c;
     if (!opened) return -1;
-    char buf[1024];
+    char buf[2048];
     int n = mlf_read(&mf, buf, sizeof(buf) - 1u);
     mlf_close(&mf);
     if (n <= 0) return -1;
@@ -1243,19 +1286,134 @@ static int mods_cfg_lookup(Ctx *c, const char *mod_name) {
         pos++; /* skip '=' */
         while (pos < n && (buf[pos] == ' ' || buf[pos] == '\t')) pos++;
         char val = (pos < n) ? buf[pos] : 0;
-        while (pos < n && buf[pos] != '\n') pos++;
+        if (pos < n && (val == '0' || val == '1')) pos++;
+        int vstart = pos;
+        while (pos < n && buf[pos] != '\n' && buf[pos] != '\r') pos++;
+        int vend = pos;
         char key[48];
         int klen = kend - kstart;
         if (klen > 0 && klen < (int)sizeof(key)) {
             ml_memcpy(key, buf + kstart, (uint32_t)klen);
             key[klen] = 0;
             if (eq_ci(key, mod_name)) {
+                if (has_submenu(nm) && vstart < vend && buf[vstart] == ':') {
+                    uint32_t slen = sub_cfg_len(nm);
+                    uint32_t si = 0u;
+                    int p = vstart + 1;
+                    while (p < vend && si < slen && si < sizeof(nm->sub_vals)) {
+                        while (p < vend && (buf[p] == ' ' || buf[p] == '\t')) p++;
+                        uint32_t acc = 0u;
+                        int digits = 0;
+                        while (p < vend && buf[p] >= '0' && buf[p] <= '9') {
+                            acc = acc * 10u + (uint32_t)(buf[p] - '0');
+                            if (acc > 255u) acc = 256u;
+                            digits++;
+                            p++;
+                        }
+                        if (digits > 0 && acc <= 255u) {
+                            uint32_t limit = 0u;
+                            if (is_radio_submenu(nm)) {
+                                if (si == 0u) limit = (uint32_t)nm->sub_radio_count + 1u;
+                                else {
+                                    const SmodSubmenuItem *it = radio_toggle_item(nm, si - 1u);
+                                    if (it) limit = (uint32_t)it->opt_count;
+                                }
+                            } else if (si < nm->sub_count) {
+                                limit = (uint32_t)nm->sub_items[si].opt_count;
+                            }
+                            if (acc < limit) nm->sub_vals[si] = (uint8_t)acc;
+                        }
+                        si++;
+                        while (p < vend && buf[p] != ',') p++;
+                        if (p < vend && buf[p] == ',') p++;
+                    }
+                }
                 if (val == '1') return 1;
                 if (val == '0') return 0;
             }
         }
     }
     return -1;
+}
+
+static char *cfg_put_u8(char *p, char *end, uint8_t v) {
+    uint32_t u = (uint32_t)v;
+    uint32_t h = 0u, t = 0u;
+    while (u >= 100u) { u -= 100u; h++; }
+    while (u >= 10u) { u -= 10u; t++; }
+    if (h && p < end) *p++ = (char)('0' + h);
+    if ((h || t) && p < end) *p++ = (char)('0' + t);
+    if (p < end) *p++ = (char)('0' + u);
+    return p;
+}
+
+/* Persist all non-action, non-invalid mods' ON/OFF + SMNU values to RAM (/tmp_bt/mlv2/mods.cfg)
+ * and, on ILCE-7C FW 2.03 when A: (SD card, never B: internal flash) is active, atomically to
+ * A:/MODS/MODS.CFG via Sony libInfraFsys.so (MODS.TMP -> WriteAndFlush -> Close -> Rename).
+ * MUST ONLY be called from Sony's UI thread (never from background worker threads). */
+static void mods_cfg_save(Ctx *c) {
+    if (!c) return;
+    char buf[2048];
+    char *p = buf;
+    char *end = buf + sizeof(buf) - 1u;
+    for (uint32_t i = 0u; i < c->mod_count; i++) {
+        const Mod *m = &c->mods[i];
+        if (m->invalid || is_action(m)) continue;
+        const char *bn = base_name(m->path);
+        if (!bn || !bn[0]) continue;
+        uint32_t blen = 0u;
+        while (bn[blen]) blen++;
+        uint32_t need = blen + 4u + (has_submenu(m) ? sub_cfg_len(m) * 4u + 1u : 0u);
+        if ((uint32_t)(end - p) < need) break;
+        for (uint32_t k = 0u; k < blen; k++) *p++ = bn[k];
+        *p++ = '=';
+        *p++ = m->enabled ? '1' : '0';
+        if (has_submenu(m)) {
+            uint32_t slen = sub_cfg_len(m);
+            *p++ = ':';
+            for (uint32_t s = 0u; s < slen; s++) {
+                if (s > 0u) *p++ = ',';
+                p = cfg_put_u8(p, end, m->sub_vals[s]);
+            }
+        }
+        *p++ = '\n';
+    }
+    uint32_t len = (uint32_t)(p - buf);
+    if (!len) return;
+
+    int fd = ml_open("/tmp_bt/mlv2/mods.cfg", ML_O_WR_CREAT_TRUNC);
+    if (fd >= 0) {
+        (void)ml_write(fd, buf, len);
+        ml_close(fd);
+    }
+
+#ifdef MLV2_TARGET_A7C_203
+    if (!sd_disabled(c) && c->fsys_drv == (uint8_t)'A') {
+        FsysWriteApi wapi;
+        if (!fsys_resolve_write_api(&wapi)) {
+            ml_log("cfg_save_sd", 0xEEEE0001u);
+            return;
+        }
+        const char *tmp_p = "A:/MODS/MODS.TMP";
+        const char *dst_p = "A:/MODS/MODS.CFG";
+        (void)wapi.f_remove(tmp_p);
+        uint32_t h = 0u;
+        int rc = wapi.f_open(tmp_p, &h, 6); /* FSYS_O_WRONLY | FSYS_O_CREAT (E0220/E0235) */
+        if (rc == 0 && h != 0u) {
+            int wrc = wapi.f_write_flush((int)h, buf, (int32_t)len);
+            (void)wapi.f_close((int)h);
+            if (wrc >= 0) {
+                (void)wapi.f_remove(dst_p);
+                rc = wapi.f_rename(tmp_p, dst_p);
+            } else {
+                rc = wrc;
+            }
+        } else if (rc == 0) {
+            rc = -1;
+        }
+        ml_log("cfg_save_sd", (uint32_t)rc);
+    }
+#endif
 }
 
 static void rescan(Ctx *c) {
@@ -1300,7 +1458,7 @@ static void rescan(Ctx *c) {
         for (uint32_t i = 0; i < c->mod_count; i++)
             if (!ml_strcmp(c->mods[i].path, nm->path)) known = 1;
         if (!known && nm->kind == KIND_V2 && !nm->invalid) {
-            int cfg = mods_cfg_lookup(c, base_name(nm->path));
+            int cfg = mods_cfg_apply(c, nm);
             if (cfg == 1) {
                 nm->present = 3;          /* explicitly enabled via mods.cfg */
             } else if (cfg != 0 && (nm->flags & SMOD_V2_FLAG_AUTO_ON) &&
@@ -2557,6 +2715,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                         toggle(&c->mods[i]);
             }
             toggle(m);
+            mods_cfg_save(c);
             ((set_text_t)VIEW(MLV2_SET_TEXT))((void *)(menu + MLV2_MENU_ROWS + 1u * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), state_text(m));
             return 0;
         }
@@ -2570,6 +2729,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                 if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
                 ml_log("mod_cfg", ((uint32_t)s << 8) | nxt);
             }
+            mods_cfg_save(c);
             uint32_t row = idx % 6u;
             ((set_text_t)VIEW(MLV2_SET_TEXT))(
                 (void *)(menu + MLV2_MENU_ROWS + row * MLV2_MENU_ROW_STRIDE + MLV2_ROW_VALUE), m->sub_items[s].opts[nxt]);
@@ -2661,6 +2821,7 @@ static int ui_toggle_mod(uint32_t idx) {
             ml_log(post_menu_key(c) ? "action_close" : "action_close_unavailable", m->addr);
     }
     ui_api_sync(c);
+    mods_cfg_save(c);
     if (m->invalid) return -1;
     return m->enabled ? 1 : 0;
 }
@@ -2688,6 +2849,7 @@ static int ui_set_sub_val(uint32_t idx, uint32_t sub_idx, uint8_t val) {
         if (m->sub_cfg_off) call_entry(m->addr + m->sub_cfg_off, 2);
         ml_log("mod_cfg", ((uint32_t)sub_idx << 8) | val);
     }
+    mods_cfg_save(c);
     return (int)val;
 }
 

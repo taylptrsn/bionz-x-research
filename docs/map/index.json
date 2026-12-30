@@ -5974,6 +5974,7 @@
         "C2600052",
         "C2600053",
         "C2600054",
+        "C2600062",
         "C2600055",
         "C2600056",
         "C2600057",
@@ -38375,6 +38376,15 @@
         "id": "C2600061",
         "file": "2600061-ilce-7c-203-focus-magnifier-imx410-mode29.md",
         "status": "verified-physical"
+      }
+    ],
+    "E2600062": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600062",
+        "file": "2600062-a7c-mlv2-mods-cfg-persistence.md",
+        "status": "verified-offline"
       }
     ],
     "E2601": [
@@ -71049,6 +71059,9 @@
       "mods"
     ],
     "2600061-ilce-7c-203-focus-magnifier-imx410-mode29.md": [
+      "mods"
+    ],
+    "2600062-a7c-mlv2-mods-cfg-persistence.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

@@ -73,6 +73,7 @@ records = [
   "E2600052",
   "E2600053",
   "E2600054",
+  "E2600062",
   "E2600055",
   "E2600056",
   "E2600057",
@@ -1356,6 +1357,13 @@ entities = ["mod.loader-v2"]
 status = "verified-physical"
 text = "Built and live-verified mods/astro/Astro.mod v1.0 (taylptrsn; ILCE-7C FW 2.03 only; 6,552 B, code_bytes=5,776, bss=96, flags=0xa0 SMNU|EXC1, excl_group=2, AUTO_ON=0, sha256 7a39b6a3..., Unicorn 7/7 PASS): Star-Eater LongExpDefectCorr gate (PA 0x0390c9ea: 10d0->10e0), Astro Gain (Force HCG default) + Bulb 14-bit (PA 0x037b1e4e) on PA 0x037b1000, dark-red-only Night HUD (Red Pill + Dim Red Tint 0x3005) with BUS1 Menu gating, and live IMG:Env thermal logging (PA 0x04651a40/0x04651a3e) to /tmp_bt/mods/astro.log. Live ILCE-7C FW 2.03 verified StillsIQ->Astro excl_group=2 auto-disable handoff, se=10e0, s1/s2/s3=0123/0123/0122, ad=0222, 4,056 px pure-red pill (non_red_px=0), Menu gating clear/restore, byte-exact 5-site OFF restore (10d0/b378/b379/b279/b27a, hud_changed=0, pid=162, plu0_errs=0, cmd_drops=0, astro.log tn=37C te=37C err=0), and bit-exact SD staging. Phase-1 >=4 s star .ARW A/B and Bulb >30 s 14-bit A/B remain open."
 evidence = ["E2600054"]
+
+[[claim]]
+id = "C2600062"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "Added RAM (/tmp_bt/mlv2/mods.cfg) and SD (A:/MODS/MODS.CFG) persistence for both ON/OFF toggles and SMNU submenu values in tools/native_camera/mlv2/core.c (taylptrsn; ILCE-7C FW 2.03 only; core.bin 44,664 B, fnv1a_32=0x14d00f57, sha256 7cab55c1...): separate FsysWriteApi resolver (Fsys_WriteAndFlush 0x487c5b98, Fsys_Remove 0xee864f85, Fsys_Rename 0x7fa70338), mods_cfg_apply() supporting legacy NAME=0|1 and extended NAME=0|1:v0,v1,... with option-count bounds checks, and UI-thread-only mods_cfg_save() strictly guarded to drive A: (never B: internal flash) with MODS.TMP -> WriteAndFlush -> Close -> Rename. Built clean with zero VFP/div/memcpy/GOT; 34/34 mlv2 tests PASS; volately staged to /tmp_bt/mlv2/core.bin (live A:/MODS/MODS.CFG write/readback awaits fresh boot)."
+evidence = ["E2600062"]
 
 [[claim]]
 id = "C2600055"
