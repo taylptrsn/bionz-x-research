@@ -78,6 +78,7 @@ records = [
   "E2600057",
   "E2600058",
   "E2600059",
+  "E2600060",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1389,3 +1390,10 @@ entities = ["mod.wifisync", "mod.remote-keypad", "mod.liveview-quality"]
 status = "verified-offline"
 text = "PR 3.1 ILCE-7C FW 2.03 offline graduation (taylptrsn; never run on a camera for these additions): mods/wifisync/WiFiSync.mod (209,592 B, code 208,976, bss 589,824, 10 profiles, 20 libmpr.so reloc words, ALIGN(8), AUTO_ON=0, sha256 151c13df...) adds the ILCE-7C 2.03 trust row (offline; hooks not live-tested on a 7C), gzipped HTTP-Basic-gated phone PWA assets in .rodata (raw 3,205 B, gzip 1,499 B, manifest 263 B, icon 238 B), GET /starred over the shared /tmp_bt/wifisync/starred.bin schema (16-byte WSS1 header + sorted 20-byte records, CRC-32; MenuTouchFull v3 is sole writer), KEY_USB_JACK two-stage BUS1 teardown, KEY_REMOTE_FORMAT swallow, and 16 KiB/8 KiB log caps; host core 595/0, trust 139/0, TCP 266/0, Unicorn core+packaging 692/0 (20 profiles skipped), shim 303/0, scripts 114/114. pack_mod_v2.py omits an empty RLC1 table so rebuilt LVQPlus.mod (1,636 B, 3f292204...) and RemoteKeypad.mod (1,856 B, 8740f9f7..., EXC1 group 3) pass parse_smod ALIGN(8)."
 evidence = ["E2600059"]
+
+[[claim]]
+id = "C2600060"
+entities = ["mod.loader-v2"]
+status = "verified-offline"
+text = "Extended CineHUD.mod to Phase 3 thermal telemetry (PR 3.5; ILCE-7C FW 2.03 offline / Unicorn-verified only, physical camera test pending; 10,796 B, code_bytes=9,624, bss=1024, flags=0x20, 0 hooks, 8 SMNU rows, ALIGN(8), AUTO_ON=0, sha256 bd336dc4..., Unicorn 11/11 PASS in 8.4 s): Z3 telemetry pill reads verified IMG:Env Tnow/Tenv (PA 0x04651a40/0x04651a3e, s16 0.01 C, RO O_RDONLY|O_SYNC 4 KiB page PA 0x04651000, zero /dev/mem writes and zero backbuffer) and draws T<now>/<env>C in Batt+Temp (1) and All (3) with theme accent, HudDock Auto/Auto+FLK pill semantics, S1/menu/classic/LV gating, and EVF fallback width; unresolved battery voltage and mod-adjusted card-minutes fields are omitted and logged once via ch_tel_skip (1/2/3), Card-Min draws 0 px fail-closed, /dev/mem open/mmap failure logs ch_tel_open 1/2 and retries via ch_cfg, thermal page unmapped on ch_cfg disable and ch_off; devmem_policy ILCE-7C verified page 0x04651000 added. Battery/card-minute RAM sources remain unresolved."
+evidence = ["E2600060"]
