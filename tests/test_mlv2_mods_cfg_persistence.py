@@ -31,12 +31,19 @@ class TestMlv2ModsCfgPersistence(unittest.TestCase):
 
     def test_mods_cfg_save_guards_sd_drive_a_only_and_atomic_rename(self) -> None:
         self.assertIn("static void mods_cfg_save(Ctx *c)", self.src)
-        # Strictly SD card A: only — never B: internal flash (E0222)
-        self.assertIn("c->fsys_drv == (uint8_t)'A'", self.src)
-        self.assertIn('const char *tmp_p = "A:/MODS/MODS.TMP";', self.src)
-        self.assertIn('const char *dst_p = "A:/MODS/MODS.CFG";', self.src)
+        # Strictly Family-B SD drive (c->fsys_drv in 'B'..'Z', skipping A: PMHOME on ILCE-7C FW 2.03)
+        self.assertIn("c->fsys_drv >= (uint8_t)'B' && c->fsys_drv <= (uint8_t)'Z'", self.src)
+        self.assertIn('const char *rest_t = ":/MODS/MODS.TMP";', self.src)
+        self.assertIn('const char *rest_d = ":/MODS/MODS.CFG";', self.src)
         self.assertIn("wapi.f_rename(tmp_p, dst_p)", self.src)
         self.assertIn('ml_open("/tmp_bt/mlv2/mods.cfg", ML_O_WR_CREAT_TRUNC)', self.src)
+
+    def test_dev_folder_non_exclusive_and_transient_err_guards(self) -> None:
+        self.assertIn('static int is_excl_folder(const char *f) { return f && f[0] && !eq_ci(f, "Dev"); }', self.src)
+        self.assertIn('scan_fsys_dir(c, &api, fsys_fb, dev_dir, "Dev", &listed);', self.src)
+        self.assertIn("if (rc > 3) m->invalid = 1;", self.src)
+        self.assertIn("m->present = (!fsys_ok && is_sd_mod) ? 1u : 0u;", self.src)
+        self.assertNotIn("nm->invalid |= old->invalid;", self.src)
 
     def test_ui_thread_mutation_sites_call_mods_cfg_save(self) -> None:
         # Must be invoked from core_before_enter, ui_toggle_mod, and ui_set_sub_val

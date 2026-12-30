@@ -1125,7 +1125,11 @@ static void scan_mods_in(Ctx *c, const char *dir, const char *folder) {
             if (parse_mod(c, path, m)) {
                 ml_memset(m->folder, 0, sizeof(m->folder));
                 if (folder) {
-                    for (uint32_t k = 0; k < 23u && folder[k]; k++) m->folder[k] = folder[k];
+                    if (eq_ci(folder, "Dev")) {
+                        m->folder[0] = 'D'; m->folder[1] = 'e'; m->folder[2] = 'v';
+                    } else {
+                        for (uint32_t k = 0; k < 23u && folder[k]; k++) m->folder[k] = folder[k];
+                    }
                 }
                 c->scan_count++;
             }
@@ -1146,12 +1150,51 @@ static void preserve_sub_vals(const Mod *old, Mod *nm);
  * ('B'..'Z', skipping A: PMHOME) and calls parse_mod() directly on "<drv>:/MODS/<name>".
  * Zero files are written into /tmp_bt/mods/. Volatile /tmp_bt/mods/ entries already scanned
  * win via case-insensitive already_listed(). */
-static void scan_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb) {
+static void scan_fsys_dir(Ctx *c, const FsysApi *api, uint8_t *fsys_fb,
+                          const char *sd_dir, const char *folder, uint32_t *listed_io) {
+    for (uint32_t step = 0u; step < 64u && c->scan_count < MAX_MODS; step++) {
+        const char *name = *(const char * const *)fsys_fb;
+        if (name && name[0]) {
+            uint32_t nlen = 0u;
+            int bad = 0;
+            while (name[nlen] && nlen < 44u) {
+                if (name[nlen] == '/' || name[nlen] == '\\') bad = 1;
+                if (name[nlen] == '.' && name[nlen + 1u] == '.') bad = 1;
+                nlen++;
+            }
+            if (!bad && nlen >= 5u && nlen < 40u &&
+                name[nlen - 4u] == '.' &&
+                (name[nlen - 3u] == 'm' || name[nlen - 3u] == 'M') &&
+                (name[nlen - 2u] == 'o' || name[nlen - 2u] == 'O') &&
+                (name[nlen - 1u] == 'd' || name[nlen - 1u] == 'D')) {
+                char src_p[64];
+                uint32_t i = 0u;
+                while (sd_dir[i]) { src_p[i] = sd_dir[i]; i++; }
+                for (uint32_t k = 0u; k < nlen; k++) src_p[i++] = name[k];
+                src_p[i] = 0;
+                if (!already_listed(c, src_p)) {
+                    Mod *m = &c->scan[c->scan_count];
+                    if (parse_mod(c, src_p, m)) {
+                        ml_memset(m->folder, 0, sizeof(m->folder));
+                        if (folder) {
+                            for (uint32_t k = 0u; k < 23u && folder[k]; k++) m->folder[k] = folder[k];
+                        }
+                        c->scan_count++;
+                        if (listed_io) (*listed_io)++;
+                    }
+                }
+            }
+        }
+        if (api->f_next(fsys_fb) != 0) break;
+    }
+}
+
+static int scan_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb) {
     FsysApi api;
-    if (!fsys_resolve_api(&api)) return;
+    if (!fsys_resolve_api(&api)) return 0;
 
     char sd_dir[16];
-    char pat[16];
+    char pat[20];
     char off_p[16];
     int found_drv = 0;
     for (char drv = 'B'; drv <= 'Z'; drv++) {
@@ -1164,7 +1207,7 @@ static void scan_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb) {
             c->fsys_drv = (uint8_t)drv;
             c->fsys_synced = 1u;
             ml_log("fsys_mlv2_off", (uint32_t)(uint8_t)drv);
-            return;
+            return 1;
         }
         pat[0] = drv; pat[1] = ':'; pat[2] = '/';
         pat[3] = 'M'; pat[4] = 'O'; pat[5] = 'D'; pat[6] = 'S';
@@ -1191,52 +1234,41 @@ static void scan_sd_mods_via_fsys_buf(Ctx *c, uint8_t *fsys_fb) {
             if (api.f_first(pat, 0x80u, fsys_fb) == 0) mask |= (1u << (uint32_t)(drv - 'A'));
         }
         ml_log("fsys_drvmask", mask);
-        return;
+        return 0;
     }
 
     uint32_t listed = 0u;
-    for (uint32_t step = 0u; step < 64u && c->scan_count < MAX_MODS; step++) {
-        const char *name = *(const char * const *)fsys_fb;
-        if (name && name[0]) {
-            uint32_t nlen = 0u;
-            int bad = 0;
-            while (name[nlen] && nlen < 44u) {
-                if (name[nlen] == '/' || name[nlen] == '\\') bad = 1;
-                if (name[nlen] == '.' && name[nlen + 1u] == '.') bad = 1;
-                nlen++;
-            }
-            if (!bad && nlen >= 5u && nlen < 40u &&
-                name[nlen - 4u] == '.' &&
-                (name[nlen - 3u] == 'm' || name[nlen - 3u] == 'M') &&
-                (name[nlen - 2u] == 'o' || name[nlen - 2u] == 'O') &&
-                (name[nlen - 1u] == 'd' || name[nlen - 1u] == 'D')) {
-                char src_p[64];
-                uint32_t i = 0u;
-                while (sd_dir[i]) { src_p[i] = sd_dir[i]; i++; }
-                for (uint32_t k = 0u; k < nlen; k++) src_p[i++] = name[k];
-                src_p[i] = 0;
-                if (!already_listed(c, src_p)) {
-                    Mod *m = &c->scan[c->scan_count];
-                    if (parse_mod(c, src_p, m)) {
-                        ml_memset(m->folder, 0, sizeof(m->folder));
-                        c->scan_count++;
-                        listed++;
-                    }
-                }
-            }
-        }
-        if (api.f_next(fsys_fb) != 0) break;
+    scan_fsys_dir(c, &api, fsys_fb, sd_dir, 0, &listed);
+
+    /* Also scan optional <drv>:/MODS/DEV/ into non-exclusive "Dev" submenu. */
+    char dev_dir[20];
+    dev_dir[0] = (char)found_drv; dev_dir[1] = ':'; dev_dir[2] = '/';
+    dev_dir[3] = 'M'; dev_dir[4] = 'O'; dev_dir[5] = 'D'; dev_dir[6] = 'S';
+    dev_dir[7] = '/'; dev_dir[8] = 'D'; dev_dir[9] = 'E'; dev_dir[10] = 'V';
+    dev_dir[11] = '/'; dev_dir[12] = 0;
+    for (uint32_t k = 0u; k < 12u; k++) pat[k] = dev_dir[k];
+    pat[12] = '*'; pat[13] = 0;
+    int drc = api.f_first(pat, 0x80u, fsys_fb);
+    if (drc == 2) {
+        pat[13] = '.'; pat[14] = '*'; pat[15] = 0;
+        drc = api.f_first(pat, 0x80u, fsys_fb);
     }
+    if (drc == 0) {
+        scan_fsys_dir(c, &api, fsys_fb, dev_dir, "Dev", &listed);
+    }
+
     c->fsys_synced = 1u;
     ml_log("fsys_zc_scan", listed);
+    return 1;
 }
 
-static void scan_sd_mods_via_fsys(Ctx *c) {
+static int scan_sd_mods_via_fsys(Ctx *c) {
     uint32_t scratch = ml_mmap_rwx(4096u);
-    if (!scratch) return;
+    if (!scratch) return 0;
     ml_memset((void *)scratch, 0, 2112u);
-    scan_sd_mods_via_fsys_buf(c, (uint8_t *)scratch);
+    int ok = scan_sd_mods_via_fsys_buf(c, (uint8_t *)scratch);
     ml_munmap(scratch, 4096u);
+    return ok;
 }
 #endif
 
@@ -1388,14 +1420,24 @@ static void mods_cfg_save(Ctx *c) {
     }
 
 #ifdef MLV2_TARGET_A7C_203
-    if (!sd_disabled(c) && c->fsys_drv == (uint8_t)'A') {
+    if (!sd_disabled(c) && c->fsys_drv >= (uint8_t)'B' && c->fsys_drv <= (uint8_t)'Z') {
         FsysWriteApi wapi;
         if (!fsys_resolve_write_api(&wapi)) {
             ml_log("cfg_save_sd", 0xEEEE0001u);
             return;
         }
-        const char *tmp_p = "A:/MODS/MODS.TMP";
-        const char *dst_p = "A:/MODS/MODS.CFG";
+        char tmp_p[20];
+        char dst_p[20];
+        const char *rest_t = ":/MODS/MODS.TMP";
+        const char *rest_d = ":/MODS/MODS.CFG";
+        tmp_p[0] = (char)c->fsys_drv;
+        dst_p[0] = (char)c->fsys_drv;
+        uint32_t k = 0u;
+        while (rest_t[k]) { tmp_p[1u + k] = rest_t[k]; k++; }
+        tmp_p[1u + k] = 0;
+        k = 0u;
+        while (rest_d[k]) { dst_p[1u + k] = rest_d[k]; k++; }
+        dst_p[1u + k] = 0;
         (void)wapi.f_remove(tmp_p);
         uint32_t h = 0u;
         int rc = wapi.f_open(tmp_p, &h, 6); /* FSYS_O_WRONLY | FSYS_O_CREAT (E0220/E0235) */
@@ -1433,18 +1475,22 @@ static void rescan(Ctx *c) {
         while (*d) d++;
         d++;
     }
+    int fsys_ok = 1;
 #ifdef MLV2_TARGET_A7C_203
-    if (!is_managed) scan_sd_mods_via_fsys(c);
+    if (!is_managed) fsys_ok = scan_sd_mods_via_fsys(c);
 #endif
     (void)is_managed;
     Mod *out = c->scan;
     Mod *keep = c->keep;
     uint32_t keep_n = 0;
-    /* Pass 1: enabled mods stay, refreshed with presence / staleness. */
+    /* Pass 1: enabled mods stay, refreshed with presence / staleness.
+     * Preserve presence on SD mods during transient InfraFsys unavailability so they
+     * do not flip to ERR when the card is temporarily busy. */
     for (uint32_t i = 0; i < c->mod_count; i++) {
         Mod *m = &c->mods[i];
         if (!m->enabled) continue;
-        m->present = 0;
+        int is_sd_mod = (m->path[0] && m->path[1] == ':');
+        m->present = (!fsys_ok && is_sd_mod) ? 1u : 0u;
         m->stale = 0;
         for (uint32_t j = 0; j < c->scan_count; j++)
             if (!ml_strcmp(out[j].path, m->path)) { m->present = 1; m->stale = out[j].fnv != m->fnv; out[j].present = 2; }
@@ -1470,7 +1516,6 @@ static void rescan(Ctx *c) {
             Mod *old = &c->mods[i];
             if (old->enabled || ml_strcmp(old->path, nm->path)) continue;
             if (old->fnv == nm->fnv) {
-                nm->invalid |= old->invalid;   /* unchanged .text keeps prior ERR, never clears new trailer ERR */
                 preserve_sub_vals(old, nm);
             }
             if (old->kind == KIND_V2 && nm->kind == KIND_V2 && old->addr &&
@@ -1480,6 +1525,17 @@ static void rescan(Ctx *c) {
             }
         }
         ml_memcpy(&keep[keep_n++], nm, sizeof(Mod));
+    }
+    if (!fsys_ok) {
+        /* Preserve already-known disabled SD mods during transient InfraFsys busy windows. */
+        for (uint32_t i = 0; i < c->mod_count && keep_n < MAX_MODS; i++) {
+            Mod *old = &c->mods[i];
+            if (old->enabled || !(old->path[0] && old->path[1] == ':')) continue;
+            int seen = 0;
+            for (uint32_t k = 0; k < keep_n; k++)
+                if (!ml_strcmp(keep[k].path, old->path)) { seen = 1; break; }
+            if (!seen) ml_memcpy(&keep[keep_n++], old, sizeof(Mod));
+        }
     }
     /* Sort by display name for a stable menu order. */
     for (uint32_t i = 1; i < keep_n; i++)
@@ -2442,7 +2498,7 @@ static void toggle_arg(Mod *m, int on_arg) {
             }
         }
         int rc = load_code(m);
-        if (rc) { ml_log("tgl_err", (uint32_t)rc); if (rc != 3) m->invalid = 1; return; }
+        if (rc) { ml_log("tgl_err", (uint32_t)rc); if (rc > 3) m->invalid = 1; return; }
         enable_loaded_arg(m, on_arg);
     } else {
         if (!m->off_called) {
@@ -2635,6 +2691,8 @@ static void menu_switch_view(Ctx *c, uint32_t menu, int32_t new_sub_mod, uint32_
 #endif
 }
 
+static int is_excl_folder(const char *f) { return f && f[0] && !eq_ci(f, "Dev"); }
+
 static int core_before_enter(uint32_t menu, uint32_t leaf) {
     Ctx *c = ctx_get();
     if (!c) return -1;
@@ -2668,7 +2726,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
                 uint32_t r = idx - 1u;
                 m->sub_vals[0] = (uint8_t)r;
                 if (!m->enabled) {
-                    if (m->folder[0]) {
+                    if (is_excl_folder(m->folder)) {
                         for (uint32_t i = 0; i < c->mod_count; i++)
                             if (&c->mods[i] != m && c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, m->folder))
                                 toggle(&c->mods[i]);
@@ -2709,7 +2767,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
             return 0;
         }
         if (idx == 1u) {
-            if (!m->enabled && m->folder[0]) {
+            if (!m->enabled && is_excl_folder(m->folder)) {
                 for (uint32_t i = 0; i < c->mod_count; i++)
                     if (&c->mods[i] != m && c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, m->folder))
                         toggle(&c->mods[i]);
@@ -2756,7 +2814,7 @@ static int core_before_enter(uint32_t menu, uint32_t leaf) {
         menu_switch_view(c, menu, (int32_t)v, focus);
         return 0;
     }
-    if (!m->enabled && m->folder[0]) {
+    if (!m->enabled && is_excl_folder(m->folder)) {
         for (uint32_t i = 0; i < c->mod_count; i++)
             if (&c->mods[i] != m && c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, m->folder))
                 toggle(&c->mods[i]);
@@ -2806,7 +2864,7 @@ static int ui_toggle_mod(uint32_t idx) {
     if (!c || idx >= c->mod_count) return -1;
     if (sd_disabled(c)) return -2;
     Mod *m = &c->mods[idx];
-    if (!m->enabled && m->folder[0]) {
+    if (!m->enabled && is_excl_folder(m->folder)) {
         for (uint32_t i = 0; i < c->mod_count; i++)
             if (&c->mods[i] != m && c->mods[i].enabled && !ml_strcmp(c->mods[i].folder, m->folder))
                 toggle(&c->mods[i]);
