@@ -5978,7 +5978,8 @@
         "C2600056",
         "C2600057",
         "C2600058",
-        "C2600060"
+        "C2600060",
+        "C2600061"
       ],
       "inactive_claims": [
         "C18",
@@ -38365,6 +38366,15 @@
         "id": "C2600060",
         "file": "2600060-ilce-7c-203-cine-hud-phase3-thermal-telemetry.md",
         "status": "verified-offline"
+      }
+    ],
+    "E2600061": [
+      {
+        "area": "mods",
+        "kind": "claim",
+        "id": "C2600061",
+        "file": "2600061-ilce-7c-203-focus-magnifier-imx410-mode29.md",
+        "status": "verified-physical"
       }
     ],
     "E2601": [
@@ -71036,6 +71046,9 @@
       "mods"
     ],
     "2600060-ilce-7c-203-cine-hud-phase3-thermal-telemetry.md": [
+      "mods"
+    ],
+    "2600061-ilce-7c-203-focus-magnifier-imx410-mode29.md": [
       "mods"
     ],
     "2601-avcam-photometric-correction-selection-and-publication.md": [

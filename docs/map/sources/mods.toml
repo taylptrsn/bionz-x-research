@@ -79,6 +79,7 @@ records = [
   "E2600058",
   "E2600059",
   "E2600060",
+  "E2600061",
   "E2600006",
   "E2600007",
   "E2600008",
@@ -1397,3 +1398,10 @@ entities = ["mod.loader-v2"]
 status = "verified-offline"
 text = "Extended CineHUD.mod to Phase 3 thermal telemetry (PR 3.5; ILCE-7C FW 2.03 offline / Unicorn-verified only, physical camera test pending; 10,796 B, code_bytes=9,624, bss=1024, flags=0x20, 0 hooks, 8 SMNU rows, ALIGN(8), AUTO_ON=0, sha256 bd336dc4..., Unicorn 11/11 PASS in 8.4 s): Z3 telemetry pill reads verified IMG:Env Tnow/Tenv (PA 0x04651a40/0x04651a3e, s16 0.01 C, RO O_RDONLY|O_SYNC 4 KiB page PA 0x04651000, zero /dev/mem writes and zero backbuffer) and draws T<now>/<env>C in Batt+Temp (1) and All (3) with theme accent, HudDock Auto/Auto+FLK pill semantics, S1/menu/classic/LV gating, and EVF fallback width; unresolved battery voltage and mod-adjusted card-minutes fields are omitted and logged once via ch_tel_skip (1/2/3), Card-Min draws 0 px fail-closed, /dev/mem open/mmap failure logs ch_tel_open 1/2 and retries via ch_cfg, thermal page unmapped on ch_cfg disable and ch_off; devmem_policy ILCE-7C verified page 0x04651000 added. Battery/card-minute RAM sources remain unresolved."
 evidence = ["E2600060"]
+
+[[claim]]
+id = "C2600061"
+entities = ["mod.loader-v2"]
+status = "verified-physical"
+text = "Mapped ILCE-7C FW 2.03 Focus Magnifier control path and IMX410 sensor mode-29 tables (taylptrsn; ILCE-7C FW 2.03 only, untested on ILCE-6400 / other bodies; custom 1.0x..4.0x multiples NOT implemented): FzProbe4.mod (820 B, RLC1-relocated) proved libObj.so ExpandedFocusUtil::GetAppParams (0x27e3e8) and SetExpandedFocusLayout (0x266454) have 0 live hits while ExFcsRq (0x4626b4, converter 0x4879c4) hits every press and sends discrete enum 0..4 only. LiroSeq mf_assist_mode (PA 0x044b69ac), SetYuvLayout (PA 0x04269af8), and VPH/RC0/RC1 MMIO showed no crop/scale diffs; SET_EZOOM_ON (0x63c33480) is separate and RAW-blocked. Located 19-entry IMX410 FE_REC table (stride 0x540, 0x63e7a120..0x63e7ffa0): mode 29 FM 0x63e7aba0 (1024x684, raw 1056x732, getter 0x637849aa lit PA 0x03784cf8=0x006f61f4), SIZE_ROWS[29] 0x63e92bbc, t20[29] 0x63e913ba (Y_START=0), TIMING_NTSC[29] 0x63e91ce0 (924/1300), TIMING_PAL[29] 0x63e92148 (1000/1440), and RCWrapper::GetCutOutParam twin 0x63928634. Negative live test FzApscT.mod (544 B) swapping PA 0x03784cf8 alone to FE_REC_APSC (0x63e7eaac, 3936x2624, 0x006fa0f4) showed 1x then 5.9x then crashed and dropped off USB, proving FE_REC and IMX410 sensor timing must switch together; volatile mod clears on cold reboot."
+evidence = ["E2600061"]
