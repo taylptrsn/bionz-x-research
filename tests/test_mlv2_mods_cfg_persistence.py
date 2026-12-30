@@ -31,16 +31,19 @@ class TestMlv2ModsCfgPersistence(unittest.TestCase):
 
     def test_mods_cfg_save_guards_sd_drive_a_only_and_atomic_rename(self) -> None:
         self.assertIn("static void mods_cfg_save(Ctx *c)", self.src)
-        # Strictly Family-B SD drive (c->fsys_drv in 'B'..'Z', skipping A: PMHOME on ILCE-7C FW 2.03)
-        self.assertIn("c->fsys_drv >= (uint8_t)'B' && c->fsys_drv <= (uint8_t)'Z'", self.src)
+        # Verified physical ILCE-7C FW 2.03 mounts SD on A: (fsys_drv=0x41); allow A..Z.
+        self.assertIn("c->fsys_drv >= (uint8_t)'A' && c->fsys_drv <= (uint8_t)'Z'", self.src)
         self.assertIn('const char *rest_t = ":/MODS/MODS.TMP";', self.src)
         self.assertIn('const char *rest_d = ":/MODS/MODS.CFG";', self.src)
-        self.assertIn("wapi.f_rename(tmp_p, dst_p)", self.src)
+        # Fsys_Rename requires a bare destination filename ("MODS.CFG"), not full path.
+        self.assertIn('wapi.f_rename(tmp_p, "MODS.CFG")', self.src)
         self.assertIn('ml_open("/tmp_bt/mlv2/mods.cfg", ML_O_WR_CREAT_TRUNC)', self.src)
 
     def test_dev_folder_non_exclusive_and_transient_err_guards(self) -> None:
-        self.assertIn('static int is_excl_folder(const char *f) { return f && f[0] && !eq_ci(f, "Dev"); }', self.src)
-        self.assertIn('scan_fsys_dir(c, &api, fsys_fb, dev_dir, "Dev", &listed);', self.src)
+        self.assertIn('static int is_excl_folder(const char *f) { return f && f[0] && !eq_ci(f, "Dev") && !eq_ci(f, "Video"); }', self.src)
+        self.assertIn('sub_labels[0] = "Dev";', self.src)
+        self.assertIn('sub_labels[1] = "Video";', self.src)
+        self.assertIn('if (eq_ci(c->folder_names[f], "Dev")) c->view_map[n++]', self.src)
         self.assertIn("if (rc > 3) m->invalid = 1;", self.src)
         self.assertIn("m->present = (!fsys_ok && is_sd_mod) ? 1u : 0u;", self.src)
         self.assertNotIn("nm->invalid |= old->invalid;", self.src)
